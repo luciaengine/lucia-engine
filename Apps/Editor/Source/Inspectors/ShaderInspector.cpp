@@ -342,47 +342,43 @@ static bool IsIdentifierChar(char c)
     return IsAsciiAlphanumeric(c) || c == '_';
 }
 
-// The position of the name in the declaration of the function main, or npos.
-static std::size_t FindSlangMainDeclaration(const std::string& sourceText)
+struct SlangEntryPoint
 {
-    constexpr std::string_view kMain = "main";
-    for (std::size_t at = sourceText.find(kMain); at != std::string::npos; at = sourceText.find(kMain, at + 1))
-    {
-        if (at > 0 && IsIdentifierChar(sourceText[at - 1]))
-            continue;
-        const std::string_view rest = TrimWhitespaceView(std::string_view(sourceText).substr(at + kMain.size()));
-        if (rest.starts_with('('))
-            return at;
-    }
-    return std::string::npos;
-}
+    std::string stage;
+    std::string name;
+};
 
-// A Slang entry point names its stage with an attribute, such as
-// [shader("compute")], and the Slang lane compiles only the entry point main.
-// Returns the stage named on main, lowercase, or an empty string when the source
-// has no main or main has no [shader] attribute. Between main's attributes and its
-// name there is no brace or semicolon, so an attribute before one belongs to an
-// earlier declaration.
-static std::string FindSlangMainStage(const std::string& sourceText)
+// Finds every `[shader("<stage>")] ... <name>(` declaration in a Slang source file.
+static std::vector<SlangEntryPoint> FindSlangEntryPoints(const std::string& sourceText)
 {
-    const std::size_t mainAt = FindSlangMainDeclaration(sourceText);
-    if (mainAt == std::string::npos)
-        return {};
+    std::vector<SlangEntryPoint> out;
     constexpr std::string_view kAttribute = "[shader(\"";
-    const std::size_t start = sourceText.rfind(kAttribute, mainAt);
-    if (start == std::string::npos)
-        return {};
-    const std::size_t nameStart = start + kAttribute.size();
-    if (sourceText.find_first_of("{};", nameStart) < mainAt)
-        return {};
-    const std::size_t nameEnd = sourceText.find('"', nameStart);
-    if (nameEnd == std::string::npos || nameEnd > mainAt)
-        return {};
-    return ToLowerAscii(sourceText.substr(nameStart, nameEnd - nameStart));
+    std::size_t pos = 0;
+    while ((pos = sourceText.find(kAttribute, pos)) != std::string::npos)
+    {
+        const std::size_t stageStart = pos + kAttribute.size();
+        const std::size_t stageEnd = sourceText.find('"', stageStart);
+        if (stageEnd == std::string::npos)
+            break;
+        const std::string stage = ToLowerAscii(sourceText.substr(stageStart, stageEnd - stageStart));
+        pos = stageEnd + 1;
+
+        const std::size_t paren = sourceText.find('(', pos);
+        const std::size_t brace = sourceText.find_first_of("{;", pos);
+        if (paren == std::string::npos || (brace != std::string::npos && brace < paren))
+            continue;
+        const std::string_view beforeParen =
+            TrimWhitespaceView(std::string_view(sourceText).substr(pos, paren - pos));
+        const std::size_t end = beforeParen.size();
+        std::size_t start = end;
+        while (start > 0 && IsIdentifierChar(beforeParen[start - 1]))
+            --start;
+        if (start < end)
+            out.push_back({stage, std::string(beforeParen.substr(start, end - start))});
+    }
+    return out;
 }
 
-// The inspector's stage key for a Slang stage name; false for a stage the
-// inspector does not compile, such as hull, domain or a ray-tracing stage.
 static bool SlangStageToStageKey(const std::string& stage, std::string& outStageKey)
 {
     if (stage == "vertex") { outStageKey = "vs"; return true; }
@@ -390,6 +386,8 @@ static bool SlangStageToStageKey(const std::string& stage, std::string& outStage
     if (stage == "compute") { outStageKey = "cs"; return true; }
     if (stage == "geometry") { outStageKey = "gs"; return true; }
     if (stage == "mesh") { outStageKey = "ms"; return true; }
+    if (stage == "hull") { outStageKey = "tcs"; return true; }
+    if (stage == "domain") { outStageKey = "tes"; return true; }
     return false;
 }
 
@@ -474,12 +472,13 @@ static void BuildShaderSourceInspector(UIElement* root, ShaderSourceAsset* src, 
     auto& assetManager = EngineCore::GetInstance().GetAssetManager();
     auto& registry = assetManager.GetRegistry();
 
-    // Stage: the extension's, else the one picked and stored in the meta. An
-    // unpicked .slang module takes the stage named on main and has no stage when
-    // main names none the inspector compiles; other generic sources default to vertex.
+    // Stage: the extension's, else the one picked in meta. An unpicked .slang
+    // module adopts the first compilable [shader("...")] entry point found.
     const bool isSlang = ext == ".slang";
+    const std::vector<SlangEntryPoint> slangEntries =
+        isSlang ? FindSlangEntryPoints(sourceText) : std::vector<SlangEntryPoint>{};
     std::string stageKey;
-    std::string slangMainStage;
+    std::string slangFirstStage;
     const bool stageFromExt = InferStageFromExtension(ext, stageKey);
     if (!stageFromExt)
     {
@@ -490,18 +489,23 @@ static void BuildShaderSourceInspector(UIElement* root, ShaderSourceAsset* src, 
             stageKey = "vs";
         else
         {
-            slangMainStage = FindSlangMainStage(sourceText);
-            SlangStageToStageKey(slangMainStage, stageKey);
+            for (const auto& ep : slangEntries)
+            {
+                if (slangFirstStage.empty())
+                    slangFirstStage = ep.stage;
+                if (SlangStageToStageKey(ep.stage, stageKey))
+                    break;
+            }
         }
     }
 
     {
         auto l = std::make_unique<Label>();
         l->AddClass("inspector-text");
-        if (stageKey.empty() && !slangMainStage.empty())
-            l->SetText("Stage: none. main is a " + slangMainStage + " entry point, a stage the inspector does not compile.");
+        if (stageKey.empty() && !slangFirstStage.empty())
+            l->SetText("Stage: none. Entry point uses '" + slangFirstStage + "', which the inspector does not compile directly.");
         else if (stageKey.empty())
-            l->SetText("Stage: none. No main entry point with a [shader] attribute, so the inspector does not compile this module.");
+            l->SetText("Stage: none. No [shader(...)] entry point found, so pick a stage below to compile this module.");
         else
             l->SetText(std::string("Stage: ") + StageKeyToPretty(stageKey) + " (" + stageKey + ")");
         root->AddChild(std::move(l));
@@ -546,21 +550,36 @@ static void BuildShaderSourceInspector(UIElement* root, ShaderSourceAsset* src, 
         addStageButton("Fragment", "fs");
         addStageButton("Compute", "cs");
         addStageButton("Geometry", "gs");
+        if (isSlang)
+            addStageButton("Mesh", "ms");
     }
 
     if (stageKey.empty())
         return;
 
-    // Entry point / defines (HLSL only for entry point; both can use defines)
+    // Entry point / defines (editable for HLSL and Slang; GLSL always uses main).
     std::string entryPoint = "main";
-    if (ext == ".hlsl")
+    if (isSlang)
+    {
+        for (const auto& ep : slangEntries)
+        {
+            std::string epKey;
+            if (SlangStageToStageKey(ep.stage, epKey) && epKey == stageKey)
+            {
+                entryPoint = ep.name;
+                break;
+            }
+        }
+    }
+    if (ext == ".hlsl" || isSlang)
     {
         auto metaEntry = GetMetaString(registry, srcPath, "shader_entry");
-        entryPoint = metaEntry.has_value() && !metaEntry->empty() ? *metaEntry : "main";
+        if (metaEntry.has_value() && !metaEntry->empty())
+            entryPoint = *metaEntry;
 
         auto l = std::make_unique<Label>();
         l->AddClass("inspector-text");
-        l->SetText("Entry point (HLSL)");
+        l->SetText(isSlang ? "Entry point (Slang)" : "Entry point (HLSL)");
         root->AddChild(std::move(l));
 
         auto f = std::make_unique<TextField>();
@@ -568,7 +587,7 @@ static void BuildShaderSourceInspector(UIElement* root, ShaderSourceAsset* src, 
         f->SetValue(entryPoint);
         f->SetOnValueChanged([root, src, srcPath, &registry, ctx](const std::string& v)
                              {
-                                 registry.SetMetaValue(srcPath, "shader_entry", v.empty() ? "main" : v);
+                                 registry.SetMetaValue(srcPath, "shader_entry", v);
                                  if (UIElement::IsInEventDispatch())
                                      root->PostAction([root, src, ctx]()
                                                       { ClearChildren(root); BuildShaderSourceInspector(root, src, ctx); });
@@ -582,10 +601,7 @@ static void BuildShaderSourceInspector(UIElement* root, ShaderSourceAsset* src, 
     }
     else
     {
-        // GLSL and Slang compile the entry point named main.
         entryPoint = "main";
-        if (isSlang)
-            AddTextBlock(root, "Entry point: main");
     }
 
     std::string definesCsv;
@@ -621,8 +637,8 @@ static void BuildShaderSourceInspector(UIElement* root, ShaderSourceAsset* src, 
     // there is no compile to fail: say how to turn it on instead.
     if (isSlang && !Rendering::ShaderCompileService::IsSlangLaneEnabled())
     {
-        InspectorUI::AddInfoCard(root, "Not compiled: the Slang lane is off. Start the editor with GE_SHADER_SLANG_LANE=1 "
-                                       "and GE_SLANGC=<path to slangc.exe> to compile Slang modules.");
+        InspectorUI::AddInfoCard(root, "Not compiled: Slang compilation is disabled in this environment. "
+                                       "Unset GE_SHADER_SLANG_LANE (or set it to 1) to compile .slang shaders.");
         return;
     }
 

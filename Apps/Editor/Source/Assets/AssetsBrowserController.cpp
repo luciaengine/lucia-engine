@@ -4835,6 +4835,9 @@ void AssetsBrowserController::HandleDirectoryAction(const std::filesystem::path&
     case EditorContextMenu::DirectoryAction::CreateSurfaceShader:
         CreateNewSurfaceShaderInDirectory(directory);
         break;
+    case EditorContextMenu::DirectoryAction::CreateSlangShader:
+        CreateNewSlangShaderInDirectory(directory);
+        break;
     case EditorContextMenu::DirectoryAction::CreateNavGrid:
         CreateNewNavGridInDirectory(directory);
         break;
@@ -5108,6 +5111,28 @@ void AssetsBrowserController::CreateNewSurfaceShaderInDirectory(const std::files
     if (material.path.empty())
         Editor::ReportFailedCreate("Surface Shader Material", dir);
     RevealCreatedAsset(result.path);
+}
+
+void AssetsBrowserController::CreateNewSlangShaderInDirectory(const std::filesystem::path& dir)
+{
+    if (!m_Context) return;
+    auto result = Editor::CreateAssetFile(dir, "NewShader", ".slang",
+        [](const std::string&) {
+            return std::string(
+                "struct PushConstants { uint count; };\n"
+                "[[vk::push_constant]] PushConstants pc;\n"
+                "[[vk::binding(0, 0)]] RWStructuredBuffer<float> outputBuffer;\n\n"
+                "[shader(\"compute\")]\n"
+                "[numthreads(64, 1, 1)]\n"
+                "void main(uint3 tid : SV_DispatchThreadID)\n"
+                "{\n"
+                "    if (tid.x >= pc.count)\n"
+                "        return;\n"
+                "    outputBuffer[tid.x] = float(tid.x);\n"
+                "}\n");
+        },
+        "Create Slang Shader", m_Context->UndoRedo, m_Context->Assets);
+    FinishCreateInFolder("Slang Shader", dir, result.path);
 }
 
 void AssetsBrowserController::CreateNewNavGridInDirectory(const std::filesystem::path& dir)

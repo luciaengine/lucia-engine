@@ -575,20 +575,38 @@ def Preprocess(source: Path, stage: str, glslc: Path, defines: list[str],
         raise CookError(f"glslc -E failed for {source}:\n{result.stderr}")
 
 
-def CookFile(source: Path, stage: str, glslc: Path, naga: Path, tint: Path | None,
+def CookFile(source: Path, stage: str, glslc: Path | None, naga: Path, tint: Path | None,
              validate: bool, defines: list[str], include_dirs: list[Path],
-             out_wgsl: Path, scratch: Path, *, optimize_spirv: bool = True) -> None:
-    flattened = scratch / (source.stem + ".pp" + source.suffix)
-    Preprocess(source, stage, glslc, defines, include_dirs, flattened)
-    compile_source = scratch / (source.stem + ".rewritten" + source.suffix)
-    compile_source.write_text(RewritePushConstants(flattened.read_text()))
-
+             out_wgsl: Path, scratch: Path, *, optimize_spirv: bool = True,
+             slangc: Path | None = None, entry_point: str = "main") -> None:
     spv = scratch / (source.stem + ".spv")
-    cmd = [glslc, "--target-env=vulkan1.1", f"-fshader-stage={stage}",
-           "-O" if optimize_spirv else "-O0", compile_source, "-o", spv]
-    result = Run(cmd)
-    if result.returncode != 0:
-        raise CookError(f"glslc failed for {source}:\n{result.stderr}")
+    if source.suffix.lower() == ".slang":
+        tool = slangc or FindTool("slangc", None)
+        if tool is None:
+            raise CookError("slangc not found - install shader-slang via vcpkg or pass --slangc")
+        cmd = [tool, source, "-target", "spirv", "-profile", "spirv_1_3",
+               "-matrix-layout-column-major", "-O" if optimize_spirv else "-O0",
+               "-preserve-params", "-entry", entry_point, "-stage", stage, "-o", spv]
+        for define in defines:
+            cmd.append(f"-D{define}")
+        for inc in include_dirs:
+            cmd += ["-I", inc]
+        result = Run(cmd)
+        if result.returncode != 0:
+            raise CookError(f"slangc failed for {source}:\n{result.stderr or result.stdout}")
+    else:
+        if glslc is None:
+            raise CookError("glslc not found (Vulkan SDK or --glslc)")
+        flattened = scratch / (source.stem + ".pp" + source.suffix)
+        Preprocess(source, stage, glslc, defines, include_dirs, flattened)
+        compile_source = scratch / (source.stem + ".rewritten" + source.suffix)
+        compile_source.write_text(RewritePushConstants(flattened.read_text()))
+
+        cmd = [glslc, "--target-env=vulkan1.1", f"-fshader-stage={stage}",
+               "-O" if optimize_spirv else "-O0", compile_source, "-o", spv]
+        result = Run(cmd)
+        if result.returncode != 0:
+            raise CookError(f"glslc failed for {source}:\n{result.stderr}")
 
     split = scratch / (source.stem + ".split.spv")
     spirv_opt = FindTool("spirv-opt", None)
@@ -664,15 +682,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("sources", nargs="*", type=Path,
-                        help="GLSL stage files (.vert/.frag/.comp)")
+                        help="GLSL or Slang stage files (.vert/.frag/.comp/.slang)")
     parser.add_argument("--out-dir", type=Path, default=Path("."),
                         help="directory for the emitted .wgsl files")
+    parser.add_argument("--stage", choices=["vertex", "fragment", "compute"],
+                        help="explicit shader stage (required for .slang inputs)")
+    parser.add_argument("--entry", default="main",
+                        help="entry point function name (default: main)")
     parser.add_argument("--define", "-D", action="append", default=[], dest="defines")
     parser.add_argument("--include", "-I", action="append", default=[], dest="includes",
                         type=Path)
     parser.add_argument("--no-validate", action="store_true",
                         help="skip the tint conformance gate (explicit risk opt-in)")
     parser.add_argument("--glslc", help="override glslc path")
+    parser.add_argument("--slangc", help="override slangc path")
     parser.add_argument("--naga", help="override naga path")
     parser.add_argument("--tint", help="override tint path")
     parser.add_argument("--self-test", action="store_true",
@@ -680,11 +703,9 @@ def main() -> int:
     args = parser.parse_args()
 
     glslc = FindTool("glslc", args.glslc)
+    slangc = FindTool("slangc", args.slangc)
     naga = FindTool("naga", args.naga)
     tint = FindTool("tint", args.tint)
-    if glslc is None:
-        print("shadercook: glslc not found (Vulkan SDK or --glslc)", file=sys.stderr)
-        return 2
     if naga is None:
         print("shadercook: naga not found - run Tools/ShaderCook/toolchain/setup.py "
               "to fetch it (or pass --naga)", file=sys.stderr)
@@ -692,6 +713,9 @@ def main() -> int:
 
     try:
         if args.self_test:
+            if glslc is None:
+                print("shadercook: glslc not found (Vulkan SDK or --glslc)", file=sys.stderr)
+                return 2
             return SelfTest(glslc, naga, tint, validate=not args.no_validate)
 
         if not args.sources:
@@ -699,13 +723,19 @@ def main() -> int:
         args.out_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory() as tempdir:
             for source in args.sources:
-                stage = kStageByExtension.get(source.suffix)
-                if stage is None:
-                    raise CookError(f"cannot infer shader stage from '{source}' "
-                                    f"(expected one of {sorted(kStageByExtension)})")
+                if source.suffix.lower() == ".slang":
+                    stage = args.stage
+                    if stage is None:
+                        raise CookError(f"pass --stage vertex|fragment|compute for Slang file '{source}'")
+                else:
+                    stage = args.stage or kStageByExtension.get(source.suffix)
+                    if stage is None:
+                        raise CookError(f"cannot infer shader stage from '{source}' "
+                                        f"(expected one of {sorted(kStageByExtension)} or .slang)")
                 out = args.out_dir / (source.stem + ".wgsl")
                 CookFile(source, stage, glslc, naga, tint, not args.no_validate,
-                         args.defines, args.includes, out, Path(tempdir))
+                         args.defines, args.includes, out, Path(tempdir),
+                         slangc=slangc, entry_point=args.entry)
                 print(f"cooked {source} -> {out}")
     except CookError as error:
         print(f"shadercook: {error}", file=sys.stderr)

@@ -644,6 +644,7 @@ SOFTWARE.
 
 - **DirectX-Headers (`microsoft/DirectX-Headers`):** Used via vcpkg on Windows for the optional DirectX 12 backend under the MIT License (`Copyright (c) Microsoft Corporation`).
 - **DirectX Shader Compiler (`microsoft/DirectXShaderCompiler`):** Used via vcpkg on Windows for HLSL Shader Model 6.6 to DXIL compilation under the University of Illinois/NCSA Open Source License (`Copyright (c) Microsoft Corporation`).
+- **Slang (`shader-slang/slang`):** Used via vcpkg on desktop platforms for embedded Slang shader compilation to SPIR-V under the Apache License 2.0 with LLVM Exception (`https://github.com/shader-slang/slang`).
 
 ## VoxaGame (`VoxaAILabs/VoxaGame`)
 

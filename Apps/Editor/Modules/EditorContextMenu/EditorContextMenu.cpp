@@ -66,6 +66,7 @@ constexpr uint32_t kCmdDirectoryCreateParameterCollection = 0x3026;
 constexpr uint32_t kCmdDirectoryCreateMaterialFunction = 0x3025;
 constexpr uint32_t kCmdDirectoryCreateShaderGraph = 0x3023;
 constexpr uint32_t kCmdDirectoryCreateSurfaceShader = 0x300E;
+constexpr uint32_t kCmdDirectoryCreateSlangShader = 0x3027;
 constexpr uint32_t kCmdDirectoryCreateNavGrid = 0x300F;
 // The six "Create code asset" command ids live in Editor::kCmdCreate* (CodeAssetTemplates.h)
 // so the descriptor table and this dispatch switch share a single source of truth.
@@ -419,6 +420,12 @@ void EditorContextMenu::EnsureMenu()
                 if (m_OnDirectoryAction)
                 {
                     m_OnDirectoryAction(path, DirectoryAction::CreateSurfaceShader);
+                }
+                break;
+            case kCmdDirectoryCreateSlangShader:
+                if (m_OnDirectoryAction)
+                {
+                    m_OnDirectoryAction(path, DirectoryAction::CreateSlangShader);
                 }
                 break;
             case kCmdDirectoryCreateNavGrid:
@@ -994,6 +1001,7 @@ void EditorContextMenu::ShowDirectoryMenu(const std::filesystem::path& directory
         .AddItem("Create/Material Function", kCmdDirectoryCreateMaterialFunction, MenuItemFlag_None, -1087, EditorIcons::kNode)
         .AddItem("Create/Shader Graph", kCmdDirectoryCreateShaderGraph, MenuItemFlag_None, -1087, EditorIcons::kNode)
         .AddItem("Create/Surface Shader", kCmdDirectoryCreateSurfaceShader, MenuItemFlag_None, -1086, EditorIcons::kScript)
+        .AddItem("Create/Slang Shader", kCmdDirectoryCreateSlangShader, MenuItemFlag_None, -1086, EditorIcons::kScript)
         .AddItem("Create/---5", 0, MenuItemFlag_None, -1085)
         .AddItem("Create/Animation", 0, MenuItemFlag_None, -1084, EditorIcons::kFilm)
         .AddItem("Create/Animation/Library", kCmdDirectoryCreateAnimationLibrary, MenuItemFlag_None, -1083, EditorIcons::kFilm)

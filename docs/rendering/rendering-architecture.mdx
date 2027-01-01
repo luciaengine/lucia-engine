@@ -95,7 +95,7 @@ Engine/Modules/Rendering/
 │   ├── Sources/               # Common bases (fullscreen_noinput.vert, solidcolor.frag)
 │   ├── Surfaces/              # Surface shader implementations (standard_pbr, unlit_solid)
 │   ├── AmbientOcclusion/, Graph/, Ocean/, ScreenSpaceReflections/, ScreenSpaceShadows/, UI/   # Subsystem-specific shaders
-│   ├── Slang/                 # Slang sources (types, HZB build)
+│   ├── Slang/                 # Slang sources (compiled in-process via embedded libslang)
 │   └── (root)                 # Pass-specific shaders (bloom_*, shadow_depth, tonemap, etc.)
 ├── Tests/                     # gtest unit tests
 ├── TestSupport/               # Shared fixtures and harness helpers for those tests

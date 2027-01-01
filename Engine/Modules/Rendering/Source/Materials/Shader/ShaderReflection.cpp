@@ -443,8 +443,10 @@ ShaderMeta MergeStages(const std::vector<StageReflectionResult>& stages) {
             case ShaderStageKind::Vertex:   meta.EntryPoints["vs"] = s.Meta.EntryPoint; meta.Stages["vs"] = s.Meta; break;
             case ShaderStageKind::Fragment: meta.EntryPoints["fs"] = s.Meta.EntryPoint; meta.Stages["fs"] = s.Meta; break;
             case ShaderStageKind::Compute:  meta.EntryPoints["cs"] = s.Meta.EntryPoint; meta.Stages["cs"] = s.Meta; break;
-            case ShaderStageKind::Geometry: meta.EntryPoints["gs"] = s.Meta.EntryPoint; meta.Stages["gs"] = s.Meta; break;
-            case ShaderStageKind::Mesh:     meta.EntryPoints["ms"] = s.Meta.EntryPoint; meta.Stages["ms"] = s.Meta; break;
+            case ShaderStageKind::Geometry:    meta.EntryPoints["gs"] = s.Meta.EntryPoint; meta.Stages["gs"] = s.Meta; break;
+            case ShaderStageKind::Mesh:        meta.EntryPoints["ms"] = s.Meta.EntryPoint; meta.Stages["ms"] = s.Meta; break;
+            case ShaderStageKind::TessControl: meta.EntryPoints["tcs"] = s.Meta.EntryPoint; meta.Stages["tcs"] = s.Meta; break;
+            case ShaderStageKind::TessEval:    meta.EntryPoints["tes"] = s.Meta.EntryPoint; meta.Stages["tes"] = s.Meta; break;
             default: break;
         }
         // Merge push constants (coalesce by name; OR stages)

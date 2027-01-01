@@ -1027,6 +1027,7 @@ TEST(ShippedSurfaceCompose, RuntimeVirtualTextureOptInCompilesColorDepthAndCaptu
 namespace SpriteNormalHost
 {
 using namespace GameEngine::GlslShim;
+using GameEngine::GlslShim::floor;
 using std::abs;
 #include "../Shaders/Includes/sprite_lighting.glsl"
 }

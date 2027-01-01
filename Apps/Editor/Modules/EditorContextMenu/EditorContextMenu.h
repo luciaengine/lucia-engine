@@ -31,6 +31,7 @@ namespace Platform { class Window; }
             CreateMaterialFunction,
             CreateParameterCollection,
             CreateSurfaceShader,
+            CreateSlangShader,
             CreateNavGrid,
             CreateGameSystem,
             CreateEntitySystem,

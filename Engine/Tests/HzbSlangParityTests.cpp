@@ -89,8 +89,8 @@ class HzbSlangParityTest : public ::testing::Test
   protected:
     void SetUp() override
     {
-        if (!(std::getenv("GE_SLANGC") && std::getenv("GE_SLANGC")[0]))
-            GTEST_SKIP() << "GE_SLANGC not set — external slangc unavailable";
+        if (!ShaderCompileService::IsSlangLaneEnabled())
+            GTEST_SKIP() << "Slang compiler unavailable in this build";
         std::error_code ec;
         if (!fs::exists(StagedSlangSource(), ec))
             FAIL() << StagedSlangSource().generic_string() << " is not staged in the build root";

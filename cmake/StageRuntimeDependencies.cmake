@@ -435,3 +435,64 @@ if(_ge_unresolved)
   # Keep this as a warning (not fatal) so builds remain productive.
   message(WARNING "StageRuntimeDependencies: unresolved deps for '${GE_RUNTIME_DEPS_EXECUTABLE}': ${_ge_unresolved}")
 endif()
+
+# Slang loads standard modules and optional GLSL helper modules next to its runtime library.
+# Keep non-code module files out of macOS Contents/Frameworks so codesign only sees Mach-O binaries.
+file(GLOB _ge_staged_slang_libs
+    "${GE_RUNTIME_DEPS_DEST_DIR}/libslang-compiler*.dylib"
+    "${GE_RUNTIME_DEPS_DEST_DIR}/libslang-compiler*.so*"
+    "${GE_RUNTIME_DEPS_DEST_DIR}/slang-compiler*.dll"
+    "${GE_RUNTIME_DEPS_DEST_DIR}/slang.dll")
+if(_ge_staged_slang_libs)
+  set(_ge_slang_src_dir "")
+  foreach(_dir IN LISTS _ge_search_dirs)
+    file(GLOB _ge_slang_cand
+        "${_dir}/libslang-glsl-module-*.dylib"
+        "${_dir}/libslang-glsl-module-*.so*"
+        "${_dir}/slang-glsl-module-*.dll"
+        "${_dir}/slang-standard-module-*")
+    if(_ge_slang_cand)
+      set(_ge_slang_src_dir "${_dir}")
+      break()
+    endif()
+  endforeach()
+  if(_ge_slang_src_dir)
+    file(GLOB _ge_slang_companion_libs
+        "${_ge_slang_src_dir}/libslang-glsl-module-*.dylib"
+        "${_ge_slang_src_dir}/libslang-glslang-*.dylib"
+        "${_ge_slang_src_dir}/libslang-glsl-module-*.so*"
+        "${_ge_slang_src_dir}/libslang-glslang-*.so*"
+        "${_ge_slang_src_dir}/slang-glsl-module-*.dll"
+        "${_ge_slang_src_dir}/slang-glslang-*.dll")
+    foreach(_lib IN LISTS _ge_slang_companion_libs)
+      ge_staged_copy("${_lib}" "${GE_RUNTIME_DEPS_DEST_DIR}" "StageRuntimeDependencies")
+    endforeach()
+    if(APPLE AND _ge_dest_real MATCHES "/Contents/Frameworks$")
+      file(GLOB _ge_stale_slang_mods
+          "${_ge_dest_real}/slang-standard-module-*"
+          "${_ge_dest_real}/slang.slang"
+          "${_ge_dest_real}/gfx.slang")
+      if(_ge_stale_slang_mods)
+        file(REMOVE_RECURSE ${_ge_stale_slang_mods})
+      endif()
+    else()
+      file(GLOB _ge_slang_modules
+          "${_ge_slang_src_dir}/slang-standard-module-*"
+          "${_ge_slang_src_dir}/slang.slang"
+          "${_ge_slang_src_dir}/gfx.slang")
+      foreach(_mod IN LISTS _ge_slang_modules)
+        get_filename_component(_mod_name "${_mod}" NAME)
+        if(IS_DIRECTORY "${_mod}")
+          execute_process(
+              COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_mod}" "${GE_RUNTIME_DEPS_DEST_DIR}/${_mod_name}"
+              RESULT_VARIABLE _copy_mod_rc)
+          if(NOT _copy_mod_rc EQUAL 0)
+            message(WARNING "StageRuntimeDependencies: failed copying Slang module dir '${_mod}' (rc=${_copy_mod_rc})")
+          endif()
+        else()
+          ge_staged_copy("${_mod}" "${GE_RUNTIME_DEPS_DEST_DIR}" "StageRuntimeDependencies")
+        endif()
+      endforeach()
+    endif()
+  endif()
+endif()

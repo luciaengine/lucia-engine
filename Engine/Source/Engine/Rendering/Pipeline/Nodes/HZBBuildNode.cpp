@@ -7,6 +7,7 @@
 
 #include "Assets/ShaderProgramAsset.h"
 #include "Logger/Logger.h"
+#include "Platform/Environment.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUCulling.h"
@@ -619,7 +620,8 @@ ComputePipelineId HZBBuildNode::LoadChainShader(IDevice* device, bool fromDepth,
     const char* pkgPath = fromDepth ? "Shaders/hzb_build_from_depth.shaderpkg" : "Shaders/hzb_build.shaderpkg";
     ShaderPackage pkg{};
     bool haveSlangPkg = false;
-    if (ShaderCompileService::IsSlangLaneEnabled())
+    if (Platform::EnvironmentSwitchEnabled("GE_HZB_USE_SLANG_SPIKE", false) &&
+        ShaderCompileService::IsSlangLaneEnabled())
         haveSlangPkg = TryCompileSlangChainShader(device->PreferredShaderSource(), fromDepth, pkg);
 
     std::string loadErr;

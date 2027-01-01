@@ -6,10 +6,17 @@
 #include "Platform/Environment.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <sstream>
+
+#if defined(RENDERING_HAS_SLANG) && RENDERING_HAS_SLANG
+#include <slang-com-ptr.h>
+#include <slang.h>
+#endif
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -19,6 +26,14 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace GameEngine { namespace Rendering { namespace SlangLane {
@@ -32,8 +47,6 @@ constexpr uint32_t kSlangcTimeoutMs = 60000u;
 std::string GetEnvString(const char* name)
 {
 #ifdef _WIN32
-    // GetEnvironmentVariableA reads the Win32 process environment, which both
-    // _putenv_s and SetEnvironmentVariable update.
     char buf[1024];
     const DWORD n = ::GetEnvironmentVariableA(name, buf, sizeof(buf));
     if (n == 0 || n >= sizeof(buf))
@@ -63,8 +76,6 @@ std::string Trim(const std::string& s)
 
 #ifdef _WIN32
 
-// Standard Windows argv quoting: quote when needed, double backslash runs that
-// precede a quote or the closing quote.
 void AppendQuotedArg(std::wstring& cmd, const std::wstring& arg)
 {
     if (!cmd.empty())
@@ -110,9 +121,6 @@ std::wstring Widen(const std::string& s)
     return w;
 }
 
-// Run a tool with stdout+stderr captured into one stream. Returns false on
-// spawn/timeout failure (outExitCode untouched); tool failures return true
-// with the tool's exit code.
 bool RunToolCaptured(const std::string& exePath, const std::vector<std::string>& args,
                      int& outExitCode, std::string& outOutput, std::string* outError)
 {
@@ -132,8 +140,6 @@ bool RunToolCaptured(const std::string& exePath, const std::vector<std::string>&
             *outError = "SlangLane: CreatePipe failed (err=" + std::to_string(::GetLastError()) + ")";
         return false;
     }
-    // The read end stays ours only; leaking it into the child would keep the
-    // pipe open after child exit and hang the drain loop.
     ::SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
 
     STARTUPINFOW si{};
@@ -156,8 +162,6 @@ bool RunToolCaptured(const std::string& exePath, const std::vector<std::string>&
         return false;
     }
 
-    // Drain until EOF (child exit closes its end); the child can't outlive the
-    // drain by more than the wait timeout below.
     outOutput.clear();
     char buf[4096];
     DWORD n = 0;
@@ -188,18 +192,135 @@ bool RunToolCaptured(const std::string& exePath, const std::vector<std::string>&
 
 #else // !_WIN32
 
-bool RunToolCaptured(const std::string& exePath, const std::vector<std::string>&, int&,
-                     std::string&, std::string* outError)
+bool RunToolCaptured(const std::string& exePath, const std::vector<std::string>& args,
+                     int& outExitCode, std::string& outOutput, std::string* outError)
 {
-    if (outError)
-        *outError = "SlangLane: subprocess runner is Windows-only in the spike (exe: " +
-                    exePath + ")";
-    return false;
+    int pipeFds[2] = {-1, -1};
+    if (::pipe(pipeFds) != 0)
+    {
+        if (outError)
+            *outError = "SlangLane: pipe() failed (errno=" + std::to_string(errno) + ")";
+        return false;
+    }
+
+    const pid_t pid = ::fork();
+    if (pid < 0)
+    {
+        const int err = errno;
+        ::close(pipeFds[0]);
+        ::close(pipeFds[1]);
+        if (outError)
+            *outError = "SlangLane: fork() failed (errno=" + std::to_string(err) + ")";
+        return false;
+    }
+
+    if (pid == 0)
+    {
+        ::close(pipeFds[0]);
+        ::dup2(pipeFds[1], STDOUT_FILENO);
+        ::dup2(pipeFds[1], STDERR_FILENO);
+        ::close(pipeFds[1]);
+
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 2);
+        argv.push_back(const_cast<char*>(exePath.c_str()));
+        for (const auto& a : args)
+            argv.push_back(const_cast<char*>(a.c_str()));
+        argv.push_back(nullptr);
+
+        ::execvp(exePath.c_str(), argv.data());
+        _exit(127);
+    }
+
+    ::close(pipeFds[1]);
+    const int flags = ::fcntl(pipeFds[0], F_GETFL, 0);
+    if (flags >= 0)
+        ::fcntl(pipeFds[0], F_SETFL, flags | O_NONBLOCK);
+
+    outOutput.clear();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kSlangcTimeoutMs);
+    bool timedOut = false;
+    char buf[4096];
+    for (;;)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline)
+        {
+            timedOut = true;
+            break;
+        }
+        const int remainingMs = static_cast<int>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+        struct pollfd pfd{};
+        pfd.fd = pipeFds[0];
+        pfd.events = POLLIN;
+        const int pr = ::poll(&pfd, 1, remainingMs > 0 ? remainingMs : 1);
+        if (pr < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (pr == 0)
+            continue;
+        bool eof = false;
+        for (;;)
+        {
+            const ssize_t n = ::read(pipeFds[0], buf, sizeof(buf));
+            if (n > 0)
+            {
+                outOutput.append(buf, static_cast<size_t>(n));
+            }
+            else if (n == 0)
+            {
+                eof = true;
+                break;
+            }
+            else if (errno == EAGAIN || errno == EWOULDBLOCK)
+            {
+                break;
+            }
+            else if (errno == EINTR)
+            {
+                continue;
+            }
+            else
+            {
+                eof = true;
+                break;
+            }
+        }
+        if (eof)
+            break;
+    }
+    ::close(pipeFds[0]);
+
+    int status = 0;
+    if (timedOut)
+    {
+        ::kill(pid, SIGKILL);
+        ::waitpid(pid, &status, 0);
+        if (outError)
+            *outError = "SlangLane: '" + exePath + "' timed out after " +
+                        std::to_string(kSlangcTimeoutMs) + "ms";
+        return false;
+    }
+
+    while (::waitpid(pid, &status, 0) < 0)
+    {
+        if (errno != EINTR)
+        {
+            if (outError)
+                *outError = "SlangLane: waitpid() failed (errno=" + std::to_string(errno) + ")";
+            return false;
+        }
+    }
+    outExitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    return true;
 }
 
 #endif // _WIN32
 
-// Probe `slangc -v` once per resolved path (the version prints to stderr).
 bool ProbeVersion(const std::string& slangcPath, std::string& outVersion, std::string* outError)
 {
     static std::mutex s_Mutex;
@@ -230,9 +351,6 @@ bool ProbeVersion(const std::string& slangcPath, std::string& outVersion, std::s
     return true;
 }
 
-// Parse a Makefile-style depfile ("target: dep dep ...") into dependency
-// paths. slangc escapes ':' as "\:", spaces as "\ ", and '\' as "\\"; a
-// trailing '\' continues the line.
 std::vector<std::string> ParseDepfile(const std::string& text)
 {
     std::vector<std::string> deps;
@@ -252,7 +370,6 @@ std::vector<std::string> ParseDepfile(const std::string& text)
             }
             if (next == '\n' || (next == '\r' && i + 2 < text.size() && text[i + 2] == '\n'))
             {
-                // Line continuation: acts as a separator.
                 i += (next == '\r') ? 2 : 1;
                 if (!token.empty() && pastTarget)
                     deps.push_back(token);
@@ -264,7 +381,6 @@ std::vector<std::string> ParseDepfile(const std::string& text)
         }
         if (c == ':' && !pastTarget)
         {
-            // Unescaped colon ends the make target; deps follow.
             pastTarget = true;
             token.clear();
             continue;
@@ -283,93 +399,306 @@ std::vector<std::string> ParseDepfile(const std::string& text)
     return deps;
 }
 
-bool MapStageName(const std::string& stageKey, std::string& outSlangStage)
+bool MapStageNameCli(const std::string& stageKey, std::string& outSlangStage)
 {
     if (stageKey == "vs") { outSlangStage = "vertex"; return true; }
     if (stageKey == "fs") { outSlangStage = "fragment"; return true; }
     if (stageKey == "cs") { outSlangStage = "compute"; return true; }
     if (stageKey == "gs") { outSlangStage = "geometry"; return true; }
     if (stageKey == "ms") { outSlangStage = "mesh"; return true; }
+    if (stageKey == "ts" || stageKey == "as") { outSlangStage = "amplification"; return true; }
+    if (stageKey == "tcs" || stageKey == "hs") { outSlangStage = "hull"; return true; }
+    if (stageKey == "tes" || stageKey == "ds") { outSlangStage = "domain"; return true; }
+    if (stageKey == "rgen") { outSlangStage = "raygeneration"; return true; }
+    if (stageKey == "rmiss") { outSlangStage = "miss"; return true; }
+    if (stageKey == "rchit") { outSlangStage = "closesthit"; return true; }
+    if (stageKey == "rahit") { outSlangStage = "anyhit"; return true; }
+    if (stageKey == "rint") { outSlangStage = "intersection"; return true; }
+    if (stageKey == "rcall") { outSlangStage = "callable"; return true; }
     return false;
 }
 
-} // namespace
+#if defined(RENDERING_HAS_SLANG) && RENDERING_HAS_SLANG
 
-bool Enabled()
+bool MapStageEmbedded(const std::string& stageKey, SlangStage& outStage)
 {
-    return Platform::EnvironmentSwitchEnabled("GE_SHADER_SLANG_LANE", false);
+    if (stageKey == "vs") { outStage = SLANG_STAGE_VERTEX; return true; }
+    if (stageKey == "fs") { outStage = SLANG_STAGE_FRAGMENT; return true; }
+    if (stageKey == "cs") { outStage = SLANG_STAGE_COMPUTE; return true; }
+    if (stageKey == "gs") { outStage = SLANG_STAGE_GEOMETRY; return true; }
+    if (stageKey == "ms") { outStage = SLANG_STAGE_MESH; return true; }
+    if (stageKey == "ts" || stageKey == "as") { outStage = SLANG_STAGE_AMPLIFICATION; return true; }
+    if (stageKey == "tcs" || stageKey == "hs") { outStage = SLANG_STAGE_HULL; return true; }
+    if (stageKey == "tes" || stageKey == "ds") { outStage = SLANG_STAGE_DOMAIN; return true; }
+    if (stageKey == "rgen") { outStage = SLANG_STAGE_RAY_GENERATION; return true; }
+    if (stageKey == "rmiss") { outStage = SLANG_STAGE_MISS; return true; }
+    if (stageKey == "rchit") { outStage = SLANG_STAGE_CLOSEST_HIT; return true; }
+    if (stageKey == "rahit") { outStage = SLANG_STAGE_ANY_HIT; return true; }
+    if (stageKey == "rint") { outStage = SLANG_STAGE_INTERSECTION; return true; }
+    if (stageKey == "rcall") { outStage = SLANG_STAGE_CALLABLE; return true; }
+    return false;
 }
 
-bool EnsureAvailable(std::string* outError)
+// Slang documents a single IGlobalSession and its child sessions as non-thread-safe.
+// Serialize access through this mutex so concurrent compiles share one stdlib load safely.
+std::mutex g_EmbeddedMutex;
+Slang::ComPtr<slang::IGlobalSession> g_GlobalSession;
+
+slang::IGlobalSession* GetOrCreateGlobalSessionLocked(std::string* outError)
 {
-    if (!Enabled())
+    if (g_GlobalSession)
+        return g_GlobalSession.get();
+
+    SlangGlobalSessionDesc desc{};
+    desc.enableGLSL = true;
+    const SlangResult res = slang::createGlobalSession(&desc, g_GlobalSession.writeRef());
+    if (SLANG_FAILED(res) || !g_GlobalSession)
     {
+        g_GlobalSession = nullptr;
         if (outError)
-            *outError = ".slang sources require the Slang dev lane: set GE_SHADER_SLANG_LANE=1 "
-                        "and GE_SLANGC=<path to slangc.exe>";
-        return false;
+            *outError = "SlangLane: slang::createGlobalSession failed (hr=" +
+                        std::to_string(res) + ")";
+        return nullptr;
     }
-    const std::string slangc = SlangcPathFromEnv();
-    if (slangc.empty())
-    {
-        if (outError)
-            *outError = "SlangLane: GE_SHADER_SLANG_LANE is set but GE_SLANGC is not — point it "
-                        "at slangc.exe (the binary is NOT vendored; SlangCompileLane.h records "
-                        "the expected Slang version and its download)";
-        return false;
-    }
-    std::error_code ec;
-    if (!fs::exists(fs::path(slangc), ec))
-    {
-        if (outError)
-            *outError = "SlangLane: GE_SLANGC does not exist: " + slangc;
-        return false;
-    }
-    std::string version;
-    return ProbeVersion(slangc, version, outError);
+    return g_GlobalSession.get();
 }
 
-std::string KeyDiscriminator()
+std::string BlobToString(slang::IBlob* blob)
 {
-    std::string version;
-    std::string err;
-    if (!ProbeVersion(SlangcPathFromEnv(), version, &err))
-        return "slang:unavailable"; // EnsureAvailable() already failed the compile loudly
-    return "slang:" + version;
+    if (!blob || !blob->getBufferPointer() || blob->getBufferSize() == 0)
+        return {};
+    return std::string(static_cast<const char*>(blob->getBufferPointer()), blob->getBufferSize());
 }
 
-bool CompileStage(const StageInput& in, std::vector<uint32_t>& outWords,
-                  std::string& outDiagnostics, std::vector<std::string>& outModuleDeps)
+void AppendDiag(std::string& dst, slang::IBlob* blob)
 {
-    outWords.clear();
-    outModuleDeps.clear();
+    const std::string text = Trim(BlobToString(blob));
+    if (text.empty())
+        return;
+    if (!dst.empty())
+        dst += '\n';
+    dst += text;
+}
 
-    std::string laneErr;
-    if (!EnsureAvailable(&laneErr))
-    {
-        outDiagnostics = laneErr;
-        return false;
-    }
-
-    std::string slangStage;
-    if (!MapStageName(in.stageKey, slangStage))
+bool CompileStageEmbedded(const StageInput& in,
+                          std::vector<uint32_t>& outWords,
+                          std::string& outDiagnostics,
+                          std::vector<std::string>& outModuleDeps)
+{
+    SlangStage slangStage = SLANG_STAGE_NONE;
+    if (!MapStageEmbedded(in.stageKey, slangStage))
     {
         outDiagnostics = "SlangLane: unsupported stage key '" + in.stageKey + "'";
         return false;
     }
 
+    const std::string entryName = in.entryPoint.empty() ? std::string("main") : in.entryPoint;
+
+    // Resolve the source text before holding the Slang mutex.
+    std::string sourceText;
+    const std::string sourcePathStr = in.sourcePath.string();
+    if (!in.inlineSource.empty())
+    {
+        sourceText = in.inlineSource;
+    }
+    else
+    {
+        const ShaderSourceCache::EntryPtr entry =
+            ShaderSourceCache::Get().Read(in.sourcePath, ShaderSourceCache::NormalizedKey(in.sourcePath));
+        if (!entry)
+        {
+            outDiagnostics = "SlangLane: failed to read source file '" + sourcePathStr + "'";
+            return false;
+        }
+        sourceText = entry->Bytes;
+    }
+
+    std::vector<std::string> searchPathStrings;
+    searchPathStrings.reserve(in.includeDirs.size());
+    std::vector<const char*> searchPathPtrs;
+    searchPathPtrs.reserve(in.includeDirs.size());
+    for (const auto& d : in.includeDirs)
+    {
+        if (d.empty())
+            continue;
+        searchPathStrings.push_back(d.string());
+        searchPathPtrs.push_back(searchPathStrings.back().c_str());
+    }
+
+    std::vector<std::pair<std::string, std::string>> macroStorage;
+    macroStorage.reserve(in.defines.size());
+    std::vector<slang::PreprocessorMacroDesc> macros;
+    macros.reserve(in.defines.size());
+    for (const auto& def : in.defines)
+    {
+        if (def.empty())
+            continue;
+        const size_t eq = def.find('=');
+        if (eq == std::string::npos)
+            macroStorage.emplace_back(def, "1");
+        else
+            macroStorage.emplace_back(def.substr(0, eq), def.substr(eq + 1));
+        macros.push_back({macroStorage.back().first.c_str(), macroStorage.back().second.c_str()});
+    }
+
+    std::lock_guard<std::mutex> lock(g_EmbeddedMutex);
+    slang::IGlobalSession* globalSession = GetOrCreateGlobalSessionLocked(&outDiagnostics);
+    if (!globalSession)
+        return false;
+
+    const char* profileName = in.targetSpirv16 ? "spirv_1_6" : "spirv_1_5";
+    slang::TargetDesc targetDesc{};
+    targetDesc.format = SLANG_SPIRV;
+    targetDesc.profile = globalSession->findProfile(profileName);
+
+    std::vector<slang::CompilerOptionEntry> options;
+    auto pushBool = [&options](slang::CompilerOptionName name, bool val) {
+        slang::CompilerOptionEntry entry{};
+        entry.name = name;
+        entry.value.kind = slang::CompilerOptionValueKind::Int;
+        entry.value.intValue0 = val ? 1 : 0;
+        options.push_back(entry);
+    };
+    auto pushInt = [&options](slang::CompilerOptionName name, int32_t val) {
+        slang::CompilerOptionEntry entry{};
+        entry.name = name;
+        entry.value.kind = slang::CompilerOptionValueKind::Int;
+        entry.value.intValue0 = val;
+        options.push_back(entry);
+    };
+
+    pushBool(slang::CompilerOptionName::EmitSpirvDirectly, true);
+    pushBool(slang::CompilerOptionName::MatrixLayoutColumn, true);
+    pushBool(slang::CompilerOptionName::PreserveParameters, true);
+    pushInt(slang::CompilerOptionName::Optimization,
+            in.optimize ? SLANG_OPTIMIZATION_LEVEL_DEFAULT : SLANG_OPTIMIZATION_LEVEL_NONE);
+
+    slang::SessionDesc sessionDesc{};
+    sessionDesc.targets = &targetDesc;
+    sessionDesc.targetCount = 1;
+    sessionDesc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
+    sessionDesc.searchPaths = searchPathPtrs.empty() ? nullptr : searchPathPtrs.data();
+    sessionDesc.searchPathCount = static_cast<SlangInt>(searchPathPtrs.size());
+    sessionDesc.preprocessorMacros = macros.empty() ? nullptr : macros.data();
+    sessionDesc.preprocessorMacroCount = static_cast<SlangInt>(macros.size());
+    sessionDesc.compilerOptionEntries = options.data();
+    sessionDesc.compilerOptionEntryCount = static_cast<uint32_t>(options.size());
+
+    Slang::ComPtr<slang::ISession> session;
+    if (SLANG_FAILED(globalSession->createSession(sessionDesc, session.writeRef())) || !session)
+    {
+        outDiagnostics = "SlangLane: IGlobalSession::createSession failed";
+        return false;
+    }
+
+    const std::string moduleStem = in.sourcePath.stem().string();
+    const std::string moduleName = moduleStem.empty() ? std::string("ge_slang_module") : moduleStem;
+
+    Slang::ComPtr<slang::IBlob> diagnostics;
+    slang::IModule* module = session->loadModuleFromSourceString(
+        moduleName.c_str(), sourcePathStr.c_str(), sourceText.c_str(), diagnostics.writeRef());
+    AppendDiag(outDiagnostics, diagnostics.get());
+    if (!module)
+    {
+        if (outDiagnostics.empty())
+            outDiagnostics = "SlangLane: failed to load module '" + moduleName + "'";
+        return false;
+    }
+
+    Slang::ComPtr<slang::IEntryPoint> entryPoint;
+    diagnostics = nullptr;
+    if (SLANG_FAILED(module->findAndCheckEntryPoint(
+            entryName.c_str(), slangStage, entryPoint.writeRef(), diagnostics.writeRef())) ||
+        !entryPoint)
+    {
+        AppendDiag(outDiagnostics, diagnostics.get());
+        if (outDiagnostics.empty())
+            outDiagnostics = "SlangLane: entry point '" + entryName + "' not found for stage '" +
+                             in.stageKey + "'";
+        return false;
+    }
+
+    slang::IComponentType* components[] = {module, entryPoint.get()};
+    Slang::ComPtr<slang::IComponentType> composite;
+    diagnostics = nullptr;
+    if (SLANG_FAILED(session->createCompositeComponentType(
+            components, 2, composite.writeRef(), diagnostics.writeRef())) ||
+        !composite)
+    {
+        AppendDiag(outDiagnostics, diagnostics.get());
+        return false;
+    }
+
+    Slang::ComPtr<slang::IComponentType> linkedProgram;
+    diagnostics = nullptr;
+    if (SLANG_FAILED(composite->link(linkedProgram.writeRef(), diagnostics.writeRef())) ||
+        !linkedProgram)
+    {
+        AppendDiag(outDiagnostics, diagnostics.get());
+        return false;
+    }
+
+    Slang::ComPtr<slang::IBlob> spirvBlob;
+    diagnostics = nullptr;
+    if (SLANG_FAILED(linkedProgram->getEntryPointCode(
+            0, 0, spirvBlob.writeRef(), diagnostics.writeRef())) ||
+        !spirvBlob)
+    {
+        AppendDiag(outDiagnostics, diagnostics.get());
+        return false;
+    }
+    AppendDiag(outDiagnostics, diagnostics.get());
+
+    const size_t byteSize = spirvBlob->getBufferSize();
+    if (byteSize == 0 || (byteSize % 4) != 0)
+    {
+        outDiagnostics = "SlangLane: emitted SPIR-V has invalid size " + std::to_string(byteSize);
+        return false;
+    }
+    outWords.resize(byteSize / 4u);
+    std::memcpy(outWords.data(), spirvBlob->getBufferPointer(), byteSize);
+
+    // Record imported module dependencies for include-hash revalidation and hot-reload.
+    const std::string rootKey = ShaderSourceCache::NormalizedKey(in.sourcePath);
+    const SlangInt32 depCount = module->getDependencyFileCount();
+    for (SlangInt32 i = 0; i < depCount; ++i)
+    {
+        const char* depPath = module->getDependencyFilePath(i);
+        if (!depPath || !depPath[0])
+            continue;
+        const std::string canonical = ShaderSourceCache::NormalizedKey(fs::path(depPath));
+        if (canonical.empty() || canonical == rootKey)
+            continue;
+        outModuleDeps.push_back(canonical);
+    }
+
+    return true;
+}
+
+#endif // RENDERING_HAS_SLANG
+
+bool CompileStageCli(const StageInput& in,
+                     std::vector<uint32_t>& outWords,
+                     std::string& outDiagnostics,
+                     std::vector<std::string>& outModuleDeps)
+{
+    std::string slangStage;
+    if (!MapStageNameCli(in.stageKey, slangStage))
+    {
+        outDiagnostics = "SlangLane: unsupported stage key '" + in.stageKey + "'";
+        return false;
+    }
+
+    const std::string entryName = in.entryPoint.empty() ? std::string("main") : in.entryPoint;
     std::error_code ec;
     fs::create_directories(in.scratchDir, ec);
 
-    // Unique scratch base: concurrent compiles (same or different keys) must
-    // not collide. Output bytes are path-independent (no -g: slangc emits no
-    // OpLine/OpString), so unique temp names cannot leak into the .spv.
     static std::atomic<uint64_t> s_Counter{0};
     std::ostringstream base;
 #ifdef _WIN32
     base << "slang_" << ::GetCurrentProcessId() << "_" << s_Counter.fetch_add(1);
 #else
-    base << "slang_" << s_Counter.fetch_add(1);
+    base << "slang_" << ::getpid() << "_" << s_Counter.fetch_add(1);
 #endif
     const fs::path spvPath = in.scratchDir / (base.str() + ".spv");
     const fs::path depPath = in.scratchDir / (base.str() + ".d");
@@ -396,15 +725,11 @@ bool CompileStage(const StageInput& in, std::vector<uint32_t>& outWords,
     args.push_back("spirv");
     args.push_back("-profile");
     args.push_back(in.targetSpirv16 ? "spirv_1_6" : "spirv_1_5");
-    // Locked spike flag set (shader-authoring-story §10.1): -O0 AND
-    // -preserve-params keep declaration-driven interfaces (Gate-1 trap T2 —
-    // DCE'd resources desync the reflected descriptor layouts from the PSO);
-    // column-major matches the engine's GLSL/std140 convention (trap D1).
     args.push_back("-matrix-layout-column-major");
-    args.push_back("-O0");
+    args.push_back(in.optimize ? "-O2" : "-O0");
     args.push_back("-preserve-params");
     args.push_back("-entry");
-    args.push_back("main");
+    args.push_back(entryName);
     args.push_back("-stage");
     args.push_back(slangStage);
     args.push_back("-o");
@@ -446,7 +771,6 @@ bool CompileStage(const StageInput& in, std::vector<uint32_t>& outWords,
         return false;
     }
 
-    // Read the emitted SPIR-V.
     {
         std::ifstream f(spvPath, std::ios::binary | std::ios::ate);
         if (!f.is_open())
@@ -475,11 +799,6 @@ bool CompileStage(const StageInput& in, std::vector<uint32_t>& outWords,
         }
     }
 
-    // Module deps for include-hash revalidation. The root source's bytes are
-    // already in the cache key (a root edit changes the key itself), so filter
-    // it — and the inline scratch file MUST be filtered: it is deleted below,
-    // and an unreadable include path would mark the cache entry permanently
-    // stale.
     {
         std::ifstream f(depPath, std::ios::binary);
         if (f.is_open())
@@ -498,8 +817,6 @@ bool CompileStage(const StageInput& in, std::vector<uint32_t>& outWords,
         }
         else
         {
-            // Fail loud, not silent: missing deps would skip revalidation and
-            // serve stale SPIR-V after a module edit.
             Logger::Log::Warning(
                 "SlangLane: depfile missing at {} — imported-module edits will "
                 "not invalidate this cache entry", depPath.string());
@@ -508,6 +825,107 @@ bool CompileStage(const StageInput& in, std::vector<uint32_t>& outWords,
 
     cleanup();
     return true;
+}
+
+} // namespace
+
+bool HasEmbeddedCompiler()
+{
+#if defined(RENDERING_HAS_SLANG) && RENDERING_HAS_SLANG
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool Enabled()
+{
+    return Platform::EnvironmentSwitchEnabled("GE_SHADER_SLANG_LANE", HasEmbeddedCompiler());
+}
+
+bool EnsureAvailable(std::string* outError)
+{
+    if (!Enabled())
+    {
+        if (outError)
+            *outError = "Slang compilation is disabled (GE_SHADER_SLANG_LANE=0). "
+                        "Unset GE_SHADER_SLANG_LANE or set it to 1 to compile .slang shaders.";
+        return false;
+    }
+
+    const std::string slangc = SlangcPathFromEnv();
+    if (!slangc.empty())
+    {
+        std::error_code ec;
+        if (!fs::exists(fs::path(slangc), ec))
+        {
+            if (outError)
+                *outError = "SlangLane: GE_SLANGC does not exist: " + slangc;
+            return false;
+        }
+        std::string version;
+        return ProbeVersion(slangc, version, outError);
+    }
+
+#if defined(RENDERING_HAS_SLANG) && RENDERING_HAS_SLANG
+    std::lock_guard<std::mutex> lock(g_EmbeddedMutex);
+    return GetOrCreateGlobalSessionLocked(outError) != nullptr;
+#else
+    if (outError)
+        *outError = "SlangLane: embedded libslang is not built in and GE_SLANGC is not set.";
+    return false;
+#endif
+}
+
+std::string KeyDiscriminator()
+{
+    const std::string slangc = SlangcPathFromEnv();
+    if (!slangc.empty())
+    {
+        std::string version;
+        std::string err;
+        if (!ProbeVersion(slangc, version, &err))
+            return "slang:unavailable";
+        return "slang-cli:" + version;
+    }
+
+#if defined(RENDERING_HAS_SLANG) && RENDERING_HAS_SLANG
+    std::lock_guard<std::mutex> lock(g_EmbeddedMutex);
+    std::string err;
+    slang::IGlobalSession* globalSession = GetOrCreateGlobalSessionLocked(&err);
+    if (!globalSession)
+        return "slang:unavailable";
+    const char* tag = globalSession->getBuildTagString();
+    return std::string("slang-embedded:") + (tag && tag[0] ? tag : "unknown");
+#else
+    return "slang:unavailable";
+#endif
+}
+
+bool CompileStage(const StageInput& in,
+                  std::vector<uint32_t>& outWords,
+                  std::string& outDiagnostics,
+                  std::vector<std::string>& outModuleDeps)
+{
+    outWords.clear();
+    outModuleDeps.clear();
+
+    std::string laneErr;
+    if (!EnsureAvailable(&laneErr))
+    {
+        outDiagnostics = laneErr;
+        return false;
+    }
+
+    if (!SlangcPathFromEnv().empty())
+        return CompileStageCli(in, outWords, outDiagnostics, outModuleDeps);
+
+#if defined(RENDERING_HAS_SLANG) && RENDERING_HAS_SLANG
+    return CompileStageEmbedded(in, outWords, outDiagnostics, outModuleDeps);
+#else
+    outDiagnostics = "SlangLane: embedded libslang is not built in and GE_SLANGC is not set.";
+    return false;
+#endif
 }
 
 }}} // namespace GameEngine::Rendering::SlangLane

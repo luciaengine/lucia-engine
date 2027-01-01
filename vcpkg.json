@@ -60,6 +60,10 @@
       "platform": "!wasm32"
     },
     {
+      "name": "shader-slang",
+      "platform": "(arm64 | x64) & (linux | osx | windows) & !uwp & !(static & staticcrt)"
+    },
+    {
       "name": "vulkan-loader",
       "features": [ "wayland", "xcb", "xlib" ],
       "platform": "linux"

@@ -540,7 +540,7 @@ constexpr const char* kProbeMainSlang =
 
 TEST(SlangCompileLane, LaneOffRejectsSlangStageBeforeAnyCacheProbe)
 {
-    ScopedEnvVar lane("GE_SHADER_SLANG_LANE", "");
+    ScopedEnvVar lane("GE_SHADER_SLANG_LANE", "0");
     TempTree tree("ge_slang_off");
     const fs::path cache = tree.Root / "Cache";
 
@@ -568,7 +568,7 @@ TEST(SlangCompileLane, GlslKeyIndependentOfLaneFlag)
 
     ShaderProgramCompileResult resOff{};
     {
-        ScopedEnvVar lane("GE_SHADER_SLANG_LANE", "");
+        ScopedEnvVar lane("GE_SHADER_SLANG_LANE", "0");
         COMPILE_OR_SKIP(MakeInlineRequest(cache, src, "probe"), resOff);
     }
     const uint64_t afterFirst = ShaderCompileService::GetTotalCompilations();
@@ -592,12 +592,8 @@ TEST(SlangCompileLane, SlangKeyNeverAliasesGlslKey)
 {
     // The no-alias guarantee behind the lane discriminator: byte-identical
     // source under identical dirs/stage must key differently per language.
-    // kMinimalGlsl happens to be accepted by BOTH compilers, so a missing
-    // discriminator would make the .slang request silently HIT (and serve)
-    // the glslang-compiled entry.
-    if (!SlangcConfigured())
-        GTEST_SKIP() << "GE_SLANGC not set — external slangc unavailable";
-    ScopedEnvVar lane("GE_SHADER_SLANG_LANE", "1");
+    if (!ShaderCompileService::IsSlangLaneEnabled() && !SlangcConfigured())
+        GTEST_SKIP() << "Slang compiler unavailable in this build";
 
     TempTree tree("ge_slang_noalias");
     const fs::path cache = tree.Root / "Cache";
@@ -617,15 +613,14 @@ TEST(SlangCompileLane, SlangKeyNeverAliasesGlslKey)
     EXPECT_NE(resGlsl.outputDir, resSlang.outputDir)
         << "identical bytes must never share a cache entry across compiler lanes";
     EXPECT_EQ(ShaderCompileService::GetTotalCompilations(), afterGlsl + 1)
-        << "the .slang request must be a real slangc compile, not a cross-lane cache HIT";
+        << "the .slang request must be a real Slang compile, not a cross-lane cache HIT";
     EXPECT_FALSE(resSlang.stageBytes.at("vs").empty());
 }
 
 TEST(SlangCompileLane, CompilesEndToEndAndRevalidatesModuleImports)
 {
-    if (!SlangcConfigured())
-        GTEST_SKIP() << "GE_SLANGC not set — external slangc unavailable";
-    ScopedEnvVar lane("GE_SHADER_SLANG_LANE", "1");
+    if (!ShaderCompileService::IsSlangLaneEnabled() && !SlangcConfigured())
+        GTEST_SKIP() << "Slang compiler unavailable in this build";
 
     TempTree tree("ge_slang_e2e");
     const fs::path cache = tree.Root / "Cache";
@@ -634,7 +629,6 @@ TEST(SlangCompileLane, CompilesEndToEndAndRevalidatesModuleImports)
     WriteTextFile(modPath, kProbeModuleV1);
     WriteTextFile(mainPath, kProbeMainSlang);
 
-    // File-based (no inlineSource): the compile reads the staged-style layout.
     ShaderProgramCompileRequest req{};
     req.debugName = "slang_e2e";
     req.baseDirectory = tree.Root;
@@ -654,15 +648,12 @@ TEST(SlangCompileLane, CompilesEndToEndAndRevalidatesModuleImports)
 
     const uint64_t afterFirst = ShaderCompileService::GetTotalCompilations();
 
-    // Unchanged inputs: HIT.
     ShaderProgramCompileResult resHit{};
     std::string err;
     ASSERT_TRUE(ShaderCompileService::CompileProgramToCache(req, ShaderSourceKind::SpirV, resHit, &err)) << err;
     EXPECT_EQ(resHit.outputDir, res.outputDir);
     EXPECT_EQ(ShaderCompileService::GetTotalCompilations(), afterFirst);
 
-    // Module edit: same key (root source unchanged), but the include-hash
-    // revalidation must flip the entry stale and recompile.
     WriteTextFile(modPath, kProbeModuleV2);
     std::error_code ec;
     fs::last_write_time(modPath, fs::file_time_type::clock::now() + std::chrono::seconds(2), ec);
@@ -673,6 +664,166 @@ TEST(SlangCompileLane, CompilesEndToEndAndRevalidatesModuleImports)
     EXPECT_EQ(resStale.outputDir, res.outputDir) << "module edits must not change the key";
     EXPECT_EQ(ShaderCompileService::GetTotalCompilations(), afterFirst + 1)
         << "an imported-module edit must force a recompile, not serve stale SPIR-V";
+}
+
+TEST(SlangCompileLane, EmbeddedCompilesWithoutEnvVars)
+{
+    ScopedEnvVar lane("GE_SHADER_SLANG_LANE", "");
+    ScopedEnvVar cli("GE_SLANGC", "");
+    if (!ShaderCompileService::IsSlangLaneEnabled())
+        GTEST_SKIP() << "Embedded libslang not linked in this build";
+
+    constexpr const char* kCompute =
+        "struct PC { uint count; };\n"
+        "[[vk::push_constant]] PC pc;\n"
+        "[[vk::binding(0, 0)]] RWStructuredBuffer<float> buf;\n"
+        "[shader(\"compute\")]\n"
+        "[numthreads(8, 1, 1)]\n"
+        "void main(uint3 tid : SV_DispatchThreadID) {\n"
+        "    if (tid.x < pc.count) buf[tid.x] = float(tid.x);\n"
+        "}\n";
+
+    TempTree tree("ge_slang_embedded");
+    ShaderProgramCompileResult res{};
+    std::string err;
+    ASSERT_TRUE(ShaderCompileService::CompileProgramToCache(
+        MakeInlineRequest(tree.Root / "Cache", tree.Root / "emb.slang", "emb", kCompute, "cs"),
+        ShaderSourceKind::SpirV, res, &err))
+        << err;
+    EXPECT_FALSE(res.stageBytes.at("cs").empty());
+    EXPECT_FALSE(res.meta.Sets.empty());
+    EXPECT_FALSE(res.meta.PushConstants.empty());
+}
+
+TEST(SlangCompileLane, MultiEntryPointSingleFileCompilesVertexAndFragment)
+{
+    if (!ShaderCompileService::IsSlangLaneEnabled())
+        GTEST_SKIP() << "Slang compiler unavailable in this build";
+
+    constexpr const char* kMulti =
+        "struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
+        "[shader(\"vertex\")]\n"
+        "VSOut vertMain(uint vid : SV_VertexID) {\n"
+        "    VSOut o;\n"
+        "    float2 p = float2((vid << 1) & 2, vid & 2);\n"
+        "    o.uv = p;\n"
+        "    o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+        "    return o;\n"
+        "}\n"
+        "[shader(\"fragment\")]\n"
+        "float4 fragMain(VSOut i) : SV_Target0 {\n"
+        "    return float4(i.uv, 0.0, 1.0);\n"
+        "}\n";
+
+    TempTree tree("ge_slang_multi");
+    const fs::path src = tree.Root / "quad.slang";
+    WriteTextFile(src, kMulti);
+
+    ShaderProgramCompileRequest req{};
+    req.debugName = "slang_multi";
+    req.baseDirectory = tree.Root;
+    req.cacheRoot = tree.Root / "Cache";
+
+    ShaderStageCompileSpec vs{};
+    vs.stage = "vs";
+    vs.sourcePath = src;
+    vs.entryPoint = "vertMain";
+    req.stages.push_back(vs);
+
+    ShaderStageCompileSpec fs{};
+    fs.stage = "fs";
+    fs.sourcePath = src;
+    fs.entryPoint = "fragMain";
+    req.stages.push_back(fs);
+
+    ShaderProgramCompileResult res{};
+    std::string err;
+    ASSERT_TRUE(ShaderCompileService::CompileProgramToCache(req, ShaderSourceKind::SpirV, res, &err))
+        << err;
+    EXPECT_FALSE(res.stageBytes.at("vs").empty());
+    EXPECT_FALSE(res.stageBytes.at("fs").empty());
+}
+
+TEST(SlangCompileLane, MeshStageCompilesAtSpirv16)
+{
+    if (!ShaderCompileService::IsSlangLaneEnabled())
+        GTEST_SKIP() << "Slang compiler unavailable in this build";
+
+    constexpr const char* kSlangMesh =
+        "struct VOut { float4 pos : SV_Position; };\n"
+        "[shader(\"mesh\")]\n"
+        "[outputtopology(\"triangle\")]\n"
+        "[numthreads(1, 1, 1)]\n"
+        "void meshMain(out vertices VOut verts[3], out indices uint3 tris[1]) {\n"
+        "    SetMeshOutputCounts(3, 1);\n"
+        "    verts[0].pos = float4(0.0, 0.5, 0.0, 1.0);\n"
+        "    verts[1].pos = float4(-0.5, -0.5, 0.0, 1.0);\n"
+        "    verts[2].pos = float4(0.5, -0.5, 0.0, 1.0);\n"
+        "    tris[0] = uint3(0, 1, 2);\n"
+        "}\n";
+
+    TempTree tree("ge_slang_mesh");
+    ShaderProgramCompileRequest req =
+        MakeInlineRequest(tree.Root / "Cache", tree.Root / "tri.slang", "slang_mesh", kSlangMesh, "ms");
+    req.stages[0].entryPoint = "meshMain";
+    req.Target.Spirv = SpirvTarget::Spirv_1_6;
+
+    ShaderProgramCompileResult res{};
+    std::string err;
+    ASSERT_TRUE(ShaderCompileService::CompileProgramToCache(req, ShaderSourceKind::SpirV, res, &err))
+        << err;
+    EXPECT_FALSE(res.stageBytes.at("ms").empty());
+}
+
+TEST(SlangCompileLane, ConcurrentCompilesAreThreadSafe)
+{
+    if (!ShaderCompileService::IsSlangLaneEnabled())
+        GTEST_SKIP() << "Slang compiler unavailable in this build";
+
+    TempTree tree("ge_slang_threads");
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 8; ++t)
+    {
+        threads.emplace_back([&, t]() {
+            const std::string src =
+                "[[vk::binding(0, 0)]] RWStructuredBuffer<uint> outBuf;\n"
+                "[shader(\"compute\")]\n"
+                "[numthreads(8, 1, 1)]\n"
+                "void main(uint3 tid : SV_DispatchThreadID) { outBuf[tid.x] = tid.x + " +
+                std::to_string(t) + "u; }\n";
+            ShaderProgramCompileResult res{};
+            std::string err;
+            auto req = MakeInlineRequest(
+                tree.Root / ("Cache_" + std::to_string(t)),
+                tree.Root / ("t" + std::to_string(t) + ".slang"),
+                "t" + std::to_string(t), src.c_str(), "cs");
+            if (!ShaderCompileService::CompileProgramToCache(req, ShaderSourceKind::SpirV, res, &err) ||
+                res.stageBytes.at("cs").empty())
+            {
+                failures.fetch_add(1);
+            }
+        });
+    }
+    for (auto& th : threads)
+        th.join();
+    EXPECT_EQ(failures.load(), 0);
+}
+
+TEST(SlangCompileLane, InvalidSourceReportsDiagnostics)
+{
+    if (!ShaderCompileService::IsSlangLaneEnabled())
+        GTEST_SKIP() << "Slang compiler unavailable in this build";
+
+    TempTree tree("ge_slang_bad");
+    ShaderProgramCompileResult res{};
+    std::string err;
+    const bool ok = ShaderCompileService::CompileProgramToCache(
+        MakeInlineRequest(tree.Root / "Cache", tree.Root / "bad.slang", "bad",
+                          "[shader(\"compute\")] void main( { broken", "cs"),
+        ShaderSourceKind::SpirV, res, &err);
+    EXPECT_FALSE(ok);
+    EXPECT_FALSE(err.empty());
 }
 
 TEST(ShaderCompileCacheKey, HundredIdenticalMaterialsCompileOnce)

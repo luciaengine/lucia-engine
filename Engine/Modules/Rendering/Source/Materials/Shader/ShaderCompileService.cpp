@@ -77,7 +77,7 @@ static std::atomic<uint64_t> g_TotalCompilations{0};
 // never turn it on; a build that has shaderc may turn it OFF to run exactly as
 // a cook-only runtime does (see SetCompilerAvailable).
 static std::atomic<bool> g_CompilerAvailable{
-#if defined(__EMSCRIPTEN__) || (defined(RENDERING_HAS_SHADERC) && RENDERING_HAS_SHADERC)
+#if defined(__EMSCRIPTEN__) || (defined(RENDERING_HAS_SHADERC) && RENDERING_HAS_SHADERC) || (defined(RENDERING_HAS_SLANG) && RENDERING_HAS_SLANG)
     true
 #else
     false
@@ -126,7 +126,7 @@ bool ShaderCompileService::IsCompilerAvailable()
 
 void ShaderCompileService::SetCompilerAvailable(bool available)
 {
-#if defined(__EMSCRIPTEN__) || (defined(RENDERING_HAS_SHADERC) && RENDERING_HAS_SHADERC)
+#if defined(__EMSCRIPTEN__) || (defined(RENDERING_HAS_SHADERC) && RENDERING_HAS_SHADERC) || (defined(RENDERING_HAS_SLANG) && RENDERING_HAS_SLANG)
     g_CompilerAvailable.store(available, std::memory_order_relaxed);
 #else
     (void)available;
@@ -211,6 +211,8 @@ static bool MapStage(const std::string& stageLower, ShaderStageKind& outStage, s
     if (stageLower == "cs") { outStage = ShaderStageKind::Compute; return true; }
     if (stageLower == "gs") { outStage = ShaderStageKind::Geometry; return true; }
     if (stageLower == "ms") { outStage = ShaderStageKind::Mesh; return true; }
+    if (stageLower == "tcs" || stageLower == "hs") { outStage = ShaderStageKind::TessControl; return true; }
+    if (stageLower == "tes" || stageLower == "ds") { outStage = ShaderStageKind::TessEval; return true; }
     outErr = "Unsupported stage key: " + stageLower;
     return false;
 }
@@ -493,14 +495,13 @@ static bool CompileOneStage(const ShaderStageCompileSpec& spec,
         return false;
     }
 
-    // GLSL/Slang entry point must be main (the backend binds pName "main";
-    // the Slang lane also passes -entry main).
-    if (isGlsl || isSlang)
+    // GLSL entry point must be main (backends bind pName "main"); Slang supports
+    // arbitrary entry point names inside multi-entry-point modules and emits "main".
+    if (isGlsl)
     {
         if (!spec.entryPoint.empty() && ToLowerAscii(spec.entryPoint) != "main")
         {
-            outDiagnostics = std::string(isSlang ? "Slang" : "GLSL") +
-                             " entry point must be 'main' (got '" + spec.entryPoint + "')";
+            outDiagnostics = "GLSL entry point must be 'main' (got '" + spec.entryPoint + "')";
             return false;
         }
     }
@@ -516,6 +517,7 @@ static bool CompileOneStage(const ShaderStageCompileSpec& spec,
         si.sourcePath = srcPath;
         si.inlineSource = spec.inlineSource;
         si.stageKey = ToLowerAscii(spec.stage);
+        si.entryPoint = spec.entryPoint.empty() ? std::string("main") : spec.entryPoint;
         si.defines = spec.defines;
         // Same effective search order as the GLSL FileIncluder: the source's
         // own directory (native for file compiles, appended for inline ones),
@@ -1204,7 +1206,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         return false;
     }
 
-#if defined(__EMSCRIPTEN__) || (defined(RENDERING_HAS_SHADERC) && RENDERING_HAS_SHADERC)
+#if defined(__EMSCRIPTEN__) || (defined(RENDERING_HAS_SHADERC) && RENDERING_HAS_SHADERC) || (defined(RENDERING_HAS_SLANG) && RENDERING_HAS_SLANG)
     std::vector<CompiledStage> compiledStages;
     compiledStages.reserve(req.stages.size());
     FlatMap<std::string, uint64_t> includeHashes;
