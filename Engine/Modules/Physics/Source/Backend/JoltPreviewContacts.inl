@@ -238,3 +238,71 @@ static bool RestoreContactImpulses(JPH::PhysicsSystem& system,
     local.SetIsLastPart(false);
     return system.RestoreState(local) && system.RestoreState(incoming) && !incoming.IsFailed();
 }
+
+namespace
+{
+// Only hash immutable cooked geometry during a switch. Never decode a key
+// supplied by the other process against a local mesh BVH.
+class MeshSignature final : public JPH::StreamOut
+{
+public:
+    uint64 Value = Hashing::kFnv1a64OffsetBasis;
+    void WriteBytes(const void* data, size_t count) override { Value = Hashing::Fnv1a64(data, count, Value); }
+    bool IsFailed() const override { return false; }
+};
+
+bool LocalFace(const JPH::Shape& mesh, JPH::SubShapeID key, MeshContact& face)
+{
+    JPH::Shape::SupportingFace vertices;
+    mesh.GetSupportingFace(key, JPH::Vec3::sAxisY(), JPH::Vec3::sReplicate(1), JPH::Mat44::sIdentity(), vertices);
+    if (vertices.size() != 3)
+        return false;
+    for (size_t i = 0; i < 3; ++i)
+        face.Vertices[i] = FromJoltVec3(vertices[i]);
+    MeshSignature signature;
+    mesh.SaveBinaryState(signature);
+    face.Geometry = signature.Value;
+    return true;
+}
+}
+
+bool JoltPhysicsBackend::Impl::ReadFace(BodyHandle body, uint32 key, MeshContact& face) const
+{
+    const auto* id = bodies.Get(body);
+    if (!id)
+        return false;
+    const JPH::BodyLockRead lock(physicsSystem.GetBodyLockInterface(), *id);
+    const auto* mesh = lock.Succeeded() ? lock.GetBody().GetShape() : nullptr;
+    JPH::SubShapeID sub;
+    sub.SetValue(key);
+    return mesh && mesh->GetSubType() == JPH::EShapeSubType::Mesh && LocalFace(*mesh, sub, face);
+}
+
+bool JoltPhysicsBackend::Impl::FindFace(BodyHandle body, const MeshContact& face, uint32& key) const
+{
+    const auto* id = bodies.Get(body);
+    if (!id)
+        return false;
+    const JPH::BodyLockRead lock(physicsSystem.GetBodyLockInterface(), *id);
+    const auto* mesh = lock.Succeeded() ? lock.GetBody().GetShape() : nullptr;
+    if (!mesh || mesh->GetSubType() != JPH::EShapeSubType::Mesh)
+        return false;
+    const auto a = ToJoltVec3(face.Vertices[0]);
+    const auto b = ToJoltVec3(face.Vertices[1]);
+    const auto c = ToJoltVec3(face.Vertices[2]);
+    const auto n = (b - a).Cross(c - a);
+    if (!(n.LengthSq() > 0) || !std::isfinite(n.LengthSq()))
+        return false;
+    const auto offset = n.Normalized() * std::max(.0001f, (b - a).Length() * .001f);
+    const JPH::RayCast ray{(a + b + c) / 3.f + offset, -2.f * offset};
+    JPH::RayCastResult hit;
+    MeshContact local;
+    if (!mesh->CastRay(ray, {}, hit) || !LocalFace(*mesh, hit.mSubShapeID2, local)
+        || face.Geometry != local.Geometry)
+        return false;
+    for (size_t i = 0; i < 3; ++i)
+        if (ToJoltVec3(local.Vertices[i]) != ToJoltVec3(face.Vertices[i]))
+            return false;
+    key = hit.mSubShapeID2.GetValue();
+    return true;
+}

@@ -7,6 +7,7 @@
 #include "Types/FlatMap.h"
 
 #include <algorithm>
+#include <charconv>
 #include <map>
 #include <set>
 #include <string>
@@ -27,25 +28,43 @@ class Contacts
 
     static Json Triple(const Vector3& v) { return {v.x, v.y, v.z}; }
 
-    static Json Describe(const Shape& shape, uint32 key)
+    static Json Geometry(const Shape& shape, std::vector<uint32>& leaves)
     {
         const auto& d = shape.Dimensions;
         const float parameter = shape.Type == Shape::Kind::Plane ? shape.PlaneOffset : shape.Radius;
         Json geometry = {static_cast<int>(shape.Type), {d.x, d.y, d.z, parameter, shape.Extent}, shape.Layer, shape.Sensor};
         if (shape.Children.empty())
-            return key == shape.Key ? geometry : Json(nullptr);
-        auto children = Json::array();
-        size_t selected = shape.Children.size();
-        for (const auto& child : shape.Children)
+            leaves.push_back(shape.Key);
+        else
         {
-            if (child.Key == key)
-                selected = children.size();
-            children.push_back({Describe(child, child.Key), Triple(child.Offset), Triple(child.Rotation), child.RotationW});
+            auto children = Json::array();
+            for (const auto& child : shape.Children)
+                children.push_back({Geometry(child, leaves), Triple(child.Offset), Triple(child.Rotation), child.RotationW});
+            geometry.push_back(std::move(children));
         }
-        if (selected == shape.Children.size())
+        return geometry;
+    }
+
+    // A flat compound retains its existing child index. For a tree use the
+    // depth-first leaf number, checked against every branch and local pose.
+    static Json Describe(Physics::ContactHistory& history, Physics::BodyHandle body, const Shape& shape, uint32 key)
+    {
+        std::vector<uint32> leaves;
+        Json geometry = Geometry(shape, leaves);
+        if (shape.Type == Shape::Kind::Mesh)
+        {
+            Physics::MeshContact face;
+            if (!history.ReadFace(body, key, face))
+                return nullptr;
+            geometry.push_back({std::to_string(face.Geometry), Triple(face.Vertices[0]),
+                                Triple(face.Vertices[1]), Triple(face.Vertices[2])});
+            return geometry;
+        }
+        const auto it = std::find(leaves.begin(), leaves.end(), key);
+        if (it == leaves.end())
             return nullptr;
-        geometry.push_back(selected);
-        geometry.push_back(std::move(children));
+        if (!shape.Children.empty())
+            geometry.insert(geometry.begin() + 4, Json(static_cast<size_t>(it - leaves.begin())));
         return geometry;
     }
 
@@ -55,14 +74,31 @@ class Contacts
         Shape shape;
         if (!history.Describe(body, shape) || !data.is_array())
             return false;
+        std::vector<uint32> leaves;
+        Json geometry = Geometry(shape, leaves);
+        if (shape.Type == Shape::Kind::Mesh)
+        {
+            if (!extended || data.size() != 5 || !data[4].is_array() || data[4].size() != 4 ||
+                !data[4][0].is_string() || !std::equal(geometry.begin(), geometry.end(), data.begin()))
+                return false;
+            Physics::MeshContact face;
+            const auto& text = data[4][0].get_ref<const std::string&>();
+            const auto result = std::from_chars(text.data(), text.data() + text.size(), face.Geometry);
+            if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
+                return false;
+            for (size_t i = 0; i < 3; ++i)
+                if (!ReadTriple(data[4][i + 1], face.Vertices[i]))
+                    return false;
+            return history.FindFace(body, face, key);
+        }
         if (!shape.Children.empty())
         {
-            if (!extended || data.size() != 6 || !data[4].is_number_unsigned() ||
-                data[4].get<uint64>() >= shape.Children.size())
+            if (!extended || data.size() != 6 || !data[4].is_number_unsigned() || data[4].get<uint64>() >= leaves.size())
                 return false;
-            key = shape.Children[data[4].get<size_t>()].Key;
+            key = leaves[data[4].get<size_t>()];
+            geometry.insert(geometry.begin() + 4, data[4]);
         }
-        return data == Describe(shape, key);
+        return data == geometry;
     }
 
     static bool ReadTriple(const Json& data, Vector3& out)
@@ -128,8 +164,8 @@ public:
                 return false;
             }
             Shape left, right;
-            const auto first = history->Describe(pair.bodyA, left) ? Describe(left, pair.KeyA) : Json(nullptr);
-            const auto second = history->Describe(pair.bodyB, right) ? Describe(right, pair.KeyB) : Json(nullptr);
+            const auto first = history->Describe(pair.bodyA, left) ? Describe(*history, pair.bodyA, left, pair.KeyA) : Json(nullptr);
+            const auto second = history->Describe(pair.bodyB, right) ? Describe(*history, pair.bodyB, right, pair.KeyB) : Json(nullptr);
             if (first.is_null() || second.is_null() || pair.Points.empty() != legacy ||
                 (legacy && (!left.Children.empty() || !right.Children.empty())))
             {

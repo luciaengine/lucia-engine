@@ -791,6 +791,8 @@ struct JoltPhysicsBackend::Impl final : ContactHistory
     bool NextEvent(RawEvent& re);
     bool ReadPairs(std::vector<ContactSnapshot>& pairs, size_t limit) const override;
     bool Describe(BodyHandle body, ContactShape& shape) const override;
+    bool ReadFace(BodyHandle body, uint32 key, MeshContact& face) const override;
+    bool FindFace(BodyHandle body, const MeshContact& face, uint32& key) const override;
     bool Replace(std::span<const BodyHandle> scope, std::span<const ContactSnapshot> pairs) override;
 
     class GE_CharacterContactListener final : public JPH::CharacterContactListener
@@ -2952,6 +2954,35 @@ static bool DescribePrimitive(const JPH::Shape* geometry, ContactShape& shape)
     return true;
 }
 
+static bool DescribeBranch(const JPH::Shape* geometry, const JPH::SubShapeIDCreator& path,
+                           ContactShape& shape, unsigned depth, unsigned& remaining)
+{
+    if (depth > 8 || remaining == 0)
+        return false;
+    --remaining;
+    shape.Key = path.GetID().GetValue();
+    if (geometry->GetSubType() != JPH::EShapeSubType::StaticCompound)
+        return DescribePrimitive(geometry, shape);
+    const auto& compound = *static_cast<const JPH::StaticCompoundShape*>(geometry);
+    if (!compound.GetNumSubShapes() || compound.GetNumSubShapes() > 32)
+        return false;
+    shape.Type = ContactShape::Kind::Compound;
+    shape.Dimensions = FromJoltVec3(compound.GetCenterOfMass());
+    shape.Children.reserve(compound.GetNumSubShapes());
+    for (JPH::uint i = 0; i < compound.GetNumSubShapes(); ++i)
+    {
+        const auto& part = compound.GetSubShape(i);
+        auto& child = shape.Children.emplace_back();
+        if (!DescribeBranch(part.mShape, compound.GetSubShapeIDFromIndex(i, path), child, depth + 1, remaining))
+            return false;
+        child.Offset = FromJoltVec3(part.GetPositionCOM());
+        const auto q = part.GetRotation();
+        child.Rotation = {q.GetX(), q.GetY(), q.GetZ()};
+        child.RotationW = q.GetW();
+    }
+    return true;
+}
+
 bool JoltPhysicsBackend::Impl::Describe(BodyHandle body, ContactShape& shape) const
 {
     const JPH::BodyID* id = bodies.Get(body);
@@ -2965,26 +2996,13 @@ bool JoltPhysicsBackend::Impl::Describe(BodyHandle body, ContactShape& shape) co
     shape = {};
     shape.Layer = b.GetObjectLayer();
     shape.Sensor = b.IsSensor();
-    if (geometry->GetSubType() != JPH::EShapeSubType::StaticCompound)
-        return DescribePrimitive(geometry, shape);
-    const auto& compound = *static_cast<const JPH::StaticCompoundShape*>(geometry);
-    if (!compound.GetNumSubShapes() || compound.GetNumSubShapes() > 32)
-        return false;
-    shape.Type = ContactShape::Kind::Compound;
-    shape.Dimensions = FromJoltVec3(compound.GetCenterOfMass());
-    for (JPH::uint i = 0; i < compound.GetNumSubShapes(); ++i)
+    if (geometry->GetSubType() == JPH::EShapeSubType::Mesh)
     {
-        const auto& part = compound.GetSubShape(i);
-        auto& child = shape.Children.emplace_back();
-        if (!DescribePrimitive(part.mShape, child))
-            return false;
-        child.Key = compound.GetSubShapeIDFromIndex(i, {}).GetID().GetValue();
-        child.Offset = FromJoltVec3(part.GetPositionCOM());
-        const auto q = part.GetRotation();
-        child.Rotation = {q.GetX(), q.GetY(), q.GetZ()};
-        child.RotationW = q.GetW();
+        shape.Type = ContactShape::Kind::Mesh;
+        return true;
     }
-    return true;
+    unsigned remaining = 128;
+    return DescribeBranch(geometry, {}, shape, 0, remaining);
 }
 
 bool JoltPhysicsBackend::Impl::Replace(std::span<const BodyHandle> scope, std::span<const ContactSnapshot> pairs)

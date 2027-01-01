@@ -2,6 +2,7 @@
 
 #include "Physics/PhysicsEvents.h"
 
+#include <array>
 #include <span>
 #include <vector>
 
@@ -10,7 +11,7 @@ namespace GameEngine::Physics
 // Child order, local poses and primitive geometry must match before rebinding a contact.
 struct ContactShape
 {
-    enum class Kind : uint8 { Box, Sphere, Capsule, Plane, Compound };
+    enum class Kind : uint8 { Box, Sphere, Capsule, Plane, Compound, Mesh };
     Kind Type{};
     Vector3 Dimensions{};
     float32 Radius = 0;
@@ -23,6 +24,12 @@ struct ContactShape
     float32 RotationW = 1;
     uint32 Key = ~0u; // Local backend subshape ID, never serialized.
     std::vector<ContactShape> Children;
+};
+
+struct MeshContact
+{
+    std::array<Vector3, 3> Vertices{};
+    uint64 Geometry = 0;
 };
 
 struct SolverPoint
@@ -47,6 +54,10 @@ public:
     virtual bool ReadPairs(std::vector<ContactSnapshot>& pairs, size_t limit) const = 0;
     /// Return false for a body without a portable shape.
     virtual bool Describe(BodyHandle body, ContactShape& shape) const = 0;
+    /// Only read subshape keys obtained from the local solver. Resolve a remote
+    /// face by local collision queries before accessing its triangle data.
+    virtual bool ReadFace(BodyHandle body, uint32 key, MeshContact& face) const = 0;
+    virtual bool FindFace(BodyHandle body, const MeshContact& face, uint32& key) const = 0;
     /// Replace the event history between these bodies while the world is stopped.
     virtual bool Replace(std::span<const BodyHandle> bodies, std::span<const ContactSnapshot> pairs) = 0;
 

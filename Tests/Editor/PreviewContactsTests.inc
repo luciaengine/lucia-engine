@@ -16,64 +16,79 @@ Physics::BodyHandle AddContactBox(ECS::World& world, Physics::PhysicsWorld& simu
     return body.body;
 }
 
-TEST_F(PreviewGameplayTests, CompoundContactsUseChildIdentitiesAndTriangleMeshesStillRefuse)
+TEST_F(PreviewGameplayTests, MeshTrianglesAndNestedContactsRebindAcrossIndependentWorlds)
 {
     if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
         GTEST_SKIP() << "The physics backend is unavailable.";
     Physics::PhysicsWorldSettings settings{};
     settings.backend = Physics::PhysicsBackend::Jolt;
     settings.numThreads = 1;
-    settings.collisionSteps = 1;
     for (bool mesh : {false, true})
     {
         SCOPED_TRACE(mesh);
-        Physics::PhysicsWorld simulation(settings, nullptr);
-        ECS::World scene;
-        scene.GetSimulationClock().Pause(PauseSource::Editor);
-        auto ground = Add(scene, {"floor"}, 0);
-        auto actor = Add(scene, {"actor"}, 0);
-        Physics::BodySettings floor{};
-        if (mesh)
+        Physics::PhysicsWorld source(settings, nullptr), target(settings, nullptr);
+        ECS::World from, to;
+        auto populate = [&](ECS::World& scene, Physics::PhysicsWorld& simulation, bool reverse)
         {
-            Physics::MeshShapeDef triangles;
-            triangles.vertices = {{-3, .5f, -3}, {-3, .5f, 3}, {3, .5f, 3}, {3, .5f, -3}};
-            triangles.indices = {0, 1, 2, 0, 2, 3};
-            floor.shape = simulation.CreateShape(triangles);
-        }
-        else
-        {
-            const auto part = simulation.CreateShape(Physics::BoxShapeDef{{.5f, .5f, .5f}});
-            Physics::CompoundShapeDef compound;
-            compound.children = {{part, {0, 0, 0}}, {part, {2, 0, 0}}};
-            floor.shape = simulation.CreateShape(compound);
-        }
-        ASSERT_TRUE(floor.shape.IsValid());
-        floor.motionType = Physics::MotionType::Static;
-        floor.userData = ground.Bits();
-        Components::PhysicsBody body{};
-        body.initialized = true;
-        body.motionType = floor.motionType;
-        body.body = simulation.CreateBody(floor);
-        scene.AddComponentImmediate(ground, body);
-        AddContactBox(scene, simulation, actor, false);
+            scene.GetSimulationClock().Pause(PauseSource::Editor);
+            auto ground = Add(scene, {"floor"}, 0);
+            auto actor = Add(scene, {"actor"}, 0);
+            if (reverse)
+                AddContactBox(scene, simulation, actor, false);
+            Physics::BodySettings floor{};
+            if (mesh)
+            {
+                Physics::MeshShapeDef triangles;
+                triangles.vertices = {{-3, .5f, -3}, {-3, .5f, 3}, {3, .5f, 3}, {3, .5f, -3}};
+                triangles.indices = {0, 1, 2, 0, 2, 3};
+                floor.shape = simulation.CreateShape(triangles);
+            }
+            else
+            {
+                const auto part = simulation.CreateShape(Physics::BoxShapeDef{{.5f, .5f, .5f}});
+                Physics::CompoundShapeDef inner, outer;
+                inner.children = {{part, {3, 0, 0}}, {part, {0, 0, 0}}};
+                outer.children = {{part, {-3, 0, 0}}, {simulation.CreateShape(inner), {0, 0, 0}}};
+                floor.shape = simulation.CreateShape(outer);
+            }
+            ASSERT_TRUE(floor.shape.IsValid());
+            floor.motionType = Physics::MotionType::Static;
+            floor.userData = ground.Bits();
+            Components::PhysicsBody body{};
+            body.initialized = true;
+            body.motionType = floor.motionType;
+            body.body = simulation.CreateBody(floor);
+            scene.AddComponentImmediate(ground, body);
+            if (!reverse)
+                AddContactBox(scene, simulation, actor, false);
+        };
+        populate(from, source, false);
+        populate(to, target, true);
         std::vector<Physics::ContactState> events;
-        simulation.SetContactCallback([&](const Physics::ContactEvent& e) { events.push_back(e.state); });
-        simulation.Step(1.0f / 60);
-        ASSERT_FALSE(events.empty());
+        target.SetContactCallback([&](const Physics::ContactEvent& e) { events.push_back(e.state); });
+        constexpr float step = 1.f / 60;
+        source.Step(step);
+        if (!CapturePreviewGameplay(from, &source, State, Error))
+        {
+            ADD_FAILURE() << Error;
+            continue;
+        }
+        const auto packet = nlohmann::json::parse(State.dump());
+        ASSERT_FALSE(packet["contacts"].empty());
+        auto bad = packet;
         if (mesh)
-        {
-            EXPECT_FALSE(CapturePreviewGameplay(scene, &simulation, State, Error));
-            EXPECT_NE(Error.find("contact"), std::string::npos) << Error;
-        }
+            bad["contacts"][0]["first"][4][1][0] = 81.f;
         else
-        {
-            ASSERT_TRUE(CapturePreviewGameplay(scene, &simulation, State, Error)) << Error;
-            ASSERT_EQ(State.at("contacts").size(), 1u);
-            EXPECT_EQ(State.at("contacts")[0].at("first").size(), 6u);
-        }
-        events.clear();
-        simulation.Step(1.0f / 60);
-        EXPECT_NE(std::find(events.begin(), events.end(), Physics::ContactState::Persist), events.end());
+            bad["contacts"][0]["first"][4] = 99u;
+        EXPECT_FALSE(RestorePreviewGameplay(to, &target, bad, Error));
+        EXPECT_TRUE(events.empty());
+        ASSERT_TRUE(RestorePreviewGameplay(to, &target, packet, Error)) << Error;
+        ASSERT_TRUE(CapturePreviewGameplay(to, &target, State, Error)) << Error;
+        EXPECT_EQ(State["contacts"][0]["second"], packet["contacts"][0]["first"]);
+        target.Step(step);
+        ASSERT_FALSE(events.empty());
+        for (auto event : events)
+            EXPECT_EQ(event, Physics::ContactState::Persist);
     }
 }
 
