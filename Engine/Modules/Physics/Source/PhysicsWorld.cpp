@@ -402,6 +402,16 @@ Vector3 PhysicsWorld::GetPointVelocity(BodyHandle body, const WorldPosition& wor
     return linear + Vector3::Cross(angular, lever);
 }
 
+bool PhysicsWorld::ReadPendingForces(BodyHandle body, Vector3& force, Vector3& torque) const
+{
+    return m_Backend && m_Backend->ReadPendingForces(body, force, torque);
+}
+
+bool PhysicsWorld::ReplacePendingForces(BodyHandle body, const Vector3& force, const Vector3& torque)
+{
+    return m_Backend && m_Backend->ReplacePendingForces(body, force, torque);
+}
+
 void PhysicsWorld::AddForce(BodyHandle body, const Vector3& force)
 {
     if (m_Backend)

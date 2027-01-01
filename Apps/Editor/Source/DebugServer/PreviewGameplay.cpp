@@ -174,6 +174,9 @@ struct Pose
     Vector3 Displacement{};
     Vector3 Linear;
     Vector3 Angular;
+    Vector3 Force{};
+    Vector3 Torque{};
+    bool ReplaceForces = false;
     bool Awake = false;
     Vector3 Desired;
     Vector3 Normal;
@@ -310,7 +313,30 @@ bool ReadPose(ECS::World& world, const Scene& index, const Json& value, Pose& po
         && (motor ? ReadCharacter(value.at("character"), *motor, pose, history) : !value.contains("character"));
 }
 
-void ApplyPose(ECS::World& world, Physics::PhysicsWorld* physics, const Pose& pose)
+// Validate against the live receiving body, including a just-created spawn.
+// A pre-accumulator snapshot must clear forces queued during preview warmup.
+bool PrepareForces(const Components::PhysicsBody& body, Physics::PhysicsWorld& physics,
+                   const Json& data, Pose& pose, bool forces)
+{
+    const bool dynamic = body.motionType == Physics::MotionType::Dynamic;
+    if (data.contains("pending") != (forces && dynamic))
+        return false;
+    if (!dynamic)
+        return true;
+    Vector3 force, torque;
+    pose.ReplaceForces = physics.ReadPendingForces(body.body, force, torque);
+    if (!pose.ReplaceForces && physics.GetActiveBackend() == Physics::PhysicsBackend::Jolt)
+        return false;
+    if (!forces)
+        return true;
+    const auto& pending = data.at("pending");
+    if (!pose.ReplaceForces)
+        return pending.is_null();
+    return pending.is_object() && pending.size() == 2 && ReadVector(pending.at("force"), pose.Force)
+        && ReadVector(pending.at("torque"), pose.Torque);
+}
+
+bool ApplyPose(ECS::World& world, Physics::PhysicsWorld* physics, const Pose& pose)
 {
     if (pose.Disabled != world.HasComponent<ECS::Disabled>(pose.Entity))
         world.SetEntityEnabledImmediate(pose.Entity, !pose.Disabled);
@@ -332,6 +358,8 @@ void ApplyPose(ECS::World& world, Physics::PhysicsWorld* physics, const Pose& po
             if (!pose.Awake)
                 physics->SetBodyActive(body->body, false);
         }
+        if (pose.ReplaceForces && !physics->ReplacePendingForces(body->body, pose.Force, pose.Torque))
+            return false;
         // Keep both ends of the source interpolation interval. Never blend
         // from the destination's warmup pose or reuse its cached writeback.
         body->hasPrevPhysicsTransform = pose.HasPrevious;
@@ -358,6 +386,7 @@ void ApplyPose(ECS::World& world, Physics::PhysicsWorld* physics, const Pose& po
         motor->animationDisplacementZ = pose.Displacement.z;
         motor->WritebackRecord.Valid = false;
     }
+    return true;
 }
 } // namespace
 
@@ -382,10 +411,17 @@ static Json MotionExtensions()
     return extensions;
 }
 
-Json PreviewGameplayExtensions()
+static Json MeshExtensions()
 {
     auto extensions = MotionExtensions();
     extensions.push_back("meshSettings");
+    return extensions;
+}
+
+Json PreviewGameplayExtensions()
+{
+    auto extensions = MeshExtensions();
+    extensions.push_back("pendingForces");
     return extensions;
 }
 
@@ -433,7 +469,18 @@ bool CapturePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, J
                                {"pause", platform->pauseRemaining}, {"finished", platform->finished}};
         }
         if (const auto* body = world.GetComponent<Components::PhysicsBody>(entity))
-            row["body"] = SaveBody(*physics, *body);
+        {
+            auto& data = row["body"] = SaveBody(*physics, *body);
+            if (body->motionType == Physics::MotionType::Dynamic)
+            {
+                auto& pending = data["pending"];
+                Vector3 force, torque;
+                if (physics->ReadPendingForces(body->body, force, torque))
+                    pending = {{"force", XYZ(force)}, {"torque", XYZ(torque)}};
+                else if (physics->GetActiveBackend() == Physics::PhysicsBackend::Jolt)
+                    return Refuse(error, "Cannot read pending forces on " + id);
+            }
+        }
         if (const auto* motor = world.GetComponent<Components::CharacterController>(entity))
             row["character"] = SaveCharacter(*physics, *motor);
     }
@@ -460,7 +507,8 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
     {
         const auto& rows = state.at("entities");
         const bool extended = state.contains("extensions");
-        const bool meshes = extended && state.at("extensions") == PreviewGameplayExtensions();
+        const bool forces = extended && state.at("extensions") == PreviewGameplayExtensions();
+        const bool meshes = forces || (extended && state.at("extensions") == MeshExtensions());
         const bool history = meshes || (extended && state.at("extensions") == MotionExtensions());
         const bool runtime = history || (extended && state.at("extensions") == SpawnExtensions());
         if ((!runtime && extended && state.at("extensions") != PreviousExtensions())
@@ -484,9 +532,17 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             if (!components.Read(world, entity, rows.at(id), extended, history, meshes))
                 return Refuse(error, "Check component switches, tags, mesh, camera, light and animation clips on " + id);
         }
-        for (const auto& pose : poses)
-            if (!spawns.BuildBody(pose.Entity, pose.Local, pose.Backend))
+        // Preserve the validation pass above before allocating any new physics objects.
+        auto next = poses.begin();
+        for (const auto& [id, entity] : index)
+        {
+            auto& pose = *next++;
+            if (!spawns.BuildBody(entity, pose.Local, pose.Backend))
                 return Refuse(error, "The preview could not create a dynamic body.");
+            const auto* body = world.GetComponent<Components::PhysicsBody>(entity);
+            if (body && !PrepareForces(*body, *physics, rows.at(id).at("body"), pose, forces))
+                return Refuse(error, "Incompatible pending forces on " + id);
+        }
         if (!contacts.Read(world, physics, index, state, error))
             return false;
     }
@@ -497,7 +553,8 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
     if (!components.Apply(world))
         return Refuse(error, "A component switch could not be restored.");
     for (const Pose& pose : poses)
-        ApplyPose(world, physics, pose);
+        if (!ApplyPose(world, physics, pose))
+            return Refuse(error, "The preview body disappeared during restore.");
     contacts.Apply(physics);
     spawns.Commit();
     clock = nextClock;

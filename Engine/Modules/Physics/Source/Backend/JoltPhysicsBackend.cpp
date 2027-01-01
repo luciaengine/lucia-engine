@@ -2254,6 +2254,35 @@ uint64 JoltPhysicsBackend::ComputeDeterministicBodyChecksum(
     return hash;
 }
 
+bool JoltPhysicsBackend::ReadPendingForces(BodyHandle body, Vector3& force, Vector3& torque) const
+{
+    const auto* id = m_Impl && m_Impl->initialized ? m_Impl->bodies.Get(body) : nullptr;
+    if (!id)
+        return false;
+    const JPH::BodyLockRead lock(m_Impl->physicsSystem.GetBodyLockInterface(), *id);
+    if (!lock.Succeeded() || !lock.GetBody().IsDynamic() || !lock.GetBody().IsRigidBody())
+        return false;
+    force = FromJoltVec3(lock.GetBody().GetAccumulatedForce());
+    torque = FromJoltVec3(lock.GetBody().GetAccumulatedTorque());
+    return true;
+}
+
+bool JoltPhysicsBackend::ReplacePendingForces(BodyHandle body, const Vector3& force, const Vector3& torque)
+{
+    const auto* id = m_Impl && m_Impl->initialized ? m_Impl->bodies.Get(body) : nullptr;
+    if (!id)
+        return false;
+    JPH::BodyLockWrite lock(m_Impl->physicsSystem.GetBodyLockInterface(), *id);
+    if (!lock.Succeeded() || !lock.GetBody().IsDynamic() || !lock.GetBody().IsRigidBody())
+        return false;
+    auto& target = lock.GetBody();
+    target.ResetForce();
+    target.ResetTorque();
+    target.AddForce(ToJoltVec3(force));
+    target.AddTorque(ToJoltVec3(torque));
+    return true;
+}
+
 void JoltPhysicsBackend::AddForce(BodyHandle body, const Vector3& force)
 {
     if (!m_Impl || !m_Impl->initialized)

@@ -382,6 +382,7 @@ TEST_F(PreviewGameplayTests, MeshSettingsRequireDeclaredSupportAndKeepLocalBindi
     State["entities"]["b"].erase("mesh");
     EXPECT_FALSE(Restore());
     State = packet;
+    State["extensions"].erase(10);
     State["extensions"].erase(9);
     EXPECT_FALSE(Restore());
     EXPECT_EQ(Target.GetSimulationClock().GetTick(), 0u);
@@ -954,6 +955,7 @@ TEST_F(PreviewGameplayTests, TransfersLensAndLightValuesButKeepsLocalResourceIds
     State["entities"]["b"].erase("light");
     EXPECT_FALSE(Restore());
     State = packet;
+    State["extensions"].erase(10);
     State["extensions"].erase(9);
     State["extensions"].erase(8);
     State["extensions"].erase(7);
@@ -972,6 +974,83 @@ TEST_F(PreviewGameplayTests, TransfersLensAndLightValuesButKeepsLocalResourceIds
     EXPECT_EQ(light->Color[1], .25f);
     EXPECT_TRUE(light->CastsShadows);
     EXPECT_EQ(light->LightFunctionId, 7u);
+}
+
+TEST_F(PreviewGameplayTests, PendingForcesReplaceWarmupOnceAndAdvanceLikeTheSource)
+{
+    if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
+        GTEST_SKIP() << "The physics backend is unavailable.";
+    Physics::PhysicsWorldSettings settings{};
+    settings.backend = Physics::PhysicsBackend::Jolt;
+    settings.numThreads = 1;
+    Physics::PhysicsWorld source(settings, nullptr), target(settings, nullptr);
+    auto create = [](Physics::PhysicsWorld& physics, ECS::World& world, ECS::EntityHandle entity)
+    {
+        Physics::BodySettings spawn{};
+        spawn.shape = physics.CreateShape(Physics::SphereShapeDef{.5f});
+        spawn.userData = entity.Bits();
+        spawn.gravityScale = 0;
+        Components::PhysicsBody body{};
+        body.shape = spawn.shape;
+        body.body = physics.CreateBody(spawn);
+        body.initialized = true;
+        world.AddComponentImmediate(entity, body);
+        return body.body;
+    };
+    const auto original = create(source, Source, SourceB);
+    const auto copy = create(target, Target, B);
+    ASSERT_TRUE(source.IsBodyValid(original) && target.IsBodyValid(copy));
+    source.AddForce(original, {6, 0, 0});
+    source.AddForceAtPosition(original, {0, 3, 0}, {2, 0, 0});
+    source.AddTorque(original, {0, 0, -2});
+    target.AddForce(copy, {-9, 0, 0});
+    target.AddTorque(copy, {0, 0, 42});
+    ASSERT_TRUE(CapturePreviewGameplay(Source, &source, State, Error)) << Error;
+    const auto packet = nlohmann::json::parse(State.dump());
+    const auto& pending = packet.at("entities").at("b").at("body").at("pending");
+    EXPECT_EQ(pending.at("force"), nlohmann::json({6, 3, 0}));
+    EXPECT_EQ(pending.at("torque"), nlohmann::json({0, 0, 4}));
+
+    State["entities"]["b"]["body"]["pending"]["force"] = {1, 2};
+    EXPECT_FALSE(RestorePreviewGameplay(Target, &target, State, Error));
+    State = packet;
+    State["entities"]["b"]["body"]["pending"]["torque"][2] = 1e100;
+    EXPECT_FALSE(RestorePreviewGameplay(Target, &target, State, Error));
+    State = packet;
+    State["entities"]["b"]["body"].erase("pending");
+    EXPECT_FALSE(RestorePreviewGameplay(Target, &target, State, Error));
+    Vector3 force, torque;
+    ASSERT_TRUE(target.ReadPendingForces(copy, force, torque));
+    EXPECT_EQ(force.x, -9);
+    EXPECT_EQ(torque.z, 42);
+    EXPECT_EQ(Target.GetSimulationClock().GetTick(), 0u);
+
+    State = packet;
+    State["extensions"].erase(10);
+    EXPECT_FALSE(RestorePreviewGameplay(Target, &target, State, Error));
+    State["entities"]["b"]["body"].erase("pending");
+    ASSERT_TRUE(RestorePreviewGameplay(Target, &target, State, Error)) << Error;
+    ASSERT_TRUE(target.ReadPendingForces(copy, force, torque));
+    EXPECT_EQ(force.x, 0);
+    EXPECT_EQ(torque.z, 0);
+    for (int attempt = 0; attempt < 2; ++attempt)
+        ASSERT_TRUE(RestorePreviewGameplay(Target, &target, packet, Error)) << Error;
+    ASSERT_TRUE(target.ReadPendingForces(copy, force, torque));
+    EXPECT_EQ(force.x, 6);
+    EXPECT_EQ(torque.z, 4);
+    for (int step = 0; step < 2; ++step)
+    {
+        source.Step(1.f / 60.f);
+        target.Step(1.f / 60.f);
+        ASSERT_TRUE(target.ReadPendingForces(copy, force, torque));
+        EXPECT_EQ(force.x, 0);
+        EXPECT_EQ(torque.z, 0);
+        EXPECT_GT(target.GetLinearVelocity(copy).x, 0);
+        EXPECT_GT(target.GetAngularVelocity(copy).z, 0);
+        EXPECT_FLOAT_EQ(target.GetLinearVelocity(copy).x, source.GetLinearVelocity(original).x);
+        EXPECT_FLOAT_EQ(target.GetLinearVelocity(copy).y, source.GetLinearVelocity(original).y);
+        EXPECT_FLOAT_EQ(target.GetAngularVelocity(copy).z, source.GetAngularVelocity(original).z);
+    }
 }
 
 TEST_F(PreviewGameplayTests, RebindsLiveBodyAndCharacterWithoutSharingHandles)
@@ -1060,9 +1139,11 @@ TEST_F(PreviewGameplayTests, RebindsLiveBodyAndCharacterWithoutSharingHandles)
     EXPECT_EQ(physics.GetCharacterTransform(controller.character).position.X, 34);
     EXPECT_EQ(physics.GetCharacterLinearVelocity(controller.character).y, 1);
     EXPECT_EQ(Target.GetComponent<Components::CharacterController>(replica)->desiredVelocityY, 3);
+    State["extensions"].erase(10);
     State["extensions"].erase(9);
     State["extensions"].erase(8);
     State["extensions"].erase(7);
+    State["entities"]["ball"]["body"].erase("pending");
     State["entities"]["ball"]["body"].erase("previous");
     State["entities"]["player"]["character"].erase("displacement");
     ASSERT_TRUE(RestorePreviewGameplay(Target, &physics, State, Error)) << Error;

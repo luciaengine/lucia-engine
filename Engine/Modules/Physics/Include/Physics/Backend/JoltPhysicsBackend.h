@@ -56,6 +56,10 @@ public:
     bool IsCrossPlatformDeterministicEnabled() const override;
     PhysicsDeterminismInfo GetDeterminismInfo() const override;
     uint64 ComputeDeterministicBodyChecksum(std::vector<DeterministicBodyRecord>* outSortedBodies = nullptr) const override;
+    /// Snapshot a dynamic body's accumulators between steps. Unsupported backends return false.
+    bool ReadPendingForces(BodyHandle body, Vector3& force, Vector3& torque) const override;
+    /// Replace the next step's forces without waking the body or applying an impulse.
+    bool ReplacePendingForces(BodyHandle body, const Vector3& force, const Vector3& torque) override;
     void AddForce(BodyHandle body, const Vector3& force) override;
     void AddForceAtPosition(BodyHandle body, const Vector3& force, const WorldPosition& worldPosition) override;
     void AddTorque(BodyHandle body, const Vector3& torque) override;

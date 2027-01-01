@@ -151,6 +151,10 @@ public:
     // Forces/torques accumulate and apply during the next Step(); impulses
     // change velocity immediately. The "AtPosition" variants apply at a
     // world-space point (producing torque) — used for buoyancy at probe points.
+    /// Snapshot a dynamic body's accumulators between steps. Unsupported backends return false.
+    bool ReadPendingForces(BodyHandle body, Vector3& force, Vector3& torque) const;
+    /// Replace the next step's forces without waking the body or applying an impulse.
+    bool ReplacePendingForces(BodyHandle body, const Vector3& force, const Vector3& torque);
     void AddForce(BodyHandle body, const Vector3& force);
     void AddForceAtPosition(BodyHandle body, const Vector3& force, const WorldPosition& worldPosition);
     void AddTorque(BodyHandle body, const Vector3& torque);

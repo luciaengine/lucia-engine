@@ -296,6 +296,11 @@ public:
     virtual void SetContactCallback(ContactCallback callback) = 0;
     virtual void SetTriggerCallback(TriggerCallback callback) = 0;
     virtual void ProcessEvents() = 0;
+
+    /// Snapshot a dynamic body's accumulators between steps. Unsupported backends return false.
+    virtual bool ReadPendingForces(BodyHandle, Vector3&, Vector3&) const { return false; }
+    /// Replace the next step's forces without waking the body or applying an impulse.
+    virtual bool ReplacePendingForces(BodyHandle, const Vector3&, const Vector3&) { return false; }
 };
 
 } // namespace GameEngine::Physics
