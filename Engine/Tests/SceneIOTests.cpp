@@ -18268,3 +18268,126 @@ TEST(SceneIO, SaveThenLoad_NetIdentityAndReplicatedTransform)
     EXPECT_EQ(numericIdentity->NetId, 7ull);
     EXPECT_EQ(numericIdentity->Authority, NetworkingECS::NetAuthority::LocalOnly);
 }
+
+TEST(SceneIO, MeshRendererBatchApply_AssetGuidCacheAndParentlessRoots)
+{
+    struct CountingResolver final : Scene::ISceneAssetResolver
+    {
+        GUID KnownGuid = GUID::Derive(GUID::Null(), "meshrenderer_batch_apply_known_model");
+        mutable int ResolveCalls = 0;
+        mutable int LookupCalls = 0;
+
+        std::filesystem::path GetAssetRoot() const override { return {}; }
+        std::filesystem::path ResolveAssetPath(const std::filesystem::path& authoredPath) const override
+        {
+            return authoredPath;
+        }
+        std::vector<std::filesystem::path> GetSourceRoots() const override { return {}; }
+        GUID ResolveGuid(const GUID& guid) const override
+        {
+            ++ResolveCalls;
+            return guid;
+        }
+        GUID GetOrCreateAssetGuid(const std::filesystem::path&) override { return GUID::Null(); }
+        bool TryGetPathAndType(const GUID& guid, std::filesystem::path& outPath, AssetType& outType) const override
+        {
+            ++LookupCalls;
+            if (guid != KnownGuid)
+                return false;
+            outPath = "Models/Cached.glb";
+            outType = AssetType::Model;
+            return true;
+        }
+        bool TryGetGuidAndType(const std::filesystem::path&, GUID&, AssetType&) const override { return false; }
+    };
+
+    CountingResolver resolver;
+    const GUID missingGuid = GUID::Derive(GUID::Null(), "meshrenderer_batch_apply_missing_model");
+    const std::string knownStr = resolver.KnownGuid.ToString();
+    const std::string missingStr = missingGuid.ToString();
+
+    const auto scenePath = MakeTempPath("mesh_renderer_batch_and_cache.scene");
+    {
+        std::ofstream out(scenePath);
+        out << "[scene name=\"BatchCache\" version=1]\n";
+        for (int i = 0; i < 6; ++i)
+        {
+            out << "[entity id=\"root_" << i << "\"]\n"
+                << "MeshRenderer.meshAsset = \"" << knownStr << "\"\n"
+                << "MeshRenderer.meshId = " << i << "\n"
+                << "MeshRenderer.receiveShadows = false\n"
+                << "MeshRenderer.shadowCasting = Off\n"
+                << "MeshRenderer.motionVectors = false\n";
+        }
+        out << "[entity id=\"degraded_a\"]\n"
+            << "MeshRenderer.meshAsset = \"" << missingStr << "\"\n"
+            << "MeshRenderer.bogusField = 123\n"
+            << "[entity id=\"bad_value\"]\n"
+            << "MeshRenderer.meshAsset = \"" << knownStr << "\"\n"
+            << "MeshRenderer.meshId = not_an_int\n"
+            << "MeshRenderer.receiveShadows = false\n";
+    }
+
+    Scene::SceneReadOptions readOptions{};
+    readOptions.AssetResolver = &resolver;
+    const auto read = Scene::ReadSceneDocument(scenePath, readOptions);
+    ASSERT_TRUE(read) << read.Error->message;
+
+    ECS::World world;
+    const auto instantiated = Scene::InstantiateSceneDocument(world, read.Document, {});
+    ASSERT_TRUE(instantiated) << instantiated.Error->message;
+
+    // Known GUID should resolve through the resolver only once across 7 references.
+    EXPECT_EQ(resolver.ResolveCalls, 3); // 1 known + 2 checks for missing (Path 1 + Path 3)
+    EXPECT_EQ(resolver.LookupCalls, 2);  // 1 known + 1 missing (missing is never cached)
+
+    for (int i = 0; i < 6; ++i)
+    {
+        const auto h = FindByTag(world, "root_" + std::to_string(i));
+        ASSERT_TRUE(h.IsValid());
+        EXPECT_FALSE(world.HasComponent<Components::Parent>(h));
+        const auto* mr = world.GetComponent<Components::MeshRenderer>(h);
+        ASSERT_NE(mr, nullptr);
+        EXPECT_EQ(mr->modelAssetGuid.ToGuid(), resolver.KnownGuid);
+        EXPECT_EQ(mr->meshId, static_cast<uint32_t>(i));
+        EXPECT_FALSE(mr->receiveShadows);
+        EXPECT_FALSE(mr->motionVectors);
+        EXPECT_EQ(mr->shadowCasting, Components::ShadowCasting::Off);
+    }
+
+    // Unknown GUID must still be recorded as unresolved and invalid property falls back cleanly.
+    EXPECT_NE(world.GetUnresolvedComponents().FindUnresolvedReference(missingStr), nullptr);
+    const auto badValue = FindByTag(world, "bad_value");
+    ASSERT_TRUE(badValue.IsValid());
+    const auto* badMr = world.GetComponent<Components::MeshRenderer>(badValue);
+    ASSERT_NE(badMr, nullptr);
+    EXPECT_EQ(badMr->modelAssetGuid.ToGuid(), resolver.KnownGuid);
+    EXPECT_FALSE(badMr->receiveShadows);
+    EXPECT_EQ(instantiated.Degradation.skips.size(), 2u);
+
+    // StagedSceneActivation shares the same cache and leaves parentless roots without Parent.
+    resolver.ResolveCalls = 0;
+    resolver.LookupCalls = 0;
+    ECS::World stagedWorld;
+    auto staged = Scene::BeginStagedSceneReplacement(stagedWorld, read.Document);
+    ASSERT_NE(staged, nullptr);
+    while (staged->Phase() != Scene::SceneActivationPhase::Ready &&
+           staged->Phase() != Scene::SceneActivationPhase::Failed)
+    {
+        staged->Step(1024, std::chrono::milliseconds(16));
+    }
+    ASSERT_EQ(staged->Phase(), Scene::SceneActivationPhase::Ready);
+    ASSERT_TRUE(staged->RequestPublish());
+    while (staged->Phase() != Scene::SceneActivationPhase::Complete &&
+           staged->Phase() != Scene::SceneActivationPhase::Failed)
+    {
+        staged->Step(1024, std::chrono::milliseconds(16));
+    }
+    ASSERT_EQ(staged->Phase(), Scene::SceneActivationPhase::Complete);
+    EXPECT_EQ(resolver.ResolveCalls, 3);
+    EXPECT_EQ(resolver.LookupCalls, 2);
+    const auto stagedRoot = FindByTag(stagedWorld, "root_0");
+    ASSERT_TRUE(stagedRoot.IsValid());
+    EXPECT_FALSE(stagedWorld.HasComponent<Components::Parent>(stagedRoot));
+    ASSERT_NE(stagedWorld.GetComponent<Components::MeshRenderer>(stagedRoot), nullptr);
+}

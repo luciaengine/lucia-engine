@@ -67,6 +67,7 @@ struct SceneResolveService::KeptModel
 {
     std::weak_ptr<Asset> Source;
     ModelRenderResources Resources;
+    bool AllFollowMaterialsRegistered = false;
     // The check window (SceneResolveService::m_Steps) in which the
     // registration was last found current.
     uint64 CheckedAtStep = 0;
@@ -384,7 +385,7 @@ SceneResolveService::KeptBinding SceneResolveService::FindKept(RenderServices& r
     if (auto found = m_Kept.find(modelGuid); found != m_Kept.end())
     {
         KeptModel& model = *found->second;
-        KeptBinding kept{model.Source.lock(), &model.Resources};
+        KeptBinding kept{model.Source.lock(), &model.Resources, model.AllFollowMaterialsRegistered};
         if (kept.Pin && (model.CheckedAtStep == m_Steps
                          || IsKeptCurrent(renderServices, modelGuid, kept.Pin, model.Resources)))
         {
@@ -418,12 +419,26 @@ SceneResolveService::KeptBinding SceneResolveService::Keep(RenderServices& rende
     kept->Source = asset;
     kept->Resources = std::move(*resources);
     kept->CheckedAtStep = m_Steps;
+    if (kept->Resources.materialState)
+    {
+        bool allRegistered = true;
+        for (const GUID& follow : kept->Resources.materialState->FollowMaterials)
+        {
+            if (!follow.IsNull() && !IsMaterialRegistered(renderServices, follow))
+            {
+                allRegistered = false;
+                break;
+            }
+        }
+        kept->AllFollowMaterialsRegistered = allRegistered;
+    }
+    const bool allFollowRegistered = kept->AllFollowMaterialsRegistered;
     const ModelRenderResources* stored = &kept->Resources;
     // The pipelines of the model's draws are requested as it lands (SceneDrawWarm), not at each
     // draw's first record.
     NoteModelDraws(renderServices.Materials().SceneWarm(), *stored);
     m_Kept.insert_or_assign(modelGuid, std::move(kept));
-    return {asset, stored};
+    return {asset, stored, allFollowRegistered};
 }
 
 bool SceneResolveService::BindAtEnqueue(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity,
@@ -433,12 +448,14 @@ bool SceneResolveService::BindAtEnqueue(ECS::World& world, RenderServices& rende
     if (!kept)
         return false;
     ++m_Counts.BoundAtEnqueue;
-    BindEntity(world, renderServices, entity, *kept.Resources, SceneResolveBatch::None);
+    BindEntity(world, renderServices, entity, *kept.Resources, kept.AllFollowMaterialsRegistered,
+               SceneResolveBatch::None);
     return true;
 }
 
 void SceneResolveService::BindEntity(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity,
-                                     const ModelRenderResources& resources, SceneResolveBatch batch)
+                                     const ModelRenderResources& resources, bool allFollowMaterialsRegistered,
+                                     SceneResolveBatch batch)
 {
     ApplyModelRenderResources(world, renderServices, entity, resources);
     ++m_Counts.ResolvedEntities;
@@ -446,9 +463,37 @@ void SceneResolveService::BindEntity(ECS::World& world, RenderServices& renderSe
     // requested as a standalone .material.
     if (const auto* resolved = world.GetComponent<Components::MeshRenderer>(entity))
     {
-        // An entity's own material (an authored override) draws its mesh too.
-        renderServices.Materials().SceneWarm().Note(Rendering::MeshGPUHandle(resolved->meshGpuHandleId),
-                                                    resolved->materialAssetGuid.ToGuid());
+        if (!resolved->materialAssetGuid.IsNull())
+        {
+            const GUID overrideGuid = resolved->materialAssetGuid.ToGuid();
+            // An entity's own material (an authored override) draws its mesh too.
+            renderServices.Materials().SceneWarm().Note(Rendering::MeshGPUHandle(resolved->meshGpuHandleId),
+                                                        overrideGuid);
+            RequestMaterial(renderServices, overrideGuid, batch);
+            return;
+        }
+        // NoteModelDraws in Keep() already noted all follow materials when the model landed.
+        if (resolved->materialVariant == 0 && allFollowMaterialsRegistered)
+            return;
+        if (resources.materialState)
+        {
+            const uint32 submesh = (resolved->meshId == 0 && resolved->MeshNameId != 0)
+                                       ? ResolveSubmeshIndex(resources, *resolved)
+                                       : resolved->meshId;
+            if (resolved->materialVariant != 0 && submesh < resources.materialState->VariantMaterials.size())
+            {
+                const auto& variants = resources.materialState->VariantMaterials[submesh];
+                const size_t variantIndex = static_cast<size_t>(resolved->materialVariant - 1u);
+                if (variantIndex < variants.size() && !variants[variantIndex].IsNull())
+                {
+                    RequestMaterial(renderServices, variants[variantIndex], batch);
+                    return;
+                }
+            }
+            if (submesh < resources.materialState->FollowMaterials.size())
+                RequestMaterial(renderServices, resources.materialState->FollowMaterials[submesh], batch);
+            return;
+        }
         RequestDrawnMaterial(renderServices, *resolved, batch);
     }
 }
@@ -619,13 +664,44 @@ std::size_t SceneResolveService::Run(ECS::World& world, RenderServices& renderSe
     PollMaterialLoads(renderServices);
     PollPreparedWork();
 
+    const auto start = std::chrono::steady_clock::now();
+    const bool checkEveryItem = deadline <= start;
+    bool repolled = false;
     std::size_t taken = 0;
-    do
+    for (;;)
     {
-        if (!ResolveNextEntity(world, renderServices) && !RegisterNextMaterial(renderServices))
-            break;
-        ++taken;
-    } while (std::chrono::steady_clock::now() < deadline);
+        const uint64 registeredModelsBefore = m_Counts.RegisteredModels;
+        if (ResolveNextEntity(world, renderServices))
+        {
+            ++taken;
+            const bool registeredModel = m_Counts.RegisteredModels != registeredModelsBefore;
+            if (checkEveryItem || registeredModel || (taken & 31u) == 0u)
+            {
+                if (std::chrono::steady_clock::now() >= deadline)
+                    break;
+            }
+            continue;
+        }
+        if (RegisterNextMaterial(renderServices))
+        {
+            ++taken;
+            if (std::chrono::steady_clock::now() >= deadline)
+                break;
+            continue;
+        }
+        const bool hasInFlight = !m_LoadingModels.empty() || !m_PreparingModels.empty() ||
+                                 !m_LoadingMaterials.empty() || !m_PreparingMaterials.empty();
+        if (!repolled && taken > 0 && hasInFlight && std::chrono::steady_clock::now() < deadline)
+        {
+            repolled = true;
+            PollModelLoads(renderServices);
+            PollMaterialLoads(renderServices);
+            PollPreparedWork();
+            if (!m_ReadyModels.empty() || !m_ReadyMaterials.empty())
+                continue;
+        }
+        break;
+    }
     ++m_Steps;
     return taken;
 }
@@ -703,7 +779,7 @@ void SceneResolveService::ResolveHeldEntity(ECS::World& world, RenderServices& r
         ReleaseEntity(world, entity, batch, false);
         return;
     }
-    BindEntity(world, renderServices, entity, *kept.Resources, batch);
+    BindEntity(world, renderServices, entity, *kept.Resources, kept.AllFollowMaterialsRegistered, batch);
     ReleaseEntity(world, entity, batch, true);
 }
 

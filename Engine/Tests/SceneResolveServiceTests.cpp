@@ -682,3 +682,70 @@ TEST_F(SceneResolveServiceTest, AModelLoadedAgainForEntitiesStillWaitingDecodesI
     EXPECT_EQ(m_Gate.DecodeLanes(AssetType::Model), (std::vector<std::string>{"Awaited", "Awaited"}))
         << "the first load's decode, then the reload's";
 }
+
+TEST_F(SceneResolveServiceTest, ZeroBudgetStepsExactlyOneAndCachesSubmeshBounds)
+{
+    const GUID modelGuid = RegisterHeldModel(/*fails=*/false);
+    ASSERT_FALSE(modelGuid.IsNull());
+    ECS::World* world = EnableRenderingLoop();
+    ASSERT_NE(world, nullptr);
+
+    std::vector<ECS::EntityHandle> entities;
+    entities.reserve(4);
+    for (int i = 0; i < 4; ++i)
+        entities.push_back(Spawn(*world, modelGuid));
+
+    const SceneResolveBatch batch = EngineResolves().EnqueueWorld(*world, *m_Services);
+    m_Gate.Release();
+
+    // Wait for the model asset to land before verifying zero-budget determinism.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        if (EngineCore::GetInstance().GetAssetManager().GetAsset(modelGuid) != nullptr)
+            break;
+        std::this_thread::yield();
+    }
+    ASSERT_NE(EngineCore::GetInstance().GetAssetManager().GetAsset(modelGuid), nullptr);
+
+    SceneResolveService& resolves = EngineResolves();
+    // Run with zero budget: each step must resolve at most 1 ready item.
+    const std::size_t firstTaken = resolves.Step(*world, *m_Services, std::chrono::microseconds(0));
+    if (firstTaken == 0)
+    {
+        // Surface parse job may still be running; wait briefly and retry.
+        while (!resolves.IsBatchComplete(batch) && std::chrono::steady_clock::now() < deadline)
+        {
+            const std::size_t taken = resolves.Step(*world, *m_Services, std::chrono::microseconds(0));
+            if (taken > 0)
+            {
+                EXPECT_EQ(taken, 1u);
+                break;
+            }
+            std::this_thread::yield();
+        }
+    }
+    else
+    {
+        EXPECT_EQ(firstTaken, 1u);
+    }
+
+    while (!resolves.IsBatchComplete(batch) && std::chrono::steady_clock::now() < deadline)
+        resolves.Step(*world, *m_Services, std::chrono::milliseconds(16));
+    ASSERT_TRUE(resolves.IsBatchComplete(batch));
+
+    const auto* firstBounds = world->GetComponent<Components::LocalBounds>(entities.front());
+    ASSERT_NE(firstBounds, nullptr);
+    for (ECS::EntityHandle entity : entities)
+    {
+        EXPECT_NE(MeshHandle(*world, entity), 0u);
+        const auto* bounds = world->GetComponent<Components::LocalBounds>(entity);
+        ASSERT_NE(bounds, nullptr);
+        EXPECT_FLOAT_EQ(bounds->Box.center.x, firstBounds->Box.center.x);
+        EXPECT_FLOAT_EQ(bounds->Box.center.y, firstBounds->Box.center.y);
+        EXPECT_FLOAT_EQ(bounds->Box.center.z, firstBounds->Box.center.z);
+        EXPECT_FLOAT_EQ(bounds->Box.halfExtents.x, firstBounds->Box.halfExtents.x);
+        EXPECT_FLOAT_EQ(bounds->Box.halfExtents.y, firstBounds->Box.halfExtents.y);
+        EXPECT_FLOAT_EQ(bounds->Box.halfExtents.z, firstBounds->Box.halfExtents.z);
+    }
+}

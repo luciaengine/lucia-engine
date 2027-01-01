@@ -180,6 +180,7 @@ class SceneResolveService
     {
         SharedPtr<Asset> Pin;
         const ModelRenderResources* Resources = nullptr;
+        bool AllFollowMaterialsRegistered = false;
         explicit operator bool() const { return Resources != nullptr; }
     };
     struct BatchState
@@ -203,7 +204,8 @@ class SceneResolveService
     KeptBinding FindKept(RenderServices& renderServices, const GUID& modelGuid);
     KeptBinding Keep(RenderServices& renderServices, const GUID& modelGuid, const SharedPtr<Asset>& asset);
     void BindEntity(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity,
-                    const ModelRenderResources& resources, SceneResolveBatch batch);
+                    const ModelRenderResources& resources, bool allFollowMaterialsRegistered,
+                    SceneResolveBatch batch);
     void RequestMaterial(RenderServices& renderServices, const GUID& materialGuid, SceneResolveBatch batch);
     // The material the part draws: its own, else its model's slot material for its submesh.
     void RequestDrawnMaterial(RenderServices& renderServices, const Components::MeshRenderer& meshRenderer,

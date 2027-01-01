@@ -51,11 +51,20 @@ bool GetDeferredDisabledRendererLoading();
 // Result of registering a model's render resources (meshes + materials).
 struct ModelRenderResources
 {
+    static constexpr uint8_t kSubmeshSkinnedFlag = 1u << 0;
+    static constexpr uint8_t kSubmeshMorphTargetsFlag = 1u << 1;
+
     GUID modelGuid;
     const ModelAsset* modelAsset = nullptr;
     std::vector<Rendering::MeshGPUHandle> meshHandles;
     // Read-only and shared with the mesh registry, which keeps it for the model. Every load sets it.
     std::shared_ptr<const Rendering::ModelMaterialState> materialState;
+    // Cached per-submesh metadata populated once when the model registers.
+    std::vector<Mathematics::BoundingBox> submeshBounds;
+    std::vector<uint8_t> submeshFlags;
+    FastHashMap<uint64_t, uint32> exactNameToSubmesh;
+    FastHashMap<uint64_t, uint32> foldedNameToSubmesh;
+    bool hasSubmeshMetadata = false;
 };
 
 // The material each slot of the model draws, one GUID per file material in file order: the
@@ -178,6 +187,10 @@ void ResolveOneModelEntity(ECS::World& world, RenderServices& rs, ECS::EntityHan
 // WorldTransform) from registered resources. Never loads.
 void ApplyModelRenderResources(ECS::World& world, RenderServices& rs, ECS::EntityHandle entity,
                                const ModelRenderResources& resources);
+
+// Resolves the submesh index for `mr` using cached O(1) name maps on `resources`
+// when populated, matching the 3-argument ResolveSubmeshIndex semantics.
+uint32 ResolveSubmeshIndex(const ModelRenderResources& resources, const Components::MeshRenderer& mr);
 
 // The .material GUIDs that MeshRenderers draw (their own, else their model's slot material)
 // and that the MaterialRegistry does not hold yet. Run it after the model pass, which

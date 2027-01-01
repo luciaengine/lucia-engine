@@ -57,6 +57,66 @@
 
 namespace GameEngine::Scene
 {
+struct SceneLoadCache
+{
+    struct CachedSchemaEntry
+    {
+        const ISceneComponentSchema* Schema = nullptr;
+        ECS::ComponentTypeId TypeId = 0;
+        bool SwitchesThroughDisabledTag = false;
+    };
+
+    struct AssetRefCacheKey
+    {
+        GUID Guid;
+        AssetType ExpectedType = AssetType::Unknown;
+        bool operator==(const AssetRefCacheKey&) const = default;
+    };
+
+    struct AssetRefCacheKeyHash
+    {
+        size_t operator()(const AssetRefCacheKey& key) const noexcept
+        {
+            const size_t h = std::hash<GUID>{}(key.Guid);
+            return h ^ (static_cast<size_t>(key.ExpectedType) * 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2));
+        }
+    };
+
+    ISceneAssetResolver* Resolver = nullptr;
+    mutable FastHashMap<std::string, CachedSchemaEntry> Schemas;
+    mutable const ISceneComponentSchema* NameSchema = nullptr;
+    mutable bool NameSchemaResolved = false;
+    mutable FastHashMap<AssetRefCacheKey, AssetReference, AssetRefCacheKeyHash> ResolvedGuidRefs;
+    mutable std::vector<std::pair<std::string_view, std::string_view>> Pairs;
+    mutable std::vector<std::string> UnknownFields;
+    mutable std::vector<std::string> UnknownEntityIds;
+    mutable bool ScratchInUse = false;
+
+    const CachedSchemaEntry& FindSchema(const std::string& lowerName) const
+    {
+        if (auto it = Schemas.find(lowerName); it != Schemas.end())
+            return it->second;
+        CachedSchemaEntry entry{};
+        entry.Schema = SceneSchemaRegistry::Find(lowerName);
+        if (entry.Schema)
+        {
+            entry.TypeId = SceneSchemaRegistry::ComponentTypeForSchema(*entry.Schema);
+            entry.SwitchesThroughDisabledTag = ECS::ComponentRegistry::SwitchesThroughDisabledTag(entry.TypeId);
+        }
+        return Schemas.emplace(lowerName, entry).first->second;
+    }
+
+    const ISceneComponentSchema* FindNameSchema() const
+    {
+        if (!NameSchemaResolved)
+        {
+            NameSchema = SceneSchemaRegistry::Find("Name");
+            NameSchemaResolved = true;
+        }
+        return NameSchema;
+    }
+};
+
 // Parser-only prepared projections report failures on the calling thread. Normal document
 // reads and instantiations carry their errors in their result objects.
 static thread_local SceneIOError s_PreparedSceneError{};
@@ -559,6 +619,17 @@ bool TryResolveAssetReference(const SceneReadContext& ctx,
         // Path 1: GUID known to the registry — done.
         if (!parsedGuid.IsNull() && ctx.Resolver)
         {
+            const bool useCache = ctx.LoadCache && ctx.LoadCache->Resolver == ctx.Resolver;
+            const SceneLoadCache::AssetRefCacheKey cacheKey{parsedGuid, expectedType};
+            if (useCache)
+            {
+                if (const auto it = ctx.LoadCache->ResolvedGuidRefs.find(cacheKey);
+                    it != ctx.LoadCache->ResolvedGuidRefs.end())
+                {
+                    outRef = it->second;
+                    return true;
+                }
+            }
             const GUID canonical = ctx.Resolver->ResolveGuid(parsedGuid);
             std::filesystem::path canonicalPath;
             AssetType canonicalType = AssetType::Unknown;
@@ -567,6 +638,8 @@ bool TryResolveAssetReference(const SceneReadContext& ctx,
                 outRef = AssetReference(canonical,
                                         expectedType != AssetType::Unknown ? expectedType : canonicalType,
                                         canonicalPath.string());
+                if (useCache)
+                    ctx.LoadCache->ResolvedGuidRefs.emplace(cacheKey, outRef);
                 return true;
             }
         }
@@ -3177,7 +3250,28 @@ static void ApplyComponentPropertiesTolerantly(ECS::World& world, const SceneRea
                                                const std::filesystem::path& ownerFile,
                                                SceneDegradation* degradation)
 {
-    std::vector<std::pair<std::string_view, std::string_view>> pairs;
+    const bool useScratch = ctx.LoadCache && !ctx.LoadCache->ScratchInUse;
+    struct ScratchGuard
+    {
+        bool* Flag = nullptr;
+        ~ScratchGuard()
+        {
+            if (Flag)
+                *Flag = false;
+        }
+    } scratchGuard{useScratch ? &ctx.LoadCache->ScratchInUse : nullptr};
+    if (useScratch)
+        ctx.LoadCache->ScratchInUse = true;
+
+    std::vector<std::pair<std::string_view, std::string_view>> localPairs;
+    std::vector<std::string> localUnknownFields;
+    std::vector<std::string> localUnknownEntityIds;
+    auto& pairs = useScratch ? ctx.LoadCache->Pairs : localPairs;
+    auto& unknownFields = useScratch ? ctx.LoadCache->UnknownFields : localUnknownFields;
+    auto& unknownEntityIds = useScratch ? ctx.LoadCache->UnknownEntityIds : localUnknownEntityIds;
+    pairs.clear();
+    unknownFields.clear();
+    unknownEntityIds.clear();
     pairs.reserve(comp.props.size());
     for (const auto& propKv : comp.props)
         pairs.emplace_back(propKv.first, propKv.second.value);
@@ -3185,8 +3279,6 @@ static void ApplyComponentPropertiesTolerantly(ECS::World& world, const SceneRea
     // A property name the component has no field for comes back through ctx.UnknownFields and goes
     // to the load report (KeepUnknownFields); the rest of the block still applies. An entity id that
     // names no entity of the scene comes back through ctx.UnknownEntityIds, and the pass below finds its line.
-    std::vector<std::string> unknownFields;
-    std::vector<std::string> unknownEntityIds;
     ctx.UnknownFields = &unknownFields;
     ctx.UnknownEntityIds = &unknownEntityIds;
     std::string err;
@@ -3319,17 +3411,17 @@ constexpr std::string_view kComponentSwitchKey = "enabled";
 // schema reads the switch the same way and none has to know about it. A switch line whose value
 // is not a bool stays in the block for the schema to refuse and the census to record. A block
 // with no properties, or none left once the switch line is out, adds the component's defaults.
-void ApplyComponentBlock(ECS::World& world, const SceneReadContext& ctx,
-                         const ISceneComponentSchema& schema, ECS::EntityHandle h,
-                         const SceneDoc::ComponentProps& authored, const std::string& entityId,
-                         const std::filesystem::path& ownerFile, int headerLine,
-                         SceneDegradation* degradation)
+void ApplyComponentBlockWithMeta(ECS::World& world, const SceneReadContext& ctx,
+                                 const ISceneComponentSchema& schema, ECS::ComponentTypeId typeId,
+                                 bool switchesThroughDisabledTag, ECS::EntityHandle h,
+                                 const SceneDoc::ComponentProps& authored, const std::string& entityId,
+                                 const std::filesystem::path& ownerFile, int headerLine,
+                                 SceneDegradation* degradation)
 {
-    const ECS::ComponentTypeId typeId = SceneSchemaRegistry::ComponentTypeForSchema(schema);
     std::optional<bool> enabled;
     SceneDoc::ComponentProps withoutSwitch;
     const SceneDoc::ComponentProps* block = &authored;
-    if (ECS::ComponentRegistry::SwitchesThroughDisabledTag(typeId))
+    if (switchesThroughDisabledTag)
     {
         for (std::size_t i = 0; i < authored.props.size(); ++i)
         {
@@ -3367,6 +3459,18 @@ void ApplyComponentBlock(ECS::World& world, const SceneReadContext& ctx,
         world.SetComponentEnabledImmediate(h, typeId, *enabled);
 }
 
+void ApplyComponentBlock(ECS::World& world, const SceneReadContext& ctx,
+                         const ISceneComponentSchema& schema, ECS::EntityHandle h,
+                         const SceneDoc::ComponentProps& authored, const std::string& entityId,
+                         const std::filesystem::path& ownerFile, int headerLine,
+                         SceneDegradation* degradation)
+{
+    const ECS::ComponentTypeId typeId = SceneSchemaRegistry::ComponentTypeForSchema(schema);
+    const bool switchesThroughDisabledTag = ECS::ComponentRegistry::SwitchesThroughDisabledTag(typeId);
+    ApplyComponentBlockWithMeta(world, ctx, schema, typeId, switchesThroughDisabledTag, h, authored, entityId,
+                                ownerFile, headerLine, degradation);
+}
+
 // Fills an absent or empty Name from `fallbackName` (the scene id, or the prefab's local id) through
 // the Name schema. An auto-generated id (e_123) gets no Name: the hierarchy shows "Entity <id>". An
 // empty `fallbackName` asks for no name.
@@ -3375,7 +3479,7 @@ void ApplyFallbackName(ECS::World& world, const SceneReadContext& ctx, ECS::Enti
 {
     if (fallbackName.empty() || LooksLikeAutoGeneratedNumericSceneId(fallbackName))
         return;
-    const auto* nameSchema = SceneSchemaRegistry::Find("Name");
+    const auto* nameSchema = ctx.LoadCache ? ctx.LoadCache->FindNameSchema() : SceneSchemaRegistry::Find("Name");
     if (!nameSchema || nameSchema->IsPresent(world, h))
         return;
     std::string err;
@@ -3403,14 +3507,33 @@ void ApplyEntityComponents(ECS::World& world,
     for (const auto& comp : e.components)
     {
         const std::string& compName = comp.name;
-        const auto* schema = SceneSchemaRegistry::Find(compName);
+        const ISceneComponentSchema* schema = nullptr;
+        ECS::ComponentTypeId typeId = 0;
+        bool switchesThroughDisabledTag = false;
+        if (ctx.LoadCache)
+        {
+            const auto& cached = ctx.LoadCache->FindSchema(compName);
+            schema = cached.Schema;
+            typeId = cached.TypeId;
+            switchesThroughDisabledTag = cached.SwitchesThroughDisabledTag;
+        }
+        else
+        {
+            schema = SceneSchemaRegistry::Find(compName);
+            if (schema)
+            {
+                typeId = SceneSchemaRegistry::ComponentTypeForSchema(*schema);
+                switchesThroughDisabledTag = ECS::ComponentRegistry::SwitchesThroughDisabledTag(typeId);
+            }
+        }
         if (!schema)
         {
             PreserveOrDropUnhandledComponent(world, ctx, h, comp, entityId, ownerFile);
             continue;
         }
 
-        ApplyComponentBlock(world, ctx, *schema, h, comp, entityId, ownerFile, e.headerLine, degradation);
+        ApplyComponentBlockWithMeta(world, ctx, *schema, typeId, switchesThroughDisabledTag, h, comp, entityId,
+                                    ownerFile, e.headerLine, degradation);
     }
     RecordUnreadLines(e.unreadLines, entityId, ownerFile, h, firstRow, degradation);
 
@@ -3428,6 +3551,8 @@ static bool CreateSceneEntities(ECS::World& world,
                                 std::filesystem::path* outErrorFile,
                                 int* outErrorLine)
 {
+    out.created.reserve(out.created.size() + doc.entities.size());
+    out.idToEntity.reserve(out.idToEntity.size() + doc.entities.size());
     for (const auto& e : doc.entities)
     {
         const std::string fullId = idPrefix.empty() ? e.id : (idPrefix + e.id);
@@ -3481,7 +3606,8 @@ static bool ApplySceneEntities(ECS::World& world,
         const ECS::EntityHandle h = out.created[firstCreated + i];
         if (!e.parent)
         {
-            world.RemoveComponentImmediate<Components::Parent>(h);
+            if (world.HasComponent<Components::Parent>(h))
+                world.RemoveComponentImmediate<Components::Parent>(h);
             continue;
         }
         const std::string parentId = idPrefix + *e.parent;
@@ -3647,6 +3773,9 @@ static bool LoadParsedIntoWorld(ECS::World& world,
     // Build the per-load context. Threaded through schema dispatch and
     // SceneIO helpers (TryResolveAssetReference et al) by const reference.
     SceneReadContext localCtx = MakeDocumentLoadContext(world, sceneFilePath, doc, options);
+    SceneLoadCache loadCache{};
+    loadCache.Resolver = localCtx.Resolver;
+    localCtx.LoadCache = &loadCache;
 
     // The scene's own entities, then its prefab instances, then the lines of its own entities: an entity
     // field or a parent of a scene entity can name an instance member.
@@ -3981,6 +4110,7 @@ struct StagedSceneActivation::Impl
     std::shared_ptr<const SceneDoc> Document;
     std::filesystem::path Source;
     SceneReadContext Context;
+    SceneLoadCache LoadCache;
     Instantiated Entities;
     SceneDegradation Degradation;
     SceneIOError Error;
@@ -3997,6 +4127,8 @@ struct StagedSceneActivation::Impl
           Source(std::move(source)), ReplacesWorld(replacesWorld)
     {
         Context = MakeDocumentLoadContext(world, Source, *Document, SceneLoadOptions{readOptions});
+        LoadCache.Resolver = Context.Resolver;
+        Context.LoadCache = &LoadCache;
         Context.EntityIdMap = &Entities.idToEntity;
         if (!ReplacesWorld)
             Context.EntityIdPrefix = "import_" + std::to_string(++g_AdditiveImportCounter) + ".";
@@ -4117,7 +4249,7 @@ struct StagedSceneActivation::Impl
                 component.Entity = parent->second;
                 World.AddComponentImmediate(handle, component);
             }
-            else
+            else if (World.HasComponent<Components::Parent>(handle))
                 World.RemoveComponentImmediate<Components::Parent>(handle);
             if (++Cursor == doc.entities.size())
             {
@@ -4162,13 +4294,17 @@ std::size_t StagedSceneActivation::Step(std::size_t maxOperations, std::chrono::
         ~StepGuard() { Active = false; }
     } guard(m_Impl->InStep);
     const auto start = std::chrono::steady_clock::now();
+    const bool singleStep = budget <= std::chrono::microseconds::zero();
     std::size_t processed = 0;
     do
     {
         if (!m_Impl->ProcessOne())
             break;
         ++processed;
-    } while (processed < maxOperations && std::chrono::steady_clock::now() - start < budget);
+        if (singleStep)
+            break;
+    } while (processed < maxOperations &&
+             ((processed & 31u) != 0u || std::chrono::steady_clock::now() - start < budget));
     if (m_Impl->Phase == SceneActivationPhase::Complete || m_Impl->Phase == SceneActivationPhase::Cancelled ||
         m_Impl->Phase == SceneActivationPhase::Failed)
         m_Impl->ReleaseReplacementMarker();

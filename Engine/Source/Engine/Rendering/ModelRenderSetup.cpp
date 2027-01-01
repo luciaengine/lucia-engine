@@ -92,6 +92,38 @@ ModelAsset* ConvertLoadedModel(RenderServices& rs, const GUID& modelGuid, Asset*
     out.materialState = rs.GetMeshGPURegistry().FindModelMaterials(modelGuid);
     if (!out.materialState)
         out.materialState = KeepModelMaterialState(rs, modelGuid, *modelAsset);
+
+    const uint32 meshCount = modelAsset->GetMeshCount();
+    out.submeshBounds.resize(meshCount);
+    out.submeshFlags.assign(meshCount, 0u);
+    out.exactNameToSubmesh.clear();
+    out.foldedNameToSubmesh.clear();
+    if (meshCount > 1)
+    {
+        out.exactNameToSubmesh.reserve(meshCount);
+        out.foldedNameToSubmesh.reserve(meshCount);
+    }
+    const Mathematics::BoundingBox modelBounds = ComputeModelBounds(*modelAsset).Box;
+    const Rendering::MeshGPURegistry& meshRegistry = rs.GetMeshGPURegistry();
+    for (uint32 i = 0; i < meshCount; ++i)
+    {
+        const Mesh& mesh = modelAsset->GetMesh(i);
+        uint8_t flags = 0u;
+        if (mesh.IsSkinned())
+            flags |= ModelRenderResources::kSubmeshSkinnedFlag;
+        if (mesh.HasMorphTargets())
+            flags |= ModelRenderResources::kSubmeshMorphTargetsFlag;
+        out.submeshFlags[i] = flags;
+        const auto* gpuEntry = (i < out.meshHandles.size()) ? meshRegistry.Find(out.meshHandles[i]) : nullptr;
+        out.submeshBounds[i] = gpuEntry ? ModelPartBounds(*modelAsset, gpuEntry->bounds) : modelBounds;
+        if (meshCount > 1)
+        {
+            out.exactNameToSubmesh.try_emplace(Components::HashMeshName(mesh.Name), i);
+            const std::string_view folded = Components::FoldMeshLodSuffix(mesh.Name);
+            out.foldedNameToSubmesh.try_emplace(Components::HashMeshName(folded), i);
+        }
+    }
+    out.hasSubmeshMetadata = true;
     return modelAsset;
 }
 
@@ -541,19 +573,55 @@ void ResolveOneModelEntity(ECS::World& world, RenderServices& rs, ECS::EntityHan
         ApplyModelRenderResources(world, rs, entity, *it->second);
 }
 
+uint32 ResolveSubmeshIndex(const ModelRenderResources& resources,
+                           const Components::MeshRenderer& mr)
+{
+    if (!resources.modelAsset)
+        return 0;
+    const ModelAsset& model = *resources.modelAsset;
+    const uint32 meshCount = model.GetMeshCount();
+    if (mr.meshId != 0)
+        return mr.meshId < meshCount ? mr.meshId : 0u;
+    if (mr.MeshNameId == 0 || meshCount <= 1)
+        return 0;
+    if (!resources.hasSubmeshMetadata)
+        return ResolveSubmeshIndex(resources.modelGuid, model, mr);
+    if (const auto it = resources.exactNameToSubmesh.find(mr.MeshNameId); it != resources.exactNameToSubmesh.end())
+    {
+        InternMeshName(model.GetMesh(it->second).Name);
+        return it->second;
+    }
+    if (const auto it = resources.foldedNameToSubmesh.find(mr.MeshNameId); it != resources.foldedNameToSubmesh.end())
+    {
+        InternMeshName(Components::FoldMeshLodSuffix(model.GetMesh(it->second).Name));
+        return it->second;
+    }
+    return ResolveSubmeshIndex(resources.modelGuid, model, mr);
+}
+
 void ApplyModelRenderResources(ECS::World& world, RenderServices& rs, ECS::EntityHandle entity,
                                const ModelRenderResources& resources)
 {
-    const GUID& modelGuid = resources.modelGuid;
-
     auto* mr = world.GetComponent<Components::MeshRenderer>(entity);
     if (!mr)
         return;
 
     Components::MeshRenderer updated = *mr;
-    uint32 submeshIndex = ResolveSubmeshIndex(modelGuid, *resources.modelAsset, updated);
+    uint32 submeshIndex = ResolveSubmeshIndex(resources, updated);
     PopulateMeshRenderer(updated, resources, submeshIndex);
-    world.AddComponentImmediate(entity, updated);
+    if (auto* writable = world.GetComponentForWrite<Components::MeshRenderer>(entity))
+        *writable = updated;
+    else
+        world.AddComponentImmediate(entity, updated);
+
+    const bool hasCachedFlags = resources.hasSubmeshMetadata && submeshIndex < resources.submeshFlags.size();
+    const bool inRange = resources.modelAsset && submeshIndex < resources.modelAsset->GetMeshCount();
+    const bool isSkinned =
+        hasCachedFlags ? ((resources.submeshFlags[submeshIndex] & ModelRenderResources::kSubmeshSkinnedFlag) != 0u)
+                       : (inRange && resources.modelAsset->GetMesh(submeshIndex).IsSkinned());
+    const bool hasMorphs =
+        hasCachedFlags ? ((resources.submeshFlags[submeshIndex] & ModelRenderResources::kSubmeshMorphTargetsFlag) != 0u)
+                       : (inRange && resources.modelAsset->GetMesh(submeshIndex).HasMorphTargets());
 
     // A scene-authored SKINNED model must also gain its SkinnedMeshRenderer
     // — the editor's ModelEntityFactory adds it at instantiation, but scene
@@ -561,9 +629,7 @@ void ApplyModelRenderResources(ECS::World& world, RenderServices& rs, ECS::Entit
     // statically in bind pose: the skeleton binder finds nothing to create
     // SkeletonRef/AnimatorRef on, and BootstrapSceneAnimators silently
     // no-ops.
-    if (submeshIndex < resources.modelAsset->GetMeshCount()
-        && resources.modelAsset->GetMesh(submeshIndex).IsSkinned()
-        && !world.GetComponent<Components::SkinnedMeshRenderer>(entity))
+    if (isSkinned && !world.GetComponent<Components::SkinnedMeshRenderer>(entity))
     {
         Components::SkinnedMeshRenderer smr{};
         smr.meshId = 0;
@@ -573,9 +639,7 @@ void ApplyModelRenderResources(ECS::World& world, RenderServices& rs, ECS::Entit
         world.AddComponentImmediate(entity, smr);
     }
 
-    if (submeshIndex < resources.modelAsset->GetMeshCount()
-        && resources.modelAsset->GetMesh(submeshIndex).HasMorphTargets()
-        && !world.GetComponent<Components::MorphTargetWeights>(entity))
+    if (hasMorphs && !world.GetComponent<Components::MorphTargetWeights>(entity))
     {
         const Mesh& mesh = resources.modelAsset->GetMesh(submeshIndex);
         Components::MorphTargetWeights morph{};
@@ -594,19 +658,28 @@ void ApplyModelRenderResources(ECS::World& world, RenderServices& rs, ECS::Entit
     // Ensure LocalBounds is present for culling.
     if (!world.GetComponent<Components::LocalBounds>(entity))
     {
-        // Use per-submesh bounds from the GPU registry when available.
-        const auto* gpuEntry = (submeshIndex < resources.meshHandles.size())
-            ? rs.GetMeshGPURegistry().Find(resources.meshHandles[submeshIndex])
-            : nullptr;
-        if (gpuEntry)
+        if (resources.hasSubmeshMetadata && submeshIndex < resources.submeshBounds.size())
         {
             Components::LocalBounds lb{};
-            lb.Box = ModelPartBounds(*resources.modelAsset, gpuEntry->bounds);
+            lb.Box = resources.submeshBounds[submeshIndex];
             world.AddComponentImmediate(entity, lb);
         }
         else
         {
-            world.AddComponentImmediate(entity, ComputeModelBounds(*resources.modelAsset));
+            // Use per-submesh bounds from the GPU registry when available.
+            const auto* gpuEntry = (submeshIndex < resources.meshHandles.size())
+                ? rs.GetMeshGPURegistry().Find(resources.meshHandles[submeshIndex])
+                : nullptr;
+            if (gpuEntry)
+            {
+                Components::LocalBounds lb{};
+                lb.Box = ModelPartBounds(*resources.modelAsset, gpuEntry->bounds);
+                world.AddComponentImmediate(entity, lb);
+            }
+            else
+            {
+                world.AddComponentImmediate(entity, ComputeModelBounds(*resources.modelAsset));
+            }
         }
     }
 

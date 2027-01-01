@@ -50,7 +50,7 @@ namespace
 constexpr std::size_t kStagedOpenThreshold = 16384;
 constexpr std::size_t kPlacementMaxOperations = 32768;
 constexpr std::size_t kPlacementOperationsPerEntity = 4;
-constexpr std::chrono::milliseconds kPlacementFrameBudget{4};
+constexpr std::chrono::milliseconds kPlacementFrameBudget{32};
 }
 
 struct SceneDocumentManager::StagedOpen

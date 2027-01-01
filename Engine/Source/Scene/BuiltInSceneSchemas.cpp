@@ -201,6 +201,13 @@ class MeshRendererSchema final : public ISceneComponentSchema
                        std::string_view value,
                        std::string* outError) const override;
 
+    bool ApplyProperties(ECS::World& world,
+                         ECS::EntityHandle entity,
+                         const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError,
+                         std::size_t* outFailedIndex) const override;
+
     bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const override;
     bool Remove(ECS::World& world, ECS::EntityHandle entity) const override;
 
@@ -891,16 +898,17 @@ static bool ParseShadowCasting(std::string_view value, Components::ShadowCasting
     return false;
 }
 
-bool MeshRendererSchema::ApplyProperty(ECS::World& world,
-                                       ECS::EntityHandle entity,
+namespace
+{
+bool ApplyMeshRendererPropertyToStruct(Components::MeshRenderer& mr,
                                        const SceneReadContext& ctx,
+                                       std::string_view componentName,
                                        std::string_view property,
                                        std::string_view value,
-                                       std::string* outError) const
+                                       std::string* outError,
+                                       bool& outApplyPrimitiveBounds,
+                                       GUID& outPrimitiveGuid)
 {
-    Components::MeshRenderer mr{};
-    CopyStoredComponent(mr, world.GetComponent<Components::MeshRenderer>(entity));
-
     // NOTE: SceneIO lowercases property names. Keep comparisons lowercase for robustness.
     if (property == "meshid")
     {
@@ -959,16 +967,8 @@ bool MeshRendererSchema::ApplyProperty(ECS::World& world,
             mr.materialAssetGuid = primMr.materialAssetGuid;
         }
 
-        // Populate LocalBounds for the primitive so spatial queries
-        // (picking, culling, AI LOS, audio occlusion) see real bounds
-        // instead of relying on per-system fallback rules. Only set if
-        // the entity doesn't already have a LocalBounds (preserve any
-        // earlier scene-file overrides).
-        if (!world.GetComponent<Components::LocalBounds>(entity))
-        {
-            world.AddComponentImmediate(entity,
-                                        Engine::Renderer::PrimitiveGenerator::MakePrimitiveLocalBounds(rsPtr, primGuid));
-        }
+        outApplyPrimitiveBounds = true;
+        outPrimitiveGuid = primGuid;
     }
     else if (property == "meshasset")
     {
@@ -1087,7 +1087,67 @@ bool MeshRendererSchema::ApplyProperty(ECS::World& world,
     }
     else
     {
-        return ReportUnknownField(ctx, GetComponentName(), property, outError);
+        return ReportUnknownField(ctx, componentName, property, outError);
+    }
+    return true;
+}
+} // namespace
+
+bool MeshRendererSchema::ApplyProperty(ECS::World& world,
+                                       ECS::EntityHandle entity,
+                                       const SceneReadContext& ctx,
+                                       std::string_view property,
+                                       std::string_view value,
+                                       std::string* outError) const
+{
+    Components::MeshRenderer mr{};
+    CopyStoredComponent(mr, world.GetComponent<Components::MeshRenderer>(entity));
+    bool applyPrimitiveBounds = false;
+    GUID primitiveGuid{};
+    if (!ApplyMeshRendererPropertyToStruct(mr, ctx, GetComponentName(), property, value, outError,
+                                           applyPrimitiveBounds, primitiveGuid))
+        return false;
+
+    if (applyPrimitiveBounds && !world.GetComponent<Components::LocalBounds>(entity))
+    {
+        auto* rsPtr = EngineCore::GetInstance().GetRenderServices();
+        world.AddComponentImmediate(entity,
+                                    Engine::Renderer::PrimitiveGenerator::MakePrimitiveLocalBounds(rsPtr, primitiveGuid));
+    }
+
+    world.AddComponentImmediate(entity, mr);
+    return true;
+}
+
+bool MeshRendererSchema::ApplyProperties(ECS::World& world,
+                                         ECS::EntityHandle entity,
+                                         const SceneReadContext& ctx,
+                                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                                         std::string* outError,
+                                         std::size_t* outFailedIndex) const
+{
+    if (props.empty())
+        return true;
+    Components::MeshRenderer mr{};
+    CopyStoredComponent(mr, world.GetComponent<Components::MeshRenderer>(entity));
+    bool applyPrimitiveBounds = false;
+    GUID primitiveGuid{};
+    for (std::size_t i = 0; i < props.size(); ++i)
+    {
+        if (!ApplyMeshRendererPropertyToStruct(mr, ctx, GetComponentName(), props[i].first, props[i].second,
+                                               outError, applyPrimitiveBounds, primitiveGuid))
+        {
+            if (outFailedIndex)
+                *outFailedIndex = i;
+            return false;
+        }
+    }
+
+    if (applyPrimitiveBounds && !world.GetComponent<Components::LocalBounds>(entity))
+    {
+        auto* rsPtr = EngineCore::GetInstance().GetRenderServices();
+        world.AddComponentImmediate(entity,
+                                    Engine::Renderer::PrimitiveGenerator::MakePrimitiveLocalBounds(rsPtr, primitiveGuid));
     }
 
     world.AddComponentImmediate(entity, mr);

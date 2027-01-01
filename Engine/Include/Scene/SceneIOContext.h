@@ -16,6 +16,8 @@
 
 namespace GameEngine::Scene
 {
+struct SceneLoadCache;
+
 // Per-scene-load state threaded through schema dispatch (ApplyProperty) and the
 // SceneIO load helpers. Replaces the previous thread-local active-context
 // pattern: schemas now receive ctx by const reference, so the helpers they
@@ -72,6 +74,9 @@ struct SceneReadContext
     // points it at a list for one component block and records each id in the load report. Null
     // elsewhere, and such an id reads back as an invalid handle. mutable as UnknownFields is.
     mutable std::vector<std::string>* UnknownEntityIds = nullptr;
+
+    // Optional per-load cache owned by SceneIO (schema metadata, resolved GUID refs, scratch vectors).
+    mutable const SceneLoadCache* LoadCache = nullptr;
 };
 
 // Per-scene-save state threaded through schema dispatch (Serialize) and
