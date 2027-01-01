@@ -452,7 +452,7 @@ TEST_F(PreviewGameplayTests, JointWarmStartsRequireMatchingSettingsAndSurviveBod
     Physics::PhysicsWorldSettings settings{};
     settings.backend = Physics::PhysicsBackend::Jolt;
     settings.numThreads = 1;
-    for (int kind = 0; kind < 4; ++kind)
+    for (int kind = 0; kind < 6; ++kind)
     {
         SCOPED_TRACE(kind);
         ECS::World from, to;
@@ -484,21 +484,24 @@ TEST_F(PreviewGameplayTests, JointWarmStartsRequireMatchingSettingsAndSurviveBod
             case 0: return add(Physics::PointConstraintSettings{});
             case 1: return add(Physics::FixedConstraintSettings{});
             case 2: return add(Physics::DistanceConstraintSettings{});
-            default: return add(Physics::HingeConstraintSettings{});
+            case 3: return add(Physics::HingeConstraintSettings{});
+            case 4: return add(Physics::SliderConstraintSettings{});
+            default: return add(Physics::ConeConstraintSettings{});
             }
         };
         const auto a = setup(from, source, false);
         const auto b = setup(to, target, true);
         ASSERT_TRUE(a.IsValid() && b.IsValid());
         source.Step(1.f / 60);
-        // The distance constraint exposes its scalar impulse in X.
-        auto load = [&](Physics::PhysicsWorld& simulation, auto joint)
+        const auto impulse = source.GetConstraintLinearImpulse(a);
+        EXPECT_GT(std::max({std::abs(impulse.x), std::abs(impulse.y), std::abs(impulse.z)}), .01f);
+        auto check = [&](const Vector3& expected, float tolerance)
         {
-            const auto impulse = simulation.GetConstraintLinearImpulse(joint);
-            return kind == 2 ? impulse.x : impulse.y;
+            const auto actual = target.GetConstraintLinearImpulse(b);
+            EXPECT_NEAR(actual.x, expected.x, tolerance);
+            EXPECT_NEAR(actual.y, expected.y, tolerance);
+            EXPECT_NEAR(actual.z, expected.z, tolerance);
         };
-        const auto impulse = load(source, a);
-        EXPECT_GT(std::abs(impulse), .01f);
         ASSERT_TRUE(CapturePreviewGameplay(from, &source, State, Error)) << Error;
         ASSERT_TRUE(State.contains("joints"));
         auto packet = nlohmann::json::parse(State.dump());
@@ -508,13 +511,19 @@ TEST_F(PreviewGameplayTests, JointWarmStartsRequireMatchingSettingsAndSurviveBod
         bad = packet;
         bad["joints"][0]["values"][0] = 1.e90;
         EXPECT_FALSE(RestorePreviewGameplay(to, &target, bad, Error));
-        EXPECT_EQ(load(target, b), 0);
+        if (kind == 2 || kind == 5)
+        {
+            bad = packet;
+            bad["joints"][0]["values"].back() = 9;
+            EXPECT_FALSE(RestorePreviewGameplay(to, &target, bad, Error));
+        }
+        check(Vector3(0, 0, 0), 0);
         ASSERT_TRUE(RestorePreviewGameplay(to, &target, packet, Error)) << Error;
-        EXPECT_EQ(load(target, b), impulse);
+        check(impulse, 0);
         ASSERT_TRUE(CapturePreviewGameplay(to, &target, State, Error)) << Error;
         EXPECT_EQ(State["joints"], packet["joints"]);
         source.Step(1.f / 60);
         target.Step(1.f / 60);
-        EXPECT_NEAR(load(source, a), load(target, b), .001f);
+        check(source.GetConstraintLinearImpulse(a), .001f);
     }
 }

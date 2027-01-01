@@ -21,16 +21,22 @@ bool JoltPhysicsBackend::Impl::ReadJoints(std::vector<JointSnapshot>& joints, fl
         case ConstraintKind::Fixed: count = 6; break; // rotation then position
         case ConstraintKind::Distance: count = 4; break; // impulse and last normal
         case ConstraintKind::Hinge: count = 7; break; // motor, swing, position, limit
-        default: return;
+        case ConstraintKind::Slider: count = 7; break; // motor, transverse, rotation, limit
+        case ConstraintKind::Cone: count = 7; break; // position, angle, last rotation axis
+        default:
+            valid = false;
+            return;
         }
         PreviewSignature signature;
         joint->GetConstraintSettings()->SaveBinaryState(signature);
         signature.Write(slot.disablesCollision);
+        signature.Write(joint->GetEnabled());
         auto& row = joints.emplace_back();
         row.Handle = handle;
         row.A = slot.bodyA;
         row.B = slot.bodyB;
         row.Kind = static_cast<uint8>(slot.kind);
+        row.HasAxis = slot.kind == ConstraintKind::Distance || slot.kind == ConstraintKind::Cone;
         JPH::StateRecorderImpl saved;
         joint->SaveState(saved);
         saved.Rewind();
@@ -50,6 +56,14 @@ bool JoltPhysicsBackend::Impl::ReadJoints(std::vector<JointSnapshot>& joints, fl
             signature.Write(hinge->GetMotorState());
             signature.Write(hinge->GetTargetAngularVelocity());
             signature.Write(hinge->GetTargetAngle());
+            size += sizeof(JPH::EMotorState) + 2 * sizeof(float);
+        }
+        else if (slot.kind == ConstraintKind::Slider)
+        {
+            const auto* slider = static_cast<const JPH::SliderConstraint*>(joint);
+            signature.Write(slider->GetMotorState());
+            signature.Write(slider->GetTargetVelocity());
+            signature.Write(slider->GetTargetPosition());
             size += sizeof(JPH::EMotorState) + 2 * sizeof(float);
         }
         row.Settings = signature.Value;
@@ -95,6 +109,13 @@ bool JoltPhysicsBackend::Impl::RestoreJoints(std::span<const JointSnapshot> join
             saved.Write(hinge->GetMotorState());
             saved.Write(hinge->GetTargetAngularVelocity());
             saved.Write(hinge->GetTargetAngle());
+        }
+        else if (slot->kind == ConstraintKind::Slider)
+        {
+            const auto* slider = static_cast<const JPH::SliderConstraint*>(slot->constraint.GetPtr());
+            saved.Write(slider->GetMotorState());
+            saved.Write(slider->GetTargetVelocity());
+            saved.Write(slider->GetTargetPosition());
         }
         saved.Rewind();
         slot->constraint->RestoreState(saved);

@@ -40,6 +40,7 @@ struct JointSnapshot
     BodyHandle A{}, B{};
     uint64 Settings{};
     uint8 Kind{};
+    bool HasAxis{}; // Last three values form a unit axis.
     std::vector<float> Values;
 };
 
