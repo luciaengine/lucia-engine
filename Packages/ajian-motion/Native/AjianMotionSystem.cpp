@@ -77,29 +77,31 @@ const Animation::SkeletonProfile& DefaultProfile()
     static Animation::SkeletonProfile profile(GUID::Null(), {});
     static const bool initialized = [&]() {
         using Animation::HumanBone;
+        const auto id = Mathematics::Quaternion::Identity();
+        const Mathematics::Vector3 unit(1.0f, 1.0f, 1.0f);
         std::vector<Animation::ProfileBone> bones = {
-            {HumanBone::Hips, HumanBone::None, {0.0f, 1.0f, 0.0f}, {}},
-            {HumanBone::Spine, HumanBone::Hips, {0.0f, 0.10f, 0.0f}, {}},
-            {HumanBone::Chest, HumanBone::Spine, {0.0f, 0.18f, 0.0f}, {}},
-            {HumanBone::UpperChest, HumanBone::Chest, {0.0f, 0.12f, 0.0f}, {}},
-            {HumanBone::Neck, HumanBone::UpperChest, {0.0f, 0.15f, 0.0f}, {}},
-            {HumanBone::Head, HumanBone::Neck, {0.0f, 0.10f, 0.0f}, {}},
-            {HumanBone::LeftShoulder, HumanBone::UpperChest, {-0.05f, 0.10f, 0.0f}, {}},
-            {HumanBone::LeftUpperArm, HumanBone::LeftShoulder, {-0.13f, 0.0f, 0.0f}, {}},
-            {HumanBone::LeftLowerArm, HumanBone::LeftUpperArm, {-0.28f, 0.0f, 0.0f}, {}},
-            {HumanBone::LeftHand, HumanBone::LeftLowerArm, {-0.27f, 0.0f, 0.0f}, {}},
-            {HumanBone::RightShoulder, HumanBone::UpperChest, {0.05f, 0.10f, 0.0f}, {}},
-            {HumanBone::RightUpperArm, HumanBone::RightShoulder, {0.13f, 0.0f, 0.0f}, {}},
-            {HumanBone::RightLowerArm, HumanBone::RightUpperArm, {0.28f, 0.0f, 0.0f}, {}},
-            {HumanBone::RightHand, HumanBone::RightLowerArm, {0.27f, 0.0f, 0.0f}, {}},
-            {HumanBone::LeftUpperLeg, HumanBone::Hips, {-0.10f, 0.0f, 0.0f}, {}},
-            {HumanBone::LeftLowerLeg, HumanBone::LeftUpperLeg, {0.0f, -0.45f, 0.0f}, {}},
-            {HumanBone::LeftFoot, HumanBone::LeftLowerLeg, {0.0f, -0.45f, 0.0f}, {}},
-            {HumanBone::LeftToes, HumanBone::LeftFoot, {0.0f, -0.05f, 0.10f}, {}},
-            {HumanBone::RightUpperLeg, HumanBone::Hips, {0.10f, 0.0f, 0.0f}, {}},
-            {HumanBone::RightLowerLeg, HumanBone::RightUpperLeg, {0.0f, -0.45f, 0.0f}, {}},
-            {HumanBone::RightFoot, HumanBone::RightLowerLeg, {0.0f, -0.45f, 0.0f}, {}},
-            {HumanBone::RightToes, HumanBone::RightFoot, {0.0f, -0.05f, 0.10f}, {}},
+            {HumanBone::Hips,          HumanBone::None,          {0.0f, 1.0f, 0.0f},   id, unit, {0.0f, 0.0f, 1.0f},  {0.0f, 1.0f, 0.0f}},
+            {HumanBone::Spine,         HumanBone::Hips,          {0.0f, 0.10f, 0.0f},  id, unit, {0.0f, 1.0f, 0.0f},  {0.0f, 0.0f, 1.0f}},
+            {HumanBone::Chest,         HumanBone::Spine,         {0.0f, 0.18f, 0.0f},  id, unit, {0.0f, 1.0f, 0.0f},  {0.0f, 0.0f, 1.0f}},
+            {HumanBone::UpperChest,    HumanBone::Chest,         {0.0f, 0.12f, 0.0f},  id, unit, {0.0f, 1.0f, 0.0f},  {0.0f, 0.0f, 1.0f}},
+            {HumanBone::Neck,          HumanBone::UpperChest,    {0.0f, 0.15f, 0.0f},  id, unit, {0.0f, 1.0f, 0.0f},  {0.0f, 0.0f, 1.0f}},
+            {HumanBone::Head,          HumanBone::Neck,          {0.0f, 0.10f, 0.0f},  id, unit, {0.0f, 1.0f, 0.0f},  {0.0f, 0.0f, 1.0f}},
+            {HumanBone::LeftShoulder,  HumanBone::UpperChest,    {-0.05f, 0.10f, 0.0f},id, unit, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+            {HumanBone::LeftUpperArm,  HumanBone::LeftShoulder,  {-0.13f, 0.0f, 0.0f}, id, unit, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+            {HumanBone::LeftLowerArm,  HumanBone::LeftUpperArm,  {-0.28f, 0.0f, 0.0f}, id, unit, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+            {HumanBone::LeftHand,      HumanBone::LeftLowerArm,  {-0.27f, 0.0f, 0.0f}, id, unit, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+            {HumanBone::RightShoulder, HumanBone::UpperChest,    {0.05f, 0.10f, 0.0f}, id, unit, {1.0f, 0.0f, 0.0f},  {0.0f, 1.0f, 0.0f}},
+            {HumanBone::RightUpperArm, HumanBone::RightShoulder, {0.13f, 0.0f, 0.0f},  id, unit, {1.0f, 0.0f, 0.0f},  {0.0f, 1.0f, 0.0f}},
+            {HumanBone::RightLowerArm, HumanBone::RightUpperArm, {0.28f, 0.0f, 0.0f},  id, unit, {1.0f, 0.0f, 0.0f},  {0.0f, 1.0f, 0.0f}},
+            {HumanBone::RightHand,     HumanBone::RightLowerArm, {0.27f, 0.0f, 0.0f},  id, unit, {1.0f, 0.0f, 0.0f},  {0.0f, 1.0f, 0.0f}},
+            {HumanBone::LeftUpperLeg,  HumanBone::Hips,          {-0.10f, 0.0f, 0.0f}, id, unit, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+            {HumanBone::LeftLowerLeg,  HumanBone::LeftUpperLeg,  {0.0f, -0.45f, 0.0f}, id, unit, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+            {HumanBone::LeftFoot,      HumanBone::LeftLowerLeg,  {0.0f, -0.45f, 0.0f}, id, unit, {0.0f, 0.0f, 1.0f},  {0.0f, 1.0f, 0.0f}},
+            {HumanBone::LeftToes,      HumanBone::LeftFoot,      {0.0f, -0.05f, 0.10f},id, unit, {0.0f, 0.0f, 1.0f},  {0.0f, 1.0f, 0.0f}},
+            {HumanBone::RightUpperLeg, HumanBone::Hips,          {0.10f, 0.0f, 0.0f},  id, unit, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+            {HumanBone::RightLowerLeg, HumanBone::RightUpperLeg, {0.0f, -0.45f, 0.0f}, id, unit, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+            {HumanBone::RightFoot,     HumanBone::RightLowerLeg, {0.0f, -0.45f, 0.0f}, id, unit, {0.0f, 0.0f, 1.0f},  {0.0f, 1.0f, 0.0f}},
+            {HumanBone::RightToes,     HumanBone::RightFoot,     {0.0f, -0.05f, 0.10f},id, unit, {0.0f, 0.0f, 1.0f},  {0.0f, 1.0f, 0.0f}},
         };
         profile.SetNameForTest("AjianHumanoidStandard");
         profile.SetBonesForTest(std::move(bones));

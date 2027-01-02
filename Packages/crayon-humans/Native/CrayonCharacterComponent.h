@@ -13,7 +13,7 @@ struct CrayonCharacter
     bool RequiresAttribution = true;
     std::uint8_t ArchetypeIndex = 0u;    // 0..4 built-in presets
     std::uint8_t SourceRestPose = 1u;    // 0=APose, 1=TPose
-    std::uint8_t TargetRestPose = 0u;    // 0=APose, 1=TPose
+    std::uint8_t TargetRestPose = 1u;    // 0=APose, 1=TPose
     std::uint8_t ShadingStyle = 0u;      // 0=MatteClay, 1=ToonRim, 2=CrayonHatch
     std::uint8_t PreviewPose = 0u;       // 0..4 preview poses
 

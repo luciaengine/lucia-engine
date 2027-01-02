@@ -151,3 +151,116 @@ TEST(CrayonHumansTests, ComponentSchemaAndSystemDriveSkeletonStoreAndTransform)
     CrayonCharacterSystem::ReleaseEntity(world.GetWorldId(), entity);
     skStore.ReleaseRuntime(rtId);
 }
+
+TEST(CrayonHumansTests, AutoImportedHumanoidStaysUprightWithLegsDown)
+{
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    world.AddComponentImmediate(entity, Components::Transform{});
+
+    auto& skStore = Engine::Renderer::SkeletonStore::Instance();
+    constexpr uint32 kBoneCount = 22u;
+    const uint32 skelId = skStore.CreateSkeleton(kBoneCount);
+    auto* skel = skStore.Get(skelId);
+    ASSERT_NE(skel, nullptr);
+    struct BoneDef { const char* Name; int32 Parent; float Tx, Ty, Tz; };
+    const BoneDef defs[kBoneCount] = {
+        {"Hips",          -1,  0.00f,  0.96f, 0.00f},
+        {"Spine",          0,  0.00f,  0.10f, 0.00f},
+        {"Chest",          1,  0.00f,  0.18f, 0.00f},
+        {"UpperChest",     2,  0.00f,  0.12f, 0.00f},
+        {"Neck",           3,  0.00f,  0.15f, 0.00f},
+        {"Head",           4,  0.00f,  0.10f, 0.00f},
+        {"LeftShoulder",   3, -0.05f,  0.10f, 0.00f},
+        {"LeftUpperArm",   6, -0.13f,  0.00f, 0.00f},
+        {"LeftLowerArm",   7, -0.28f,  0.00f, 0.00f},
+        {"LeftHand",       8, -0.27f,  0.00f, 0.00f},
+        {"RightShoulder",  3,  0.05f,  0.10f, 0.00f},
+        {"RightUpperArm", 10,  0.13f,  0.00f, 0.00f},
+        {"RightLowerArm", 11,  0.28f,  0.00f, 0.00f},
+        {"RightHand",     12,  0.27f,  0.00f, 0.00f},
+        {"LeftUpperLeg",   0, -0.10f,  0.00f, 0.00f},
+        {"LeftLowerLeg",  14,  0.00f, -0.45f, 0.00f},
+        {"LeftFoot",      15,  0.00f, -0.45f, 0.00f},
+        {"LeftToes",      16,  0.00f, -0.04f, 0.11f},
+        {"RightUpperLeg",  0,  0.10f,  0.00f, 0.00f},
+        {"RightLowerLeg", 18,  0.00f, -0.45f, 0.00f},
+        {"RightFoot",     19,  0.00f, -0.45f, 0.00f},
+        {"RightToes",     20,  0.00f, -0.04f, 0.11f},
+    };
+    skel->BoneNames.clear();
+    skel->Parent.clear();
+    skel->RestTranslation.clear();
+    skel->BoneNames.reserve(kBoneCount);
+    skel->Parent.reserve(kBoneCount);
+    skel->RestTranslation.reserve(kBoneCount * 3u);
+    skel->RestRotation.assign(kBoneCount * 4u, 0.0f);
+    skel->RestScale.assign(kBoneCount * 3u, 1.0f);
+    skel->InverseBind.assign(kBoneCount * 16u, 0.0f);
+    float worldRest[kBoneCount][3]{};
+    for (uint32 i = 0; i < kBoneCount; ++i)
+    {
+        skel->BoneNames.emplace_back(defs[i].Name);
+        skel->Parent.push_back(defs[i].Parent);
+        skel->RestTranslation.push_back(defs[i].Tx);
+        skel->RestTranslation.push_back(defs[i].Ty);
+        skel->RestTranslation.push_back(defs[i].Tz);
+        skel->RestRotation[i * 4u + 3u] = 1.0f;
+        const float px = (defs[i].Parent >= 0) ? worldRest[defs[i].Parent][0] : 0.0f;
+        const float py = (defs[i].Parent >= 0) ? worldRest[defs[i].Parent][1] : 0.0f;
+        const float pz = (defs[i].Parent >= 0) ? worldRest[defs[i].Parent][2] : 0.0f;
+        worldRest[i][0] = px + defs[i].Tx;
+        worldRest[i][1] = py + defs[i].Ty;
+        worldRest[i][2] = pz + defs[i].Tz;
+        skel->InverseBind[i * 16u + 0u] = skel->InverseBind[i * 16u + 5u] =
+            skel->InverseBind[i * 16u + 10u] = skel->InverseBind[i * 16u + 15u] = 1.0f;
+        skel->InverseBind[i * 16u + 12u] = -worldRest[i][0];
+        skel->InverseBind[i * 16u + 13u] = -worldRest[i][1];
+        skel->InverseBind[i * 16u + 14u] = -worldRest[i][2];
+    }
+    skel->BuildBoneNameLookup();
+    skel->ComputeTopologicalSort();
+    skStore.SkeletonWritten(skelId);
+
+    const uint32 rtId = skStore.CreateRuntime(skelId);
+    Components::SkeletonRef sref{};
+    sref.skeletonId = skelId;
+    sref.runtimeId = rtId;
+    sref.runtimeGeneration = skStore.GetRuntimeGeneration(rtId);
+    world.AddComponentImmediate(entity, sref);
+
+    Components::CrayonCharacter comp{};
+    comp.HeightMeters = 1.68f;
+    comp.PreviewPose = static_cast<std::uint8_t>(CrayonPreviewPose::Idle);
+    world.AddComponentImmediate(entity, comp);
+
+    CrayonCharacterSystem system;
+    system.Update(world, 0.016f);
+
+    const auto* rt = skStore.GetRuntime(rtId);
+    ASSERT_NE(rt, nullptr);
+    ASSERT_EQ(rt->CompactSkinMatrices.size(), kBoneCount * 16u);
+
+    auto transformByBone = [&](size_t boneIdx, float x, float y, float z) {
+        const float* m = rt->CompactSkinMatrices.data() + boneIdx * 16u;
+        return Mathematics::Vector3(
+            m[0] * x + m[4] * y + m[8] * z + m[12],
+            m[1] * x + m[5] * y + m[9] * z + m[13],
+            m[2] * x + m[6] * y + m[10] * z + m[14]);
+    };
+
+    const Mathematics::Vector3 chestFromSpine = transformByBone(1u, worldRest[2][0], worldRest[2][1], worldRest[2][2]);
+    EXPECT_GT(chestFromSpine.y, 1.20f);
+    EXPECT_LT(std::abs(chestFromSpine.z), 0.08f);
+
+    const Mathematics::Vector3 kneeFromHip = transformByBone(14u, worldRest[15][0], worldRest[15][1], worldRest[15][2]);
+    EXPECT_LT(kneeFromHip.y, 0.60f);
+    EXPECT_LT(std::abs(kneeFromHip.z), 0.12f);
+
+    const Mathematics::Vector3 elbowFromUpperArm = transformByBone(7u, worldRest[8][0], worldRest[8][1], worldRest[8][2]);
+    EXPECT_LT(elbowFromUpperArm.x, -0.20f);
+    EXPECT_LT(std::abs(elbowFromUpperArm.z), 0.12f);
+
+    CrayonCharacterSystem::ReleaseEntity(world.GetWorldId(), entity);
+    skStore.ReleaseRuntime(rtId);
+}
