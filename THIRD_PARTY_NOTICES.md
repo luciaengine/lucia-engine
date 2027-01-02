@@ -284,7 +284,7 @@ near surface material use the [MIT license](Tools/Web/StandaloneThree/moss/upstr
 
 ### Editroom
 
-[Editroom](https://github.com/robbietilton/Editroom), copyright 2026 Wonder Assembly LLC. The [MIT license](Licenses/Editroom.txt) covers the bundled macOS editor and its local patches.
+[Editroom](https://github.com/robbietilton/Editroom/tree/69251738dff243c3b1332baf0358e1803aa06f77) (`v1.7.3`), copyright 2026 Wonder Assembly LLC. The [MIT license](Licenses/Editroom.txt) covers the bundled macOS editor and its local patches.
 
 ## RaySynapse
 
@@ -382,7 +382,7 @@ and native adaptation notes.
 ## Compositor
 
 Lucia Engine's macOS creative workspace optionally builds and bundles
-[robbietilton/Compositor](https://github.com/robbietilton/Compositor) under the MIT License;
+[robbietilton/Compositor](https://github.com/robbietilton/Compositor/tree/0a00c3b8a9d3b63da80c869d5077548d2ad31bc2) (`v2.3.1`) under the MIT License;
 the upstream license is staged at `Compositor.app/Contents/Resources/Upstream-LICENSE.txt`.
 
 ## AMD FidelityFX (Depth of Field, Lens, and Denoiser)

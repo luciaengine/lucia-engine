@@ -1,0 +1,111 @@
+diff --git a/Editroom/UI/PreviewView.swift b/Editroom/UI/PreviewView.swift
+index d3054e3..550e8bc 100644
+--- a/Editroom/UI/PreviewView.swift
++++ b/Editroom/UI/PreviewView.swift
+@@ -109,8 +109,13 @@ struct PreviewView: View {
+         self.source = model.sourcePreview
+     }
+ 
++    private enum DragMode { case undecided, scrub, transform }
++
+     /// The one visual clip in the selection, which dragging in the viewer moves.
+     @State private var scrubOrigin: Double?
++    @State private var dragMode: DragMode = .undecided
++    @State private var lastClick: (at: Date, location: CGPoint, wasPlaying: Bool)?
++    @State private var suppressClickUntil = Date.distantPast
+ 
+     private var target: Clip? {
+         guard !model.viewerOnly else { return nil }
+@@ -140,7 +145,13 @@ struct PreviewView: View {
+                     let viewer = picture(w: w, h: h)
+                         .contentShape(Rectangle())
+                         .simultaneousGesture(TapGesture(count: 2).onEnded {
+-                            if !model.project.clips.isEmpty { model.toggleViewerFullScreen() }
++                            guard !model.project.clips.isEmpty, source.current == nil else { return }
++                            if let last = lastClick, Date().timeIntervalSince(last.at) <= NSEvent.doubleClickInterval {
++                                if model.isPlaying != last.wasPlaying { model.togglePlay() }
++                            }
++                            lastClick = nil
++                            suppressClickUntil = Date().addingTimeInterval(0.05)
++                            model.toggleViewerFullScreen()
+                         })
+                     if w <= geo.size.width + 0.5 && h <= geo.size.height + 0.5 {
+                         viewer.background(MagicAnchor(key: "viewer")).position(x: geo.size.width / 2, y: geo.size.height / 2)
+@@ -204,14 +215,33 @@ struct PreviewView: View {
+                 .coordinateSpace(name: "viewer")
+                 .contentShape(Rectangle())
+                 .gesture(
+-                    DragGesture(minimumDistance: 2, coordinateSpace: .named("viewer"))
++                    DragGesture(minimumDistance: 0, coordinateSpace: .named("viewer"))
+                         .onChanged { v in
+-                            if model.viewerOnly {
+-                                guard !model.project.clips.isEmpty else { return }
++                            if dragMode == .undecided {
++                                guard hypot(v.translation.width, v.translation.height) >= 4 else { return }
++                                if model.viewerOnly {
++                                    guard !model.project.clips.isEmpty else { return }
++                                    dragMode = .scrub
++                                } else if source.current != nil || model.project.clips.isEmpty {
++                                    return
++                                } else if target == nil, model.captionsFocused || !model.captionSelection.isEmpty,
++                                          model.project.captions != nil {
++                                    dragMode = .transform
++                                } else if let c = target,
++                                          c.kind == .text || (c.isTransformable && !(c.transform?.isIdentity ?? true)) {
++                                    dragMode = .transform
++                                } else if abs(v.translation.width) >= abs(v.translation.height) {
++                                    dragMode = .scrub
++                                } else {
++                                    return
++                                }
++                            }
++                            if dragMode == .scrub {
++                                guard !model.project.clips.isEmpty, model.project.duration > 0 else { return }
+                                 if scrubOrigin == nil { scrubOrigin = model.playhead }
+-                                let time = (scrubOrigin ?? model.playhead) + Double(v.translation.width) / 100
++                                let delta = Double(v.translation.width / max(1, w)) * model.project.duration
+                                 let last = max(0, model.project.duration - 1 / model.project.fps)
+-                                model.scrub(to: min(last, max(0, time)))
++                                model.scrub(to: min(last, max(0, (scrubOrigin ?? model.playhead) + delta)))
+                                 return
+                             }
+                             // Picked captions: all of them move together, as they share one place.
+@@ -278,15 +308,33 @@ struct PreviewView: View {
+                                 }
+                             }
+                         }
+-                        .onEnded { _ in
+-                            if scrubOrigin != nil {
++                        .onEnded { v in
++                            let finishedMode = dragMode
++                            dragMode = .undecided
++                            if finishedMode == .scrub, scrubOrigin != nil {
+                                 scrubOrigin = nil
+                                 model.seek(to: model.playhead)
+                                 return
+                             }
+-                            moveStart = nil
+-                            moveEditStart = (false, false)
+-                            model.commitLive()
++                            if finishedMode == .transform {
++                                moveStart = nil
++                                moveEditStart = (false, false)
++                                model.commitLive()
++                                return
++                            }
++                            guard hypot(v.translation.width, v.translation.height) < 4,
++                                  !model.project.clips.isEmpty, source.current == nil else { return }
++                            let now = Date()
++                            guard now >= suppressClickUntil else { return }
++                            if let last = lastClick,
++                               now.timeIntervalSince(last.at) <= NSEvent.doubleClickInterval,
++                               hypot(v.location.x - last.location.x, v.location.y - last.location.y) <= 6 {
++                                if model.isPlaying != last.wasPlaying { model.togglePlay() }
++                                return
++                            }
++                            let wasPlaying = model.isPlaying
++                            model.togglePlay()
++                            lastClick = (now, v.location, wasPlaying)
+                         }
+                 )
+     }

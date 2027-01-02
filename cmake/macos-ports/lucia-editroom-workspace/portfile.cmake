@@ -5,9 +5,9 @@ set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO robbietilton/Editroom
-    REF 8801c94a252d8c402ee5c1667c46b8dce7e38e63
-    SHA512 21e4400b46cf1097ec0ee10c329206b1ae909b0d923095866c17be5a97a5a2b045ff6914e05c9c43610ba3dfb126dca8b9f2d5f6b0d654d15e18289a9e706a06
-    PATCHES lucia-workspace.patch
+    REF 69251738dff243c3b1332baf0358e1803aa06f77
+    SHA512 1bf87d11720954fb95f3aa2f3f8c773a1393329905477aa46542c01fa0931ad961be246044053ecfbfa128430a403d1dbaa45082cb0ded95af071d6d533ec424
+    PATCHES lucia-workspace.patch lucia-444-video.patch lucia-preview-controls.patch
 )
 
 file(COPY_FILE "${CURRENT_INSTALLED_DIR}/share/lucia-media-controls/LuciaMediaControls.swift"

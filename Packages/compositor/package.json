@@ -8,7 +8,7 @@
     "name": "Compositor",
     "url": "https://github.com/robbietilton/Compositor.git",
     "ref": "HEAD",
-    "commit": "bc83bd51e8b0e5c8c853dc5cfcdeba4edde6c558",
+    "commit": "0a00c3b8a9d3b63da80c869d5077548d2ad31bc2",
     "track": "ref"
   },
   "description": "Create and edit layered images and game textures in a dockable workspace. Combine layers, masks, and adjustments, then export the result for use in your project. Built from MIT-licensed Compositor; not affiliated with its upstream author.",
