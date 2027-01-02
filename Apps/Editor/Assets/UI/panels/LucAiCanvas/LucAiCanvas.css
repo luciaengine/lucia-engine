@@ -814,7 +814,11 @@
 }
 
 .lucai-audio-waveform-host {
+    display: flex;
+    flex-direction: column;
     flex-grow: 1;
+    flex-basis: 0;
+    height: calc(44px * var(--length-scale, 1));
     min-height: calc(28px * var(--length-scale, 1));
     width: 100%;
     border-radius: var(--graph-value-radius, 4px);
