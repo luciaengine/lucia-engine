@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="km-art-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0E1C26"/>
+      <stop offset="1" stop-color="#193242"/>
+    </linearGradient>
+    <linearGradient id="km-badge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1B3A4B"/>
+      <stop offset="1" stop-color="#10222E"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#km-art-bg)"/>
+  <g fill="none" stroke-linecap="round">
+    <line x1="48" y1="320" x2="592" y2="320" stroke="#77B9FF" stroke-opacity="0.22" stroke-width="2"/>
+    <path d="M84 320 C176 320, 218 272, 320 272 C422 272, 464 316, 556 316" stroke="#69DB7C" stroke-width="3" stroke-dasharray="8 7" opacity="0.65"/>
+    <circle cx="84" cy="320" r="6" fill="#69DB7C" opacity="0.8"/>
+    <circle cx="320" cy="272" r="6" fill="#69DB7C" opacity="0.8"/>
+    <circle cx="556" cy="316" r="6" fill="#69DB7C" opacity="0.8"/>
+    <circle cx="430" cy="144" r="16" stroke="#F5A36D" stroke-width="2" stroke-dasharray="4 4" opacity="0.7"/>
+  </g>
+  <g transform="translate(224 88) scale(3)">
+    <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#km-badge)"/>
+    <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#6BDAD6" stroke-opacity="0.28"/>
+    <path d="M10 49 C22 49, 26 42, 36 42 C44 42, 48 47, 54 47" fill="none" stroke="#69DB7C" stroke-width="2" stroke-dasharray="3 3"/>
+    <g fill="none" stroke="#77B9FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="32" cy="14" r="4.5" fill="#77B9FF" fill-opacity="0.25"/>
+      <line x1="32" y1="19" x2="31" y2="33"/>
+      <line x1="31" y1="23" x2="43" y2="19"/>
+      <line x1="31" y1="23" x2="19" y2="28"/>
+      <line x1="31" y1="33" x2="23" y2="47"/>
+      <line x1="31" y1="33" x2="40" y2="40"/>
+      <line x1="40" y1="40" x2="44" y2="46"/>
+    </g>
+    <circle cx="43" cy="19" r="2.6" fill="#F5A36D"/>
+  </g>
+</svg>

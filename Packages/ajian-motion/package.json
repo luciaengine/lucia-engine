@@ -1,0 +1,26 @@
+{
+  "name": "ajian-motion",
+  "version": "0.2.0",
+  "displayName": "Ajian Motion",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Procedural humanoid locomotion, sparse pose reconstruction, and 51-joint JSON / BVH export driving canonical rigs.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "AjianMotion",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "AjianMotion.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

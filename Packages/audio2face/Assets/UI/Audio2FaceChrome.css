@@ -1,0 +1,11 @@
+/* Inspector and tab icons for Audio2Face. */
+.audio2face-inspector-icon {
+    background-image: url("audio2face:Editor/Icons/audio2face.svg");
+}
+.audio2face-tab-icon {
+    background-image: url("audio2face:Editor/Icons/audio2face.svg");
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--menu-icon-green);
+}

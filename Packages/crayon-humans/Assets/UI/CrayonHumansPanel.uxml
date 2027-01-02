@@ -1,0 +1,23 @@
+<UIElement class="crayon-root">
+  <UIElement class="crayon-header">
+    <Label id="CrayonTitle" class="crayon-title" text="Crayon Humans" />
+    <UIElement class="crayon-header-actions">
+      <Button id="CrayonSpawnButton" class="small primary crayon-action-btn" text="Spawn Stylized Character" tooltip="Spawn a live stylized character with sculptable proportions" />
+      <Button id="CrayonClearButton" class="small secondary crayon-action-btn" text="Clear" tooltip="Remove the last spawned stylized character" />
+    </UIElement>
+  </UIElement>
+  <Label id="CrayonSubtitle" class="crayon-subtitle" text="Stylized body sculpting, A/T rest-pose normalization, shading/cloth presets, and CC BY 4.0 attribution sidecar." />
+  <Label id="CrayonStatusLabel" class="crayon-status" text="Spawn a stylized character or select an entity with CrayonCharacter to sculpt live proportions." />
+  <UIElement class="crayon-toolbar-row">
+    <Button id="CrayonToggleRestPoseButton" class="small secondary crayon-action-btn" text="Toggle A/T Rest Pose" tooltip="Switch target rest pose between A-pose and T-pose" />
+    <Button id="CrayonExportAttributionButton" class="small secondary crayon-action-btn" text="Export CC BY 4.0 Sidecar" tooltip="Write attribution JSON sidecar to Exports/CrayonHumans" />
+  </UIElement>
+  <UIElement class="crayon-attribution-card">
+    <Label id="CrayonAttributionPreview" class="crayon-attribution-text" text="Attribution: Stylized Character by Lucia Studio (CC BY 4.0)" />
+  </UIElement>
+  <UIElement class="crayon-scroll-host">
+    <ScrollView id="CrayonScroll" class="inspector-scrollview">
+      <UIElement id="CrayonControlsHost" class="crayon-controls-host inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

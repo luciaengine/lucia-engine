@@ -25,6 +25,9 @@
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
+#include "Animation/Humanoid/HumanoidImport.h"
+#include "Animation/KHRHumanoid/KHRHumanoidImporter.h"
+#include "Animation/VRM1Importer.h"
 #include "ECSModules/Rendering/SkeletonStore.h"
 
 #include <glm/glm.hpp>
@@ -1625,6 +1628,47 @@ std::filesystem::path ExternalGltfImageFile(const std::filesystem::path& modelPa
     return modelPath.parent_path() / relative;
 }
 
+bool ModelAsset::DispatchGltfHumanoidRig(const GltfHumanoidHint* hint,
+                                         const Animation::SkeletonData& skel,
+                                         const Animation::SkeletonProfile& profile,
+                                         Animation::HumanoidRig& outRig,
+                                         Animation::HumanoidImportPath& outPath,
+                                         Animation::VRM1Metadata* outVrmMeta)
+{
+#if defined(GE_HAVE_CGLTF)
+    if (hint && !hint->Extensions.empty())
+    {
+        std::vector<cgltf_extension> extensions;
+        extensions.reserve(hint->Extensions.size());
+        for (const auto& entry : hint->Extensions)
+        {
+            cgltf_extension ext{};
+            ext.name = const_cast<char*>(entry.Name.c_str());
+            ext.data = const_cast<char*>(entry.Data.c_str());
+            extensions.push_back(ext);
+        }
+
+        std::vector<cgltf_node> nodes(hint->NodeNames.size());
+        for (size_t i = 0u; i < hint->NodeNames.size(); ++i)
+        {
+            if (!hint->NodeNames[i].empty())
+                nodes[i].name = const_cast<char*>(hint->NodeNames[i].c_str());
+        }
+
+        cgltf_data view{};
+        view.data_extensions = extensions.data();
+        view.data_extensions_count = extensions.size();
+        view.nodes = nodes.empty() ? nullptr : nodes.data();
+        view.nodes_count = nodes.size();
+
+        return Animation::AutoImportHumanoidRigDispatch(&view, skel, profile, outRig, outPath, outVrmMeta);
+    }
+#else
+    (void)hint;
+#endif
+    return Animation::AutoImportHumanoidRigDispatch(nullptr, skel, profile, outRig, outPath, outVrmMeta);
+}
+
 bool ModelAsset::LoadGLTF(std::span<const uint8> data, const FbxLoaderOptions& loaderOptions) {
 #if defined(GE_HAVE_CGLTF)
     m_ParseOptionsHash = Hashing::Fnv1a64Value(HashFbxLoaderOptions(loaderOptions), kGltfImportGeometryVersion);
@@ -2487,6 +2531,31 @@ bool ModelAsset::LoadGLTF(std::span<const uint8> data, const FbxLoaderOptions& l
     // and silently breaks any animator hot-attached later.
     if (gltf->animations_count == 0 && gltf->skins_count == 0 && m_MaterialVariants.empty())
         MergeStaticPrimitivesByMaterial(m_Meshes, PathToUtf8(GetPath()), kMaxMergedGltfVertices);
+
+    m_GltfHumanoidHint.reset();
+    if (Animation::HasVRMExtension(gltf.get()) || Animation::HasKHRHumanoidExtension(gltf.get()))
+    {
+        auto hint = std::make_unique<GltfHumanoidHint>();
+        for (cgltf_size i = 0u; i < gltf->data_extensions_count; ++i)
+        {
+            const cgltf_extension& ext = gltf->data_extensions[i];
+            if (!ext.name || !ext.data)
+                continue;
+            const std::string_view name(ext.name);
+            if (name == "VRMC_vrm" || name == "VRM" || name == "KHR_humanoid")
+                hint->Extensions.push_back({std::string(name), std::string(ext.data)});
+        }
+        if (!hint->Extensions.empty())
+        {
+            hint->NodeNames.resize(gltf->nodes_count);
+            for (cgltf_size i = 0u; i < gltf->nodes_count; ++i)
+            {
+                if (gltf->nodes[i].name)
+                    hint->NodeNames[i] = gltf->nodes[i].name;
+            }
+            m_GltfHumanoidHint = std::move(hint);
+        }
+    }
 
     return !m_Meshes.empty();
 #else

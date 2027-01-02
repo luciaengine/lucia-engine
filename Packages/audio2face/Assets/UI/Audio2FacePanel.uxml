@@ -1,0 +1,133 @@
+<UIElement class="a2f-root">
+  <UIElement class="a2f-header">
+    <UIElement class="a2f-title-group">
+      <UIElement class="audio2face-tab-icon a2f-header-icon" />
+      <Label id="A2fTitle" class="a2f-title" text="Audio2Face" />
+    </UIElement>
+    <UIElement class="a2f-header-actions">
+      <Button id="A2fSpawnDemoButton" class="small a2f-action-btn" text="Spawn Talking Face Demo" tooltip="Spawn an articulated talking face rig driven by Audio2Face and 52 MorphTargetWeights channels." />
+    </UIElement>
+  </UIElement>
+  <Label class="a2f-subtitle" text="Clean-room formant viseme analysis, 6-axis emotion modulation, and PGD-regularized 52-channel facial blendshape solving." />
+  <Label id="A2fStatusLabel" class="a2f-status" text="Ready. Enable Test Speech or select a 16 kHz WAV file." />
+  <ScrollView id="A2fScroll" class="a2f-scroll">
+    <UIElement id="A2fContent" class="a2f-content">
+      <UIElement class="a2f-card">
+        <Label class="a2f-section-title" text="Audio Input &amp; Bridge" />
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="WAV File Path" />
+          <TextField id="A2fWavPathField" class="a2f-field" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Synthetic Speech" />
+          <Toggle id="A2fTestSpeechToggle" class="a2f-toggle" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="External Endpoint" />
+          <TextField id="A2fEndpointField" class="a2f-field" />
+        </UIElement>
+      </UIElement>
+      <UIElement class="a2f-card">
+        <Label class="a2f-section-title" text="6-Axis Emotion Modulator" />
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Emotion Blend" />
+          <Slider id="A2fEmoBlendSlider" class="a2f-slider" />
+          <Label id="A2fEmoBlendValue" class="a2f-value" text="0.75" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Neutral" />
+          <Slider id="A2fEmoNeutralSlider" class="a2f-slider" />
+          <Label id="A2fEmoNeutralValue" class="a2f-value" text="0.60" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Joy" />
+          <Slider id="A2fEmoJoySlider" class="a2f-slider" />
+          <Label id="A2fEmoJoyValue" class="a2f-value" text="0.25" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Anger" />
+          <Slider id="A2fEmoAngerSlider" class="a2f-slider" />
+          <Label id="A2fEmoAngerValue" class="a2f-value" text="0.00" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Sadness" />
+          <Slider id="A2fEmoSadnessSlider" class="a2f-slider" />
+          <Label id="A2fEmoSadnessValue" class="a2f-value" text="0.00" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Fear" />
+          <Slider id="A2fEmoFearSlider" class="a2f-slider" />
+          <Label id="A2fEmoFearValue" class="a2f-value" text="0.00" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Surprise" />
+          <Slider id="A2fEmoSurpriseSlider" class="a2f-slider" />
+          <Label id="A2fEmoSurpriseValue" class="a2f-value" text="0.15" />
+        </UIElement>
+      </UIElement>
+      <UIElement class="a2f-card">
+        <Label class="a2f-section-title" text="PGD Blendshape Solver" />
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Audio Gain" />
+          <Slider id="A2fGainSlider" class="a2f-slider" />
+          <Label id="A2fGainValue" class="a2f-value" text="3.20" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Attack Smooth" />
+          <Slider id="A2fAttackSlider" class="a2f-slider" />
+          <Label id="A2fAttackValue" class="a2f-value" text="0.25" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Release Smooth" />
+          <Slider id="A2fReleaseSlider" class="a2f-slider" />
+          <Label id="A2fReleaseValue" class="a2f-value" text="0.55" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="L2 Regularization" />
+          <Slider id="A2fRegSlider" class="a2f-slider" />
+          <Label id="A2fRegValue" class="a2f-value" text="0.08" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Symmetry" />
+          <Slider id="A2fSymSlider" class="a2f-slider" />
+          <Label id="A2fSymValue" class="a2f-value" text="0.65" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Blink Rate (/min)" />
+          <Slider id="A2fBlinkSlider" class="a2f-slider" />
+          <Label id="A2fBlinkValue" class="a2f-value" text="16.0" />
+        </UIElement>
+        <UIElement class="a2f-toolbar-row">
+          <Button id="A2fSampleButton" class="small a2f-action-btn" text="Evaluate Preview Frame" tooltip="Step the formant analyzer and PGD solver on the active audio input." />
+        </UIElement>
+      </UIElement>
+      <UIElement class="a2f-card">
+        <Label class="a2f-section-title" text="Live Channel Readout" />
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="JawOpen" />
+          <Label id="A2fOutJaw" class="a2f-readout" text="0.00" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="MouthFunnel" />
+          <Label id="A2fOutFunnel" class="a2f-readout" text="0.00" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="MouthPucker" />
+          <Label id="A2fOutPucker" class="a2f-readout" text="0.00" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="Smile (Avg)" />
+          <Label id="A2fOutSmile" class="a2f-readout" text="0.00" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="BrowInnerUp" />
+          <Label id="A2fOutBrow" class="a2f-readout" text="0.00" />
+        </UIElement>
+        <UIElement class="a2f-row">
+          <Label class="a2f-label" text="EyeBlink (Avg)" />
+          <Label id="A2fOutBlink" class="a2f-readout" text="0.00" />
+        </UIElement>
+      </UIElement>
+    </UIElement>
+  </ScrollView>
+</UIElement>

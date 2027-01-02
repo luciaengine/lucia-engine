@@ -1,0 +1,26 @@
+{
+  "name": "audio2face",
+  "version": "0.1.0",
+  "displayName": "Audio2Face",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room audio-driven 52-channel facial animation with formant viseme analysis, 6-axis emotion modulation, PGD blendshape solving, and live MorphTargetWeights driving.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "Audio2Face",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "Audio2Face.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

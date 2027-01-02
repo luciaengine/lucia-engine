@@ -28,7 +28,8 @@ struct MeshletGeometry;
 struct UVUnwrapOptions;
 class ModelBoneLOD;
 struct ModelAssetFbxTestAccess;
-namespace Animation { struct SkeletonData; class AnimationClip; class HumanoidRig; }
+namespace Animation { struct SkeletonData; class SkeletonProfile; class AnimationClip; class HumanoidRig; enum class HumanoidImportPath : uint8; struct VRM1Metadata; }
+struct GltfHumanoidHint;
 class AssetRegistry;
 struct AssetLoadState;
 struct AssetLoadStep;
@@ -776,6 +777,10 @@ public:
     /// names. Null if the model has none. PostLoad writes it on a loading thread, PublishHumanoidRig on its
     /// caller's thread: read it after the model's load completes.
     const std::shared_ptr<const Animation::HumanoidRig>& GetHumanoidRig() const { return m_HumanoidRig; }
+    /// Which auto-import path produced the last humanoid rig (None when absent or user-edited).
+    Animation::HumanoidImportPath GetHumanoidImportPath() const { return m_HumanoidImportPath; }
+    /// VRM 1.0 / 0.x metadata preserved when the VRM import path produced the rig; null otherwise.
+    const Animation::VRM1Metadata* GetVRM1Metadata() const { return m_Vrm1Metadata.get(); }
     static GUID DeriveHumanoidRigGuid(const GUID& modelGuid);
     /// The rig that the model with this GUID publishes, when the registry holds it. Null otherwise: the caller
     /// decides whether to load the model.
@@ -911,7 +916,17 @@ private:
 
     // The model's humanoid rig under rigGuid: the edited rig that the settings name, else the automatic rig.
     // Null when the model has none.
-    std::shared_ptr<Animation::HumanoidRig> WorkOutHumanoidRig(AssetManager& assetManager, const GUID& rigGuid) const;
+    std::shared_ptr<Animation::HumanoidRig> WorkOutHumanoidRig(
+        AssetManager& assetManager,
+        const GUID& rigGuid,
+        Animation::HumanoidImportPath* outImportPath = nullptr,
+        Animation::VRM1Metadata* outVrmMeta = nullptr) const;
+    static bool DispatchGltfHumanoidRig(const GltfHumanoidHint* hint,
+                                        const Animation::SkeletonData& skel,
+                                        const Animation::SkeletonProfile& profile,
+                                        Animation::HumanoidRig& outRig,
+                                        Animation::HumanoidImportPath& outPath,
+                                        Animation::VRM1Metadata* outVrmMeta);
 
 private:
     ModelFormat m_Format;
@@ -958,6 +973,9 @@ private:
     // redirects for the derived GUIDs (see AssetCore/SubassetDeriveKeys.h).
     Vector<String> m_SubassetDeriveKeys;
     std::shared_ptr<const Animation::HumanoidRig> m_HumanoidRig;
+    std::unique_ptr<GltfHumanoidHint> m_GltfHumanoidHint;
+    Animation::HumanoidImportPath m_HumanoidImportPath{};
+    std::unique_ptr<Animation::VRM1Metadata> m_Vrm1Metadata;
 
     // Model bounding box
     float m_MinBounds[3];

@@ -1,0 +1,191 @@
+#include <gtest/gtest.h>
+
+#include "AjianExport.h"
+#include "AjianGaitController.h"
+#include "AjianMotionBridge.h"
+#include "AjianMotionComponent.h"
+#include "AjianMotionSceneSchema.h"
+#include "AjianMotionSystem.h"
+#include "AjianPoseReconstructor.h"
+#include "Animation/HumanBone.h"
+#include "Components/Animation/SkeletonRef.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECSModules/Rendering/SkeletonStore.h"
+#include "Scene/SceneSchemaRegistry.h"
+
+#include <cmath>
+#include <limits>
+#include <type_traits>
+
+using namespace GameEngine;
+using namespace GameEngine::AjianMotion;
+
+TEST(AjianMotionTests, SamplesInterpolatesAndLoopsCanonicalFrames)
+{
+    AjianMotionClip clip;
+    clip.Name = "Stride";
+    clip.Looping = true;
+
+    AjianMotionFrame endFrame;
+    endFrame.TimeSeconds = 1.0f;
+    endFrame.Pose.Reset();
+    endFrame.Pose.SetRootTranslation(Mathematics::Vector3(2.0f, 1.0f, 0.0f));
+    endFrame.Pose.SetRotation(
+        Animation::HumanBone::Hips,
+        Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(0.0f, 1.0f, 0.0f), 1.5707963f));
+    clip.Frames.push_back(endFrame);
+
+    AjianMotionFrame startFrame;
+    startFrame.TimeSeconds = 0.0f;
+    startFrame.Pose.Reset();
+    startFrame.Pose.SetRootTranslation(Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    startFrame.Pose.SetRotation(Animation::HumanBone::Hips, Mathematics::Quaternion::Identity());
+    clip.Frames.push_back(startFrame);
+
+    AjianClipMotionSource source(std::move(clip));
+    EXPECT_NEAR(source.GetDurationSeconds(), 1.0f, 1e-5f);
+
+    Animation::CanonicalHumanoidPose mid;
+    ASSERT_TRUE(source.Sample(0.5f, mid));
+    EXPECT_NEAR(mid.RootTranslation.x, 1.0f, 1e-4f);
+
+    Animation::CanonicalHumanoidPose wrapped;
+    ASSERT_TRUE(source.Sample(1.25f, wrapped));
+    EXPECT_NEAR(wrapped.RootTranslation.x, 0.5f, 1e-4f);
+
+    Animation::CanonicalHumanoidPose safe;
+    ASSERT_TRUE(source.Sample(std::numeric_limits<float>::quiet_NaN(), safe));
+    EXPECT_NEAR(safe.RootTranslation.x, 0.0f, 1e-4f);
+}
+
+TEST(AjianMotionTests, GaitControllerEvaluatesAllModesAndBuildsClips)
+{
+    AjianGaitController ctrl;
+    AjianGaitParams params;
+    params.StrideLength = 0.85f;
+    params.CadenceHz = 1.8f;
+    params.GestureWeight = 0.4f;
+
+    const AjianGaitMode modes[] = {
+        AjianGaitMode::Idle, AjianGaitMode::Walk, AjianGaitMode::Run,
+        AjianGaitMode::Sprint, AjianGaitMode::Wave, AjianGaitMode::Reach, AjianGaitMode::Turn,
+    };
+
+    for (AjianGaitMode mode : modes)
+    {
+        ctrl.Reset();
+        ctrl.Advance(0.25f, mode, params);
+        Animation::CanonicalHumanoidPose pose;
+        ctrl.EvaluateCurrent(mode, params, pose);
+        EXPECT_TRUE(pose.HasRootTranslation);
+        EXPECT_TRUE(std::isfinite(pose.RootTranslation.y));
+        EXPECT_EQ(pose.HasRotation[static_cast<std::size_t>(Animation::HumanBone::LeftUpperLeg)], 1u);
+        EXPECT_EQ(pose.HasRotation[static_cast<std::size_t>(Animation::HumanBone::RightUpperArm)], 1u);
+    }
+
+    const AjianMotionClip walkClip = BuildClipFromGait(AjianGaitMode::Walk, params, 1.0f, 20.0f, "WalkTest");
+    ASSERT_GE(walkClip.Frames.size(), 20u);
+    EXPECT_NEAR(walkClip.GetDurationSeconds(), 1.0f, 1e-4f);
+}
+
+TEST(AjianMotionTests, SparsePoseReconstructorSolvesLimbRotations)
+{
+    AjianSparseTargets targets;
+    targets.RootPosition = Mathematics::Vector3(0.0f, 0.96f, 0.0f);
+    targets.HasHeadTarget = true;
+    targets.HeadTarget = Mathematics::Vector3(0.08f, 1.60f, 0.12f);
+    targets.HasLeftHandTarget = true;
+    targets.LeftHandTarget = Mathematics::Vector3(-0.36f, 1.25f, 0.30f);
+    targets.HasRightHandTarget = true;
+    targets.RightHandTarget = Mathematics::Vector3(0.32f, 1.38f, 0.28f);
+    targets.HasLeftFootTarget = true;
+    targets.LeftFootTarget = Mathematics::Vector3(-0.10f, 0.12f, 0.18f);
+    targets.HasRightFootTarget = true;
+    targets.RightFootTarget = Mathematics::Vector3(0.10f, 0.06f, -0.14f);
+
+    Animation::CanonicalHumanoidPose pose;
+    ReconstructPoseFromSparseTargets(targets, pose);
+    EXPECT_TRUE(pose.HasRootTranslation);
+    EXPECT_EQ(pose.HasRotation[static_cast<std::size_t>(Animation::HumanBone::LeftUpperArm)], 1u);
+    EXPECT_EQ(pose.HasRotation[static_cast<std::size_t>(Animation::HumanBone::LeftLowerArm)], 1u);
+    EXPECT_EQ(pose.HasRotation[static_cast<std::size_t>(Animation::HumanBone::RightUpperLeg)], 1u);
+    EXPECT_EQ(pose.HasRotation[static_cast<std::size_t>(Animation::HumanBone::RightLowerLeg)], 1u);
+}
+
+TEST(AjianMotionTests, BvhAndJson51RoundTripPreservesMotion)
+{
+    EXPECT_EQ(GetAjianJointTable51().size(), 51u);
+
+    AjianGaitParams params;
+    const AjianMotionClip clip = BuildClipFromGait(AjianGaitMode::Run, params, 0.5f, 10.0f, "RunRoundTrip");
+    ASSERT_GE(clip.Frames.size(), 5u);
+
+    const std::string bvh = ExportClipToBvh(clip, 10.0f);
+    EXPECT_NE(bvh.find("HIERARCHY"), std::string::npos);
+    EXPECT_NE(bvh.find("MOTION"), std::string::npos);
+
+    AjianMotionClip bvhImported;
+    std::string err;
+    ASSERT_TRUE(ImportClipFromBvh(bvh, bvhImported, &err)) << err;
+    ASSERT_EQ(bvhImported.Frames.size(), clip.Frames.size());
+    EXPECT_NEAR(bvhImported.Frames[2].Pose.RootTranslation.y, clip.Frames[2].Pose.RootTranslation.y, 1e-3f);
+
+    const std::string json51 = ExportClipToJson51(clip, 10.0f);
+    AjianMotionClip jsonImported;
+    ASSERT_TRUE(ImportClipFromJson51(json51, jsonImported, &err)) << err;
+    ASSERT_EQ(jsonImported.Frames.size(), clip.Frames.size());
+    const glm::quat expectedQ = clip.Frames[2].Pose.GetRotation(Animation::HumanBone::RightUpperLeg).GetGLM();
+    const glm::quat gotQ = jsonImported.Frames[2].Pose.GetRotation(Animation::HumanBone::RightUpperLeg).GetGLM();
+    const float dot = std::abs(glm::dot(expectedQ, gotQ));
+    EXPECT_GT(dot, 0.9999f);
+}
+
+TEST(AjianMotionTests, ComponentSchemaAndSystemDriveSkeletonStore)
+{
+    static_assert(std::is_trivially_copyable_v<Components::AjianMotion>);
+    RegisterAjianMotionSceneSchemas();
+    EXPECT_TRUE(Scene::SceneSchemaRegistry::HasRegistered("AjianMotion"));
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+
+    auto& skStore = Engine::Renderer::SkeletonStore::Instance();
+    const uint32 skelId = skStore.CreateSkeleton(2u);
+    auto* skel = skStore.Get(skelId);
+    ASSERT_NE(skel, nullptr);
+    skel->BoneNames = {"Hips", "RightUpperLeg"};
+    skel->Parent = {-1, 0};
+    skel->RestTranslation = {0.0f, 0.96f, 0.0f, 0.10f, 0.0f, 0.0f};
+    skel->RestRotation = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    skel->RestScale = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    skel->InverseBind.assign(2u * 16u, 0.0f);
+    skel->InverseBind[0] = skel->InverseBind[5] = skel->InverseBind[10] = skel->InverseBind[15] = 1.0f;
+    skel->InverseBind[16] = skel->InverseBind[21] = skel->InverseBind[26] = skel->InverseBind[31] = 1.0f;
+    skel->BuildBoneNameLookup();
+    skel->ComputeTopologicalSort();
+    skStore.SkeletonWritten(skelId);
+
+    const uint32 rtId = skStore.CreateRuntime(skelId);
+    Components::SkeletonRef sref{};
+    sref.skeletonId = skelId;
+    sref.runtimeId = rtId;
+    sref.runtimeGeneration = skStore.GetRuntimeGeneration(rtId);
+    world.AddComponentImmediate(entity, sref);
+
+    Components::AjianMotion comp{};
+    comp.Mode = Components::AjianGaitModeId::Run;
+    world.AddComponentImmediate(entity, comp);
+
+    AjianMotionSystem system;
+    EXPECT_TRUE(system.HasScheduledWork(world));
+    system.Update(world, 0.016f);
+
+    const auto* rt = skStore.GetRuntime(rtId);
+    ASSERT_NE(rt, nullptr);
+    EXPECT_TRUE(rt->ExternalPoseActive);
+    EXPECT_EQ(rt->CompactSkinMatrices.size(), 2u * 16u);
+
+    AjianMotionSystem::ReleaseEntity(world.GetWorldId(), entity);
+    skStore.ReleaseRuntime(rtId);
+}

@@ -358,6 +358,15 @@ ge_set_output_tests(AutoImportDispatchTests)
 ge_stage_runtime_dependencies(AutoImportDispatchTests)
 gtest_discover_tests(AutoImportDispatchTests)
 
+add_executable(CanonicalHumanoidAndFacialTests
+    CanonicalHumanoidAndFacialTests.cpp
+)
+target_compile_features(CanonicalHumanoidAndFacialTests PUBLIC cxx_std_20)
+target_link_libraries(CanonicalHumanoidAndFacialTests PRIVATE ${_ANIMATION_TEST_DEPS})
+ge_set_output_tests(CanonicalHumanoidAndFacialTests)
+ge_stage_runtime_dependencies(CanonicalHumanoidAndFacialTests)
+gtest_discover_tests(CanonicalHumanoidAndFacialTests)
+
 # Stage the engine-shipped HumanoidStandard.profile.json next to the test
 # exe so the test is hermetic — no cwd assumptions, no candidate fallbacks,
 # no dependence on the Editor target's POST_BUILD step. The test reads it

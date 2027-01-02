@@ -1,0 +1,11 @@
+/* Inspector and tab icons for Kimodo Motion. */
+.kimodo-motion-inspector-icon {
+    background-image: url("kimodo-motion:Editor/Icons/kimodo-motion.svg");
+}
+.kimodo-motion-tab-icon {
+    background-image: url("kimodo-motion:Editor/Icons/kimodo-motion.svg");
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--menu-icon-teal);
+}

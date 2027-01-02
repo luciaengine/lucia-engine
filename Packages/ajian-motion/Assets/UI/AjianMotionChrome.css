@@ -1,0 +1,11 @@
+.ajian-motion-inspector-icon {
+    background-image: url("ajian-motion:Editor/Icons/ajian-motion.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.ajian-motion-tab-icon {
+    background-image: url("ajian-motion:Editor/Icons/ajian-motion.svg");
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--menu-icon-teal);
+}

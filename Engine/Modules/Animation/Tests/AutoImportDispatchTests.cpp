@@ -4,6 +4,7 @@
 #include "Animation/Humanoid/HumanoidRig.h"
 #include "Animation/Skeleton/SkeletonData.h"
 #include "Animation/Skeleton/SkeletonProfile.h"
+#include "Animation/VRM1Importer.h"
 
 #include "AssetCore/GUID.h"
 #include "Mathematics/Quaternion.h"
@@ -226,9 +227,12 @@ TEST(AutoImportDispatch, BothExtensionsTakeVRM1Path)
 
     HumanoidRig rig(GUID(), std::filesystem::path{});
     HumanoidImportPath path = HumanoidImportPath::None;
-    const bool ok = AutoImportHumanoidRigDispatch(gltf, skel, profile, rig, path);
+    VRM1Metadata vrmMeta;
+    const bool ok = AutoImportHumanoidRigDispatch(gltf, skel, profile, rig, path, &vrmMeta);
     EXPECT_TRUE(ok);
     EXPECT_EQ(path, HumanoidImportPath::VRM1);
+    EXPECT_EQ(vrmMeta.SpecVersion, "1.0");
+    EXPECT_FALSE(vrmMeta.IsLegacyVRM0);
 
     cgltf_free(gltf);
 }

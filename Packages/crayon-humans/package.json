@@ -1,0 +1,26 @@
+{
+  "name": "crayon-humans",
+  "version": "0.2.0",
+  "displayName": "Crayon Humans",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Stylized humanoid character sculptor, proportion presets, A/T rest-pose normalization, cloth/shading styles, and CC BY 4.0 attribution sidecar.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "CrayonHumans",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "CrayonHumans.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

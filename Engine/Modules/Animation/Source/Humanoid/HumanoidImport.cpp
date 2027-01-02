@@ -629,19 +629,24 @@ bool AutoImportHumanoidRigDispatch(const cgltf_data* gltf,
                                    const SkeletonData& skel,
                                    const SkeletonProfile& profile,
                                    HumanoidRig& outRig,
-                                   HumanoidImportPath& outPath)
+                                   HumanoidImportPath& outPath,
+                                   VRM1Metadata* outVrmMeta)
 {
     outPath = HumanoidImportPath::None;
+    if (outVrmMeta)
+        *outVrmMeta = VRM1Metadata{};
 
     // Stage 1: VRM 1.0 / VRM 0.x. Most specific — when present, the
     // bone-list is authoritative and a heuristic regex would only add
     // noise.
     if (gltf && HasVRMExtension(gltf))
     {
-        VRM1Metadata meta; // captured-but-currently-unused; future face/lookAt consumers read it.
+        VRM1Metadata meta;
         if (ImportFromVRM1(gltf, skel, profile, outRig, meta))
         {
             outPath = HumanoidImportPath::VRM1;
+            if (outVrmMeta)
+                *outVrmMeta = meta;
             Logger::Log::Info("HumanoidRig auto-imported via VRM 1.0 (specVersion={}, legacyVRM0={})",
                                meta.SpecVersion, meta.IsLegacyVRM0 ? 1 : 0);
             return true;

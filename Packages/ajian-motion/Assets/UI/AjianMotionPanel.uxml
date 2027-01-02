@@ -1,0 +1,21 @@
+<UIElement class="ajian-root">
+  <UIElement class="ajian-header">
+    <Label id="AjianTitle" class="ajian-title" text="Ajian Motion" />
+    <UIElement class="ajian-header-actions">
+      <Button id="AjianSpawnButton" class="small primary ajian-action-btn" text="Spawn Demo Rig" tooltip="Spawn a live procedural humanoid rig driven by Ajian Motion" />
+      <Button id="AjianClearButton" class="small secondary ajian-action-btn" text="Clear" tooltip="Remove the last spawned Ajian Motion demo rig" />
+    </UIElement>
+  </UIElement>
+  <Label id="AjianSubtitle" class="ajian-subtitle" text="Procedural locomotion, gesture overlay, sparse pose reconstruction, and 51-joint JSON / BVH export." />
+  <Label id="AjianStatusLabel" class="ajian-status" text="Spawn a demo rig or select an entity with AjianMotion to tune live locomotion." />
+  <UIElement class="ajian-toolbar-row">
+    <Button id="AjianPlayPauseButton" class="small secondary ajian-action-btn" text="Pause" tooltip="Toggle playback on the active entity" />
+    <Button id="AjianExportBvhButton" class="small secondary ajian-action-btn" text="Export BVH" tooltip="Write a looping BVH clip to Assets/Exports/AjianMotion" />
+    <Button id="AjianExportJsonButton" class="small secondary ajian-action-btn" text="Export 51-Joint JSON" tooltip="Write a 51-joint JSON clip to Assets/Exports/AjianMotion" />
+  </UIElement>
+  <UIElement class="ajian-scroll-host">
+    <ScrollView id="AjianScroll" class="inspector-scrollview">
+      <UIElement id="AjianControlsHost" class="ajian-controls-host inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

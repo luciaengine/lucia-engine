@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Crayon Humans</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#42351E"/>
+      <stop offset="1" stop-color="#282012"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#F3C66E" stroke-opacity="0.28"/>
+  <g fill="none" stroke="#F3C66E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="32" cy="18" r="7.2" fill="#F3C66E" fill-opacity="0.22"/>
+    <path d="M22 31 Q32 25 42 31 L40 44 H24 Z" fill="#F3C66E" fill-opacity="0.16"/>
+    <line x1="22" y1="31" x2="15" y2="41"/>
+    <line x1="42" y1="31" x2="49" y2="41"/>
+    <line x1="27" y1="44" x2="26" y2="53"/>
+    <line x1="37" y1="44" x2="38" y2="53"/>
+  </g>
+</svg>

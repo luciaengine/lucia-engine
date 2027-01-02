@@ -2260,6 +2260,75 @@ if(NOT TARGET GePkgModule_ActiveRagdollEditor)
 		${CMAKE_SOURCE_DIR}/Packages/active-ragdoll/Native/BalanceRecovery.cpp
 		${CMAKE_SOURCE_DIR}/Packages/active-ragdoll/Native/FallBracing.cpp)
 endif()
+if(NOT TARGET GePkgModule_AjianMotionEditor)
+	ge_add_engine_package_module(GePkgModule_AjianMotionEditor
+		PACKAGE ajian-motion
+		MODULE_NAME AjianMotion.Editor
+		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/ajian-motion/Editor
+		KIND editor
+		PREBUILT_SUBDIR Binaries/Editor
+		EXTRA_INCLUDE_DIRS
+			${CMAKE_SOURCE_DIR}/Packages/ajian-motion/Native)
+	target_sources(GePkgModule_AjianMotionEditor PRIVATE
+		${CMAKE_SOURCE_DIR}/Packages/ajian-motion/Native/AjianMotionBridge.cpp
+		${CMAKE_SOURCE_DIR}/Packages/ajian-motion/Native/AjianGaitController.cpp
+		${CMAKE_SOURCE_DIR}/Packages/ajian-motion/Native/AjianPoseReconstructor.cpp
+		${CMAKE_SOURCE_DIR}/Packages/ajian-motion/Native/AjianExport.cpp)
+endif()
+if(NOT TARGET GePkgModule_NekoAnimatorEditor)
+	ge_add_engine_package_module(GePkgModule_NekoAnimatorEditor
+		PACKAGE neko-animator
+		MODULE_NAME NekoAnimator.Editor
+		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/neko-animator/Editor
+		KIND editor
+		PREBUILT_SUBDIR Binaries/Editor
+		EXTRA_INCLUDE_DIRS
+			${CMAKE_SOURCE_DIR}/Packages/neko-animator/Native)
+	target_sources(GePkgModule_NekoAnimatorEditor PRIVATE
+		${CMAKE_SOURCE_DIR}/Packages/neko-animator/Native/NekoAnimator.cpp
+		${CMAKE_SOURCE_DIR}/Packages/neko-animator/Native/NekoLimbIK.cpp
+		${CMAKE_SOURCE_DIR}/Packages/neko-animator/Native/NekoTimeline.cpp)
+endif()
+if(NOT TARGET GePkgModule_CrayonHumansEditor)
+	ge_add_engine_package_module(GePkgModule_CrayonHumansEditor
+		PACKAGE crayon-humans
+		MODULE_NAME CrayonHumans.Editor
+		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/crayon-humans/Editor
+		KIND editor
+		PREBUILT_SUBDIR Binaries/Editor
+		EXTRA_INCLUDE_DIRS
+			${CMAKE_SOURCE_DIR}/Packages/crayon-humans/Native)
+	target_sources(GePkgModule_CrayonHumansEditor PRIVATE
+		${CMAKE_SOURCE_DIR}/Packages/crayon-humans/Native/CrayonCharacterPreset.cpp)
+endif()
+if(NOT TARGET GePkgModule_KimodoMotionEditor)
+	ge_add_engine_package_module(GePkgModule_KimodoMotionEditor
+		PACKAGE kimodo-motion
+		MODULE_NAME KimodoMotion.Editor
+		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/kimodo-motion/Editor
+		KIND editor
+		PREBUILT_SUBDIR Binaries/Editor
+		EXTRA_INCLUDE_DIRS
+			${CMAKE_SOURCE_DIR}/Packages/kimodo-motion/Native)
+	target_sources(GePkgModule_KimodoMotionEditor PRIVATE
+		${CMAKE_SOURCE_DIR}/Packages/kimodo-motion/Native/KimodoSkeletonMap.cpp
+		${CMAKE_SOURCE_DIR}/Packages/kimodo-motion/Native/KimodoConstraintSolver.cpp
+		${CMAKE_SOURCE_DIR}/Packages/kimodo-motion/Native/KimodoBridge.cpp)
+endif()
+if(NOT TARGET GePkgModule_Audio2FaceEditor)
+	ge_add_engine_package_module(GePkgModule_Audio2FaceEditor
+		PACKAGE audio2face
+		MODULE_NAME Audio2Face.Editor
+		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/audio2face/Editor
+		KIND editor
+		PREBUILT_SUBDIR Binaries/Editor
+		EXTRA_INCLUDE_DIRS
+			${CMAKE_SOURCE_DIR}/Packages/audio2face/Native)
+	target_sources(GePkgModule_Audio2FaceEditor PRIVATE
+		${CMAKE_SOURCE_DIR}/Packages/audio2face/Native/Audio2FaceBridge.cpp
+		${CMAKE_SOURCE_DIR}/Packages/audio2face/Native/Audio2FaceWavLoader.cpp
+		${CMAKE_SOURCE_DIR}/Packages/audio2face/Native/Audio2FaceFormantSolver.cpp)
+endif()
 if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     target_sources(EditorSDK PRIVATE
         Source/MediaWorkspaces/MediaWorkspacePanel.cpp

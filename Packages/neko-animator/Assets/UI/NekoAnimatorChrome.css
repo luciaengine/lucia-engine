@@ -1,0 +1,11 @@
+.neko-animator-inspector-icon {
+    background-image: url("neko-animator:Editor/Icons/neko-animator.svg");
+    background-image-tint: var(--menu-icon-coral);
+}
+.neko-animator-tab-icon {
+    background-image: url("neko-animator:Editor/Icons/neko-animator.svg");
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--menu-icon-coral);
+}

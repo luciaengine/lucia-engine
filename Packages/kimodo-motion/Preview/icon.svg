@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Kimodo Motion</title>
+  <defs>
+    <linearGradient id="km-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1B3A4B"/>
+      <stop offset="1" stop-color="#10222E"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#km-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#6BDAD6" stroke-opacity="0.28"/>
+  <path d="M10 49 C22 49, 26 42, 36 42 C44 42, 48 47, 54 47" fill="none" stroke="#69DB7C" stroke-width="2" stroke-dasharray="3 3"/>
+  <circle cx="12" cy="49" r="2.2" fill="#69DB7C"/>
+  <circle cx="52" cy="47" r="2.2" fill="#69DB7C"/>
+  <g fill="none" stroke="#77B9FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="32" cy="14" r="4.5" fill="#77B9FF" fill-opacity="0.25"/>
+    <line x1="32" y1="19" x2="31" y2="33"/>
+    <line x1="31" y1="23" x2="43" y2="19"/>
+    <line x1="31" y1="23" x2="19" y2="28"/>
+    <line x1="31" y1="33" x2="23" y2="47"/>
+    <line x1="31" y1="33" x2="40" y2="40"/>
+    <line x1="40" y1="40" x2="44" y2="46"/>
+  </g>
+  <circle cx="43" cy="19" r="2.6" fill="#F5A36D"/>
+</svg>

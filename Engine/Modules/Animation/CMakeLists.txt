@@ -29,8 +29,12 @@ set(ANIMATION_SOURCES
     Source/Compression/AnimationClipStorage.cpp
     Source/Compression/QuantizedAnimationClip.cpp
     Source/ControlRig.cpp
+    Source/Facial/FacialChannel.cpp
+    Source/Facial/FacialPose.cpp
+    Source/Facial/FacialRig.cpp
     Source/GpuMorphTargetBuffer.cpp
     Source/HumanBone.cpp
+    Source/Humanoid/CanonicalHumanoidPose.cpp
     Source/Humanoid/HumanoidImport.cpp
     Source/Humanoid/HumanoidNameMatcher.cpp
     Source/Humanoid/HumanoidRig.cpp

@@ -1,0 +1,26 @@
+{
+  "name": "neko-animator",
+  "version": "0.2.0",
+  "displayName": "Neko Animator",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Multi-keyframe pose timeline, analytical 2-bone limb IK, world-space pinning, cross-fading states, breathing, and head-look.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "NekoAnimator",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "NekoAnimator.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

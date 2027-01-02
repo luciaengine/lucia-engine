@@ -86,6 +86,21 @@ inline constexpr size_t kMaxMergedGltfVertices =
 /// A parsed glTF document whose buffers are loaded; empty when the file was refused.
 using GltfDocument = std::unique_ptr<cgltf_data, GltfDocumentRelease>;
 
+/// Owning snapshot of glTF root humanoid extensions and node names.
+/// Retained safely after OpenGltfDocument is released so WorkOutHumanoidRig can
+/// dispatch VRM 1.0 / 0.x and KHR_humanoid without holding decode-scoped buffers.
+struct GltfHumanoidHint
+{
+    struct ExtensionEntry
+    {
+        std::string Name;
+        std::string Data;
+    };
+
+    Vector<ExtensionEntry> Extensions;
+    Vector<std::string> NodeNames;
+};
+
 /**
  * @brief Opens a .gltf or .glb file for reading.
  *

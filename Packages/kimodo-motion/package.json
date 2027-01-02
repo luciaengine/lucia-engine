@@ -1,0 +1,26 @@
+{
+  "name": "kimodo-motion",
+  "version": "0.1.0",
+  "displayName": "Kimodo Motion",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room two-stage kinematic motion synthesis for SOMA (77/30-joint) and G1 (34-joint) rigs with BVH/JSON export, live SkeletonStore driving, and pluggable external inference.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "KimodoMotion",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "KimodoMotion.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

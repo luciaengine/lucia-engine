@@ -7,7 +7,7 @@
 namespace GameEngine
 {
 
-// Model Asset Parser - handles .obj, .gltf, .glb, .fbx (via vendored ufbx),
+// Model Asset Parser - handles .obj, .gltf, .glb, .vrm, .fbx (via vendored ufbx),
 // and .blend (via vendored fbtBlend).
 class ModelAssetParser final : public AssetParser
 {
@@ -20,6 +20,7 @@ class ModelAssetParser final : public AssetParser
             ".obj",
             ".gltf",
             ".glb",
+            ".vrm",
             ".gecluster",
             ".fbx",
             ".blend",

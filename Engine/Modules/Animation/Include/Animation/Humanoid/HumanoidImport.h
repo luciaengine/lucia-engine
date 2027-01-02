@@ -16,6 +16,8 @@ namespace GameEngine
 namespace Animation
 {
 
+struct VRM1Metadata;
+
 // Result of the 3-stage auto-import dispatch. Identifies which path
 // produced the rig so callers can log + surface in the editor banner.
 enum class HumanoidImportPath : uint8
@@ -90,7 +92,8 @@ bool AutoImportHumanoidRigDispatch(const cgltf_data* gltf,
                                    const SkeletonData& skel,
                                    const SkeletonProfile& profile,
                                    HumanoidRig& outRig,
-                                   HumanoidImportPath& outPath);
+                                   HumanoidImportPath& outPath,
+                                   VRM1Metadata* outVrmMeta = nullptr);
 
 // Builds a default RetargetMap pairing src -> tgt. The caller sets the map's two model refs.
 // Populates ChainPairing entries for every canonical chain present on BOTH rigs (defaults: FK rotation

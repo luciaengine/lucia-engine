@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Neko Animator</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3F2127"/>
+      <stop offset="1" stop-color="#261317"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#FF887B" stroke-opacity="0.28"/>
+  <g fill="none" stroke="#FF887B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="12" y1="50" x2="52" y2="50" stroke-opacity="0.45"/>
+    <circle cx="32" cy="18" r="4.4" fill="#FF887B" fill-opacity="0.22"/>
+    <line x1="32" y1="22.5" x2="32" y2="34"/>
+    <line x1="32" y1="26" x2="21" y2="23"/>
+    <line x1="32" y1="26" x2="43" y2="20"/>
+    <line x1="32" y1="34" x2="23" y2="49"/>
+    <line x1="32" y1="34" x2="41" y2="49"/>
+    <circle cx="23" cy="49" r="3" fill="#F3C66E" stroke="none"/>
+    <circle cx="41" cy="49" r="3" fill="#F3C66E" stroke="none"/>
+    <circle cx="43" cy="20" r="2.2" fill="#77B9FF" stroke="none"/>
+  </g>
+</svg>
