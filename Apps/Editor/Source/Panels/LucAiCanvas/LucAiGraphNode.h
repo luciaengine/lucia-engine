@@ -64,6 +64,8 @@ public:
     void Reset() override;
     bool DrawsInlinePortEditors(const Graph::Node& node) const override;
     float ReservedBlockHeight(const Graph::Node& node, bool expandedView) const override;
+    bool IsOverviewMode() const { return m_OverviewMode; }
+    void SetOverviewMode(bool overview) override;
     void RefreshMediaPlayback(const VideoPlayerModal* videoModal);
 
 protected:
@@ -118,6 +120,8 @@ private:
     };
     std::vector<MediaFileState> m_MediaFiles;
     std::string m_ResolutionLabel;
+    bool m_OverviewMode = false;
+    std::vector<WeakRef<UIElement>> m_OverviewHiddenElements;
     bool m_HasSlotLayout = false;
     float m_SlotTopPct = 0.0f;
     float m_SlotLeftPct = 0.0f;

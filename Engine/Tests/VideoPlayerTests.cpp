@@ -493,3 +493,31 @@ TEST_F(VideoPlayerTest, ExtractEmbeddedSubtitlesReadsMovTextTrack)
     ASSERT_GE(tracks.front().Cues.size(), 1u);
     EXPECT_NE(tracks.front().Cues.front().Text.find("Hello embedded world"), std::string::npos);
 }
+
+TEST_F(VideoPlayerTest, PausedBackwardScrubReusesDecodedFramesAndUpdatesLive)
+{
+    LoadVideo(StagedPacingVideo());
+    if (IsSkipped() || HasFatalFailure()) return;
+
+    const float duration = m_Player.GetDuration();
+    ASSERT_GE(duration, 2.0f);
+    m_Player.Pause();
+
+    auto waitSeek = [&](float targetSeconds) {
+        const uint64_t before = m_Player.GetPublishedFrameCount();
+        m_Player.Seek(targetSeconds);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (m_Player.GetPublishedFrameCount() <= before && std::chrono::steady_clock::now() < deadline)
+        {
+            m_Player.WaitForFrame(0.05f);
+        }
+        EXPECT_GT(m_Player.GetPublishedFrameCount(), before) << "seek to " << targetSeconds << " published no frame";
+        EXPECT_NE(m_Player.AcquireFramePointer(), nullptr);
+    };
+
+    waitSeek(0.5f);
+    waitSeek(1.2f);
+    waitSeek(0.5f);
+    waitSeek(1.2f);
+    waitSeek(0.0f);
+}

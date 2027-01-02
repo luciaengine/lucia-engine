@@ -2470,6 +2470,7 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
             m_FrameOutlines.InsertOrAssign(id, outlineEl);
         }
 
+        const bool wasHidden = frame->HasClass("hidden");
         UI::Layout::SetElementHidden(*frame, !visible);
         if (outlineEl)
             UI::Layout::SetElementHidden(*outlineEl, !visible);
@@ -2477,7 +2478,8 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
             continue;
 
         GraphCanvas::SetDecorationRect(*frame, rectOnCanvas);
-        ApplyFrameColorVisuals(id, frame, outlineEl);
+        if (reconcile || wasHidden)
+            ApplyFrameColorVisuals(id, frame, outlineEl);
         if (reconcile)
         {
             const auto name = frames->GetString(id, "Frame");

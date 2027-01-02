@@ -90,6 +90,24 @@ void LucAiGraphNode::Reset()
     m_SlotLeftPct = 0.0f;
     m_SlotWidthPct = 0.0f;
     m_SlotHeightPct = 0.0f;
+    m_OverviewHiddenElements.clear();
+}
+
+void LucAiGraphNode::SetOverviewMode(bool overview)
+{
+    if (m_OverviewMode == overview)
+        return;
+    m_OverviewMode = overview;
+    for (auto& ref : m_OverviewHiddenElements)
+    {
+        if (auto* el = ref.Get())
+        {
+            if (overview)
+                el->AddClass("lucai-overview-hidden");
+            else
+                el->RemoveClass("lucai-overview-hidden");
+        }
+    }
 }
 
 bool LucAiGraphNode::DrawsInlinePortEditors(const Graph::Node&) const
@@ -316,7 +334,10 @@ void LucAiGraphNode::BindUpscale(const Graph::Node& node, GraphPortDropSlot& slo
     picker->SetOptions(options, selected);
     picker->SetEnabled(enabled);
     picker->SetOnValueChanged([this, id = node.Id](const std::string& value) { m_EditUpscale(id, value); });
-    BoardLayout::Mount(slot, std::move(picker));
+    auto* mounted = BoardLayout::Mount(slot, std::move(picker));
+    if (m_OverviewMode && mounted)
+        mounted->AddClass("lucai-overview-hidden");
+    m_OverviewHiddenElements.push_back(MakeWeakRef<UIElement>(mounted));
 }
 
 LucAiGraphNode::MediaFileState LucAiGraphNode::InspectMediaFile(const std::string& parameter) const
@@ -446,7 +467,15 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     m_AudioBarHost = {};
     m_AudioPlayIcon = {};
     m_AudioTimeLabel = {};
+    m_OverviewHiddenElements.clear();
     slot.RemoveAllChildren();
+    auto trackOverviewHide = [this](UIElement* el) {
+        if (!el)
+            return;
+        m_OverviewHiddenElements.push_back(MakeWeakRef(el));
+        if (m_OverviewMode)
+            el->AddClass("lucai-overview-hidden");
+    };
     auto attachMediaContextMenu = [this, nodeId = node.Id](UIElement& el, const std::filesystem::path& file) {
         if ((!m_OnMediaRightPress && !m_MediaContextMenu) || file.empty())
             return;
@@ -610,7 +639,10 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         Button* rateGoodBtn = preview->FindById<Button>("RateGood"_sid).Get();
         Button* rateBadBtn = preview->FindById<Button>("RateBad"_sid).Get();
         if (ratingsRow)
+        {
             ratingsRow->SetId({});
+            trackOverviewHide(ratingsRow);
+        }
         if (rateGoodBtn)
             rateGoodBtn->SetId({});
         if (rateBadBtn)
@@ -711,6 +743,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         }
         if (controlsRow)
         {
+            trackOverviewHide(controlsRow);
             if (isVideo && (showPlayBtn || hasSubtitles))
                 controlsRow->RemoveClass("hidden");
             else
@@ -767,6 +800,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         }
         if (auto* resLabel = preview->FindById<Label>("Resolution"_sid).Get())
         {
+            trackOverviewHide(resLabel);
             if (!m_ResolutionLabel.empty())
             {
                 resLabel->SetText(m_ResolutionLabel);
@@ -818,6 +852,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         };
         bind("Before"_sid, comparisonBeforeIndex, m_Comparison.Before);
         bind("After"_sid, comparisonAfterIndex, m_Comparison.After);
+        trackOverviewHide(row.get());
         BoardLayout::Mount(slot, std::move(row));
     }
 
@@ -829,6 +864,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
             row = BoardLayout::Mount(slot, m_Layout.Create("TakeRow"));
             if (!row)
                 return;
+            trackOverviewHide(row);
         }
         if (index == m_Takes.size())
         {
@@ -931,6 +967,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
                 render->SetEnabled(!m_RunState.AnyRunning);
                 render->SetOnClick([this, id = node.Id](UIEvent&) { m_GenerateTake(id); });
             }
+            trackOverviewHide(renderRow.get());
             BoardLayout::Mount(slot, std::move(renderRow));
         }
     }

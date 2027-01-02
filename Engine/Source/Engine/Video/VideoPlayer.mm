@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <memory>
@@ -44,6 +45,7 @@ constexpr CFTimeInterval kLoadPullRunLoopSlice = 0.02;
 constexpr int kBytesPerPixel = 4;
 constexpr float kMinThumbnailBrightness = 15.0f;
 constexpr double kThumbnailSeekToleranceSeconds = 1.0;
+constexpr size_t kMaxScrubCacheBytes = 128u * 1024u * 1024u;
 
 float AveragePixelBrightness(const std::vector<uint8_t>& rgba, int width, int height)
 {
@@ -210,10 +212,26 @@ struct VideoPlayer::Impl
         bool Alive = true;
         VideoPlayer::Impl* Owner = nullptr;
     };
+    struct ScrubCacheEntry
+    {
+        int64_t FrameIndex = -1;
+        float Pts = 0.0f;
+        uint64_t LastUsed = 0;
+        std::vector<uint8_t> Pixels;
+    };
     bool SeekInFlight = false;
     bool HasQueuedSeek = false;
     float QueuedSeekTime = 0.0f;
+    float LastDispatchedSeekTime = -1.0f;
+    uint64_t SeekGeneration = 0;
     std::shared_ptr<SeekSync> SeekState;
+    std::vector<ScrubCacheEntry> ScrubCache;
+    size_t ScrubCacheBytes = 0;
+    uint64_t ScrubCacheTick = 0;
+
+    // ── Seek-completion conversion scratch (always lock before Mutex) ─────
+    std::mutex ScrubConvertMutex;
+    std::vector<uint8_t> ScrubScratchBuffer;
 
     // ── Pump-thread-owned ─────────────────────────────────────────────────
     std::vector<uint8_t> DecodeBuffer;
@@ -303,6 +321,11 @@ struct VideoPlayer::Impl
         SeekInFlight = false;
         HasQueuedSeek = false;
         QueuedSeekTime = 0.0f;
+        LastDispatchedSeekTime = -1.0f;
+        SeekGeneration = 0;
+        ScrubCache.clear();
+        ScrubCacheBytes = 0;
+        ScrubCacheTick = 0;
         frameInterval = 1.0 / kDefaultFrameRate;
         loaded = false;
         HasAudioTrack = false;
@@ -320,11 +343,70 @@ struct VideoPlayer::Impl
         std::vector<uint8_t>().swap(DecodeBuffer);
         std::vector<uint8_t>().swap(ReadyBuffer);
         std::vector<uint8_t>().swap(PresentBuffer);
+        std::vector<uint8_t>().swap(ScrubScratchBuffer);
+    }
+
+    int64_t FrameIndexForTimeLocked(float timeSeconds) const
+    {
+        if (frameInterval <= 0.0)
+            return -1;
+        return static_cast<int64_t>(std::llround(static_cast<double>(std::max(0.0f, timeSeconds)) / frameInterval));
+    }
+
+    ScrubCacheEntry* FindScrubCacheLocked(int64_t frameIndex)
+    {
+        if (frameIndex < 0)
+            return nullptr;
+        for (ScrubCacheEntry& entry : ScrubCache)
+        {
+            if (entry.FrameIndex == frameIndex)
+            {
+                entry.LastUsed = ++ScrubCacheTick;
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+
+    void StoreScrubCacheLocked(int64_t frameIndex, float pts, const std::vector<uint8_t>& pixels)
+    {
+        if (frameIndex < 0 || pixels.empty() || pixels.size() > kMaxScrubCacheBytes / 2u)
+            return;
+        for (ScrubCacheEntry& entry : ScrubCache)
+        {
+            if (entry.FrameIndex == frameIndex)
+            {
+                ScrubCacheBytes -= entry.Pixels.size();
+                entry.Pixels = pixels;
+                ScrubCacheBytes += entry.Pixels.size();
+                entry.Pts = pts;
+                entry.LastUsed = ++ScrubCacheTick;
+                return;
+            }
+        }
+        while (!ScrubCache.empty() && ScrubCacheBytes + pixels.size() > kMaxScrubCacheBytes)
+        {
+            size_t oldest = 0;
+            for (size_t i = 1; i < ScrubCache.size(); ++i)
+            {
+                if (ScrubCache[i].LastUsed < ScrubCache[oldest].LastUsed)
+                    oldest = i;
+            }
+            ScrubCacheBytes -= ScrubCache[oldest].Pixels.size();
+            ScrubCache.erase(ScrubCache.begin() + static_cast<std::ptrdiff_t>(oldest));
+        }
+        ScrubCacheEntry entry;
+        entry.FrameIndex = frameIndex;
+        entry.Pts = pts;
+        entry.LastUsed = ++ScrubCacheTick;
+        entry.Pixels = pixels;
+        ScrubCacheBytes += entry.Pixels.size();
+        ScrubCache.push_back(std::move(entry));
     }
 
     float CurrentTimeLocked() const
     {
-        if (Ended || SeekInFlight || HasQueuedSeek)
+        if (Ended || (!Playing && (SeekInFlight || HasQueuedSeek)))
             return Position;
         if (!player)
             return 0.0f;
@@ -345,6 +427,8 @@ struct VideoPlayer::Impl
             SeekState->Owner = this;
         }
         std::shared_ptr<SeekSync> sync = SeekState;
+        const uint64_t generation = ++SeekGeneration;
+        LastDispatchedSeekTime = clamped;
         SeekInFlight = true;
         // Pull the decoded frame right as each seek completes before launching a
         // queued seek, so continuous scrubbing updates live instead of waiting
@@ -353,13 +437,21 @@ struct VideoPlayer::Impl
            toleranceBefore:kCMTimeZero
             toleranceAfter:kCMTimeZero
          completionHandler:^(BOOL) {
+             // Defer off AVFoundation's calling stack: canceling a prior seek from
+             // inside SeekLocked() can fire its completion block synchronously while
+             // owner->Mutex is already held.
+             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
              std::lock_guard<std::mutex> syncGuard(sync->Mutex);
              if (!sync->Alive || !sync->Owner)
                  return;
              Impl* owner = sync->Owner;
              CVPixelBufferRef readyBuffer = nullptr;
+             bool isCurrent = false;
              {
                  std::lock_guard<std::mutex> guard(owner->Mutex);
+                 isCurrent = (generation == owner->SeekGeneration);
+                 if (!isCurrent)
+                     return;
                  owner->SeekInFlight = false;
                  if (!owner->Playing)
                  {
@@ -372,19 +464,24 @@ struct VideoPlayer::Impl
              {
                  int width = 0;
                  int height = 0;
-                 std::vector<uint8_t> scrubBuffer;
-                 const bool converted = ConvertPixelBufferToBgra(readyBuffer, scrubBuffer, width, height);
+                 std::lock_guard<std::mutex> convertGuard(owner->ScrubConvertMutex);
+                 const bool converted = ConvertPixelBufferToBgra(readyBuffer, owner->ScrubScratchBuffer, width, height);
                  CVBufferRelease(readyBuffer);
                  if (converted)
                  {
                      std::lock_guard<std::mutex> guard(owner->Mutex);
-                     scrubBuffer.swap(owner->ReadyBuffer);
-                     owner->HasReadyFrame = true;
-                     owner->Width = width;
-                     owner->Height = height;
-                     owner->Position = owner->CurrentTimeLocked();
-                     ++owner->PublishedFrames;
-                     owner->PausedPullsLeft = 0;
+                     if (generation == owner->SeekGeneration)
+                     {
+                         owner->ScrubScratchBuffer.swap(owner->ReadyBuffer);
+                         owner->HasReadyFrame = true;
+                         owner->Width = width;
+                         owner->Height = height;
+                         owner->Position = owner->CurrentTimeLocked();
+                         owner->StoreScrubCacheLocked(
+                             owner->FrameIndexForTimeLocked(owner->Position), owner->Position, owner->ReadyBuffer);
+                         ++owner->PublishedFrames;
+                         owner->PausedPullsLeft = 0;
+                     }
                  }
              }
              {
@@ -393,25 +490,62 @@ struct VideoPlayer::Impl
                  {
                      const float nextTime = owner->QueuedSeekTime;
                      owner->HasQueuedSeek = false;
-                     owner->DispatchSeekLocked(nextTime);
+                     const float nextClamped = owner->duration > 0.0f
+                         ? std::clamp(nextTime, 0.0f, owner->duration)
+                         : std::max(0.0f, nextTime);
+                     const bool nearBoundary = nextClamped <= 0.001f ||
+                         (owner->duration > 0.0f && nextClamped >= owner->duration - 0.001f);
+                     const bool sameFrame = !owner->Playing && !nearBoundary &&
+                         owner->LastDispatchedSeekTime >= 0.0f &&
+                         std::abs(nextClamped - owner->LastDispatchedSeekTime) <
+                             static_cast<float>(owner->frameInterval * 0.45);
+                     if (!sameFrame)
+                         owner->DispatchSeekLocked(nextTime);
                  }
              }
              owner->Cv.notify_all();
+             });
          }];
     }
 
     void SeekLocked(float timeSeconds)
     {
-        Position = timeSeconds;
+        const float clamped = duration > 0.0f
+            ? std::clamp(timeSeconds, 0.0f, duration)
+            : std::max(0.0f, timeSeconds);
+        Position = clamped;
         Ended = false;
-        if (SeekInFlight)
+        if (!Playing)
+        {
+            const int64_t frameIndex = FrameIndexForTimeLocked(clamped);
+            if (ScrubCacheEntry* hit = FindScrubCacheLocked(frameIndex))
+            {
+                ++SeekGeneration;
+                LastDispatchedSeekTime = clamped;
+                HasQueuedSeek = false;
+                ReadyBuffer = hit->Pixels;
+                HasReadyFrame = true;
+                ++PublishedFrames;
+                PausedPullsLeft = 0;
+                Cv.notify_all();
+                return;
+            }
+            const bool nearBoundary = clamped <= 0.001f ||
+                (duration > 0.0f && clamped >= duration - 0.001f);
+            if (!nearBoundary && LastDispatchedSeekTime >= 0.0f &&
+                std::abs(clamped - LastDispatchedSeekTime) < static_cast<float>(frameInterval * 0.45))
+            {
+                return;
+            }
+        }
+        if (SeekInFlight && !Playing)
         {
             HasQueuedSeek = true;
-            QueuedSeekTime = timeSeconds;
+            QueuedSeekTime = clamped;
             return;
         }
         HasQueuedSeek = false;
-        DispatchSeekLocked(timeSeconds);
+        DispatchSeekLocked(clamped);
     }
 
     double PullIntervalLocked() const
@@ -752,6 +886,7 @@ bool VideoPlayer::Load(const std::string& path)
         m_Impl->DecodeBuffer.assign(frameBytes, 0);
         m_Impl->ReadyBuffer.assign(frameBytes, 0);
         m_Impl->PresentBuffer.assign(frameBytes, 0);
+        m_Impl->ScrubScratchBuffer.assign(frameBytes, 0);
 
         m_Impl->Position = 0.0f;
         [m_Impl->player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
@@ -797,6 +932,7 @@ void VideoPlayer::Play()
         if (spent)
             m_Impl->SeekLocked(0.0f);
         m_Impl->Ended = false;
+        m_Impl->LastDispatchedSeekTime = -1.0f;
         [m_Impl->player setRate:m_Impl->Speed];
         m_Impl->Playing = true;
     }

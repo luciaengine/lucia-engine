@@ -36,6 +36,7 @@ constexpr std::chrono::milliseconds kMaxFrameWait{250};
 
 // How close to the end Play() considers a source spent and restarts it.
 constexpr double kMinEndThreshold = 0.05;
+constexpr size_t kMaxScrubCacheBytes = 128u * 1024u * 1024u;
 
 using Clock = std::chrono::steady_clock;
 
@@ -80,6 +81,16 @@ struct FfmpegVideoPlayer::Impl
     double PendingPts   = 0.0;
     bool   HasDecodedCursor = false;
     double LastDecodedPts   = -1.0;
+    struct ScrubCacheEntry
+    {
+        int64_t FrameIndex = -1;
+        double Pts = 0.0;
+        uint64_t LastUsed = 0;
+        std::vector<uint8_t> Pixels;
+    };
+    std::vector<ScrubCacheEntry> ScrubCache;
+    size_t ScrubCacheBytes = 0;
+    uint64_t ScrubCacheTick = 0;
 
     // ── Immutable between Load and Unload ─────────────────────────────────
     int    VideoStreamIndex = kNoStream;
@@ -190,6 +201,9 @@ struct FfmpegVideoPlayer::Impl
         PendingPts = 0.0;
         HasDecodedCursor = false;
         LastDecodedPts = -1.0;
+        ScrubCache.clear();
+        ScrubCacheBytes = 0;
+        ScrubCacheTick = 0;
 
         HasReadyFrame = false;
         Playing = false;
@@ -302,6 +316,9 @@ struct FfmpegVideoPlayer::Impl
         SyntheticPts = timeSeconds;
         HasDecodedCursor = false;
         LastDecodedPts = -1.0;
+        ScrubCache.clear();
+        ScrubCacheBytes = 0;
+        ScrubCacheTick = 0;
     }
 
     void ScaleIntoDecodeBuffer()
@@ -310,6 +327,64 @@ struct FfmpegVideoPlayer::Impl
         int dstLinesize[4] = {Width * kRgbaBytesPerPixel, 0, 0, 0};
         sws_scale(SwsCtx, DecodeFrame->data, DecodeFrame->linesize, 0, Height,
                   dstData, dstLinesize);
+    }
+
+    int64_t FrameIndexForPts(double pts) const
+    {
+        if (FrameDuration <= 0.0)
+            return -1;
+        return static_cast<int64_t>(std::llround((std::max)(0.0, pts) / FrameDuration));
+    }
+
+    ScrubCacheEntry* FindScrubCache(int64_t frameIndex)
+    {
+        if (frameIndex < 0)
+            return nullptr;
+        for (ScrubCacheEntry& entry : ScrubCache)
+        {
+            if (entry.FrameIndex == frameIndex)
+            {
+                entry.LastUsed = ++ScrubCacheTick;
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+
+    void StoreScrubCache(int64_t frameIndex, double pts, const std::vector<uint8_t>& pixels)
+    {
+        if (frameIndex < 0 || pixels.empty() || pixels.size() > kMaxScrubCacheBytes / 2u)
+            return;
+        for (ScrubCacheEntry& entry : ScrubCache)
+        {
+            if (entry.FrameIndex == frameIndex)
+            {
+                ScrubCacheBytes -= entry.Pixels.size();
+                entry.Pixels = pixels;
+                ScrubCacheBytes += entry.Pixels.size();
+                entry.Pts = pts;
+                entry.LastUsed = ++ScrubCacheTick;
+                return;
+            }
+        }
+        while (!ScrubCache.empty() && ScrubCacheBytes + pixels.size() > kMaxScrubCacheBytes)
+        {
+            size_t oldest = 0;
+            for (size_t i = 1; i < ScrubCache.size(); ++i)
+            {
+                if (ScrubCache[i].LastUsed < ScrubCache[oldest].LastUsed)
+                    oldest = i;
+            }
+            ScrubCacheBytes -= ScrubCache[oldest].Pixels.size();
+            ScrubCache.erase(ScrubCache.begin() + static_cast<std::ptrdiff_t>(oldest));
+        }
+        ScrubCacheEntry entry;
+        entry.FrameIndex = frameIndex;
+        entry.Pts = pts;
+        entry.LastUsed = ++ScrubCacheTick;
+        entry.Pixels = pixels;
+        ScrubCacheBytes += entry.Pixels.size();
+        ScrubCache.push_back(std::move(entry));
     }
 
     void PublishLocked()
@@ -334,6 +409,21 @@ struct FfmpegVideoPlayer::Impl
                 PendingValid = false;
                 if (publishWhilePaused)
                 {
+                    const int64_t targetIndex = FrameIndexForPts(target);
+                    if (ScrubCacheEntry* hit = FindScrubCache(targetIndex))
+                    {
+                        lock.unlock();
+                        DecodeBuffer = hit->Pixels;
+                        lock.lock();
+                        if (Running)
+                        {
+                            PendingPts = hit->Pts;
+                            PublishLocked();
+                            PositionPts = SeekRequested ? SeekTarget : hit->Pts;
+                            Cv.notify_all();
+                        }
+                        continue;
+                    }
                     // Reuse the current decode cursor on short forward scrubs so
                     // dragging publishes frames live instead of re-seeking every GOP.
                     const bool canStepForward = HasDecodedCursor && target >= LastDecodedPts &&
@@ -367,6 +457,7 @@ struct FfmpegVideoPlayer::Impl
                         HasDecodedCursor = true;
                         LastDecodedPts = bestPts;
                         ScaleIntoDecodeBuffer();
+                        StoreScrubCache(FrameIndexForPts(bestPts), bestPts, DecodeBuffer);
                         lock.lock();
                         if (Running)
                         {
@@ -532,6 +623,10 @@ bool FfmpegVideoPlayer::Load(const std::string& path)
         return false;
     }
 
+    const unsigned int hwThreads = std::thread::hardware_concurrency();
+    m_Impl->CodecCtx->thread_count = static_cast<int>(std::clamp(hwThreads > 0u ? hwThreads : 2u, 1u, 4u));
+    m_Impl->CodecCtx->thread_type = FF_THREAD_SLICE;
+
     if (avcodec_open2(m_Impl->CodecCtx, codec, nullptr) < 0)
     {
         m_Impl->Unload();
@@ -582,7 +677,7 @@ bool FfmpegVideoPlayer::Load(const std::string& path)
     m_Impl->SwsCtx = sws_getContext(
         m_Impl->Width, m_Impl->Height, m_Impl->CodecCtx->pix_fmt,
         m_Impl->Width, m_Impl->Height, AV_PIX_FMT_RGBA,
-        SWS_BILINEAR, nullptr, nullptr, nullptr);
+        SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
     if (!m_Impl->SwsCtx)
     {
         m_Impl->Unload();

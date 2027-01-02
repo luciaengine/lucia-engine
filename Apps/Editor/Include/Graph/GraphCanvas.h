@@ -597,7 +597,14 @@ private:
     IThumbnailProvider* m_ThumbnailProvider = nullptr;
     std::function<void(const std::filesystem::path&)> m_PingAsset;
     int m_SpikeDummyCount = 0;
+    mutable std::vector<std::pair<std::string_view, const Graph::Node*>> m_PaintNodeIndex;
+    mutable const Graph::Model* m_PaintNodeIndexModel = nullptr;
+    mutable const Graph::Node* m_PaintNodeIndexData = nullptr;
+    mutable size_t m_PaintNodeIndexCount = 0;
+    mutable bool m_PaintNodeIndexDirty = true;
     int m_NodeLayerZoomTier = -1;
+    bool m_OverviewMode = false;
+    bool m_ShadowSuppressedForOverview = false;
     /** Index into the node-title alignment classes; -1 = none applied yet. */
     int m_NodeTitleAlignIndex = -1;
     /** Last zoom / corner radius published to the stylesheet as custom vars

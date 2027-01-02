@@ -305,11 +305,14 @@ void GraphCanvas::ApplyNodeDropShadows()
 
     LoadNodeDropShadowStyleIfNeeded();
 
+    const bool suppressForOverview = m_Zoom < 0.40f;
+    m_ShadowSuppressedForOverview = suppressForOverview;
+
     /* The settings own the numbers; node-graph.css owns which elements wear
        them and what a drop target does instead. Published on the canvas so the
        whole node layer inherits one value rather than a per-slot override. */
     char shadow[96];
-    if (GetNodeDropShadows())
+    if (GetNodeDropShadows() && !suppressForOverview)
         std::snprintf(shadow, sizeof(shadow), "%gpx %gpx %gpx rgba(0, 0, 0, %g)",
                       static_cast<double>(g_NodeDropShadowOffsetX),
                       static_cast<double>(g_NodeDropShadowOffsetY),
@@ -900,6 +903,26 @@ void GraphCanvas::ApplyNodeLayerZoomClass()
         m_NodeLayer->Style().SetCustom(kRingWidthVar, buf);
         m_NodeLayer->MarkDirty(StyleDirty);
     }
+
+    const bool overview = m_Zoom < 0.40f;
+    if (overview != m_OverviewMode)
+    {
+        m_OverviewMode = overview;
+        if (overview)
+            m_NodeLayer->AddClass("graph-overview");
+        else
+            m_NodeLayer->RemoveClass("graph-overview");
+        if (m_ShadowSuppressedForOverview != overview)
+            ApplyNodeDropShadows();
+        if (m_NodePool)
+        {
+            for (size_t i = 0; i < m_NodePool->SlotCount(); ++i)
+            {
+                if (GraphPortedNode* slot = m_NodePool->SlotAt(i))
+                    slot->SetOverviewMode(overview);
+            }
+        }
+    }
 }
 
 void GraphCanvas::SetDecorationRect(UIElement& element, const Mathematics::Rect& rect)
@@ -919,8 +942,9 @@ void GraphCanvas::ComputeVisibleGraphRect(float& outMinX, float& outMinY, float&
     const float vw = GetLayoutWidth() > 1.0f ? GetLayoutWidth() : 1920.0f;
     const float vh = GetLayoutHeight() > 1.0f ? GetLayoutHeight() : 1080.0f;
     const float safeZoom = std::max(0.01f, m_Zoom);
-    const float marginX = std::max(400.0f / safeZoom, vw * overscanFactor / safeZoom);
-    const float marginY = std::max(400.0f / safeZoom, vh * overscanFactor / safeZoom);
+    const float minMarginPx = overscanFactor < 0.4f ? 160.0f : 400.0f;
+    const float marginX = std::max(minMarginPx / safeZoom, vw * overscanFactor / safeZoom);
+    const float marginY = std::max(minMarginPx / safeZoom, vh * overscanFactor / safeZoom);
     outMinX = (-m_PanX) / safeZoom - marginX;
     outMaxX = (vw - m_PanX) / safeZoom + marginX;
     outMinY = (-m_PanY) / safeZoom - marginY;
@@ -949,7 +973,7 @@ void GraphCanvas::MaybeRebuildCulledNodes()
     const float visMaxX = (vw - m_PanX) / safeZoom;
     const float visMinY = (-m_PanY) / safeZoom;
     const float visMaxY = (vh - m_PanY) / safeZoom;
-    const float pad = 120.0f / safeZoom;
+    const float pad = (m_Zoom < 0.40f ? 40.0f : 120.0f) / safeZoom;
     if (!m_HasCulledViewport ||
         std::fabs(vw - m_CulledViewportW) > 64.0f ||
         std::fabs(vh - m_CulledViewportH) > 64.0f ||
@@ -1060,6 +1084,7 @@ void GraphCanvas::SetModel(Graph::Model* model)
     m_DeferredModelMutationSkipOnce = false;
     const bool graphChanged = m_Model != model;
     m_Model = model;
+    m_PaintNodeIndexDirty = true;
     /* Only when a different graph arrives. Metrics change between sessions
        (wider nodes, taller rows), so positions saved under old sizes can
        collide on load, and that is worth correcting once. Re-running it every
@@ -1290,6 +1315,7 @@ bool GraphCanvas::BindLiveNode(const Graph::Node& node)
     visual.RuntimeActive = m_RuntimeActiveNodeIds.count(node.Id) != 0;
     visual.HasError = m_ErrorNodeIds.Contains(node.Id);
     slot->BindModel(node, m_Model->KindId, visual, &host);
+    slot->SetOverviewMode(m_OverviewMode);
     m_NodePool->TrackModelId(slot, node.Id);
     const Mathematics::Rect rect{
         node.PositionX * m_Zoom,
@@ -1317,9 +1343,11 @@ void GraphCanvas::RebuildNodeWidgets(bool rebindExisting)
     constexpr size_t kVirtualizeNodeThreshold = 64;
     const bool virtualize = m_Model && m_Model->Nodes.size() > kVirtualizeNodeThreshold;
     float minX = 0.f, minY = 0.f, maxX = 0.f, maxY = 0.f;
+    m_PaintNodeIndexDirty = true;
     if (virtualize)
     {
-        ComputeVisibleGraphRect(minX, minY, maxX, maxY, 0.75f);
+        const float overscanFactor = m_Zoom < 0.40f ? 0.15f : 0.75f;
+        ComputeVisibleGraphRect(minX, minY, maxX, maxY, overscanFactor);
         m_HasCulledViewport = true;
         m_CulledMinX = minX;
         m_CulledMinY = minY;
@@ -5130,7 +5158,8 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     if (m_ShowGrid && canvasW > 0.f && canvasH > 0.f)
     {
         float step = kGridSizeGraph;
-        while (step * m_Zoom < 14.0f)
+        const float minDotSpacingPx = m_Zoom < 0.40f ? 24.0f : 14.0f;
+        while (step * m_Zoom < minDotSpacingPx)
             step *= 2.0f;
 
         const float gLeft   = (-m_PanX) / m_Zoom;
@@ -5287,21 +5316,29 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     };
 
     const size_t numLinks = HasClass("graph-hide-wires") ? 0 : m_Model->Links.size();
-    std::vector<std::pair<std::string_view, const Graph::Node*>> nodeIndex;
-    if (numLinks > 0)
+    const bool rebuildIndex = numLinks > 0 && (m_PaintNodeIndexDirty ||
+        m_PaintNodeIndexModel != m_Model ||
+        m_PaintNodeIndexData != m_Model->Nodes.data() ||
+        m_PaintNodeIndexCount != m_Model->Nodes.size());
+    if (rebuildIndex)
     {
-        nodeIndex.reserve(m_Model->Nodes.size());
+        m_PaintNodeIndex.clear();
+        m_PaintNodeIndex.reserve(m_Model->Nodes.size());
         for (const Graph::Node& n : m_Model->Nodes)
-            nodeIndex.emplace_back(n.Id, &n);
-        std::sort(nodeIndex.begin(), nodeIndex.end(),
+            m_PaintNodeIndex.emplace_back(n.Id, &n);
+        std::sort(m_PaintNodeIndex.begin(), m_PaintNodeIndex.end(),
                   [](const auto& a, const auto& b) { return a.first < b.first; });
+        m_PaintNodeIndexModel = m_Model;
+        m_PaintNodeIndexData = m_Model->Nodes.data();
+        m_PaintNodeIndexCount = m_Model->Nodes.size();
+        m_PaintNodeIndexDirty = false;
     }
     auto findNodeCached = [&](const std::string& id) -> const Graph::Node*
     {
         const auto it = std::lower_bound(
-            nodeIndex.begin(), nodeIndex.end(), std::string_view(id),
+            m_PaintNodeIndex.begin(), m_PaintNodeIndex.end(), std::string_view(id),
             [](const auto& entry, std::string_view key) { return entry.first < key; });
-        return (it != nodeIndex.end() && it->first == id) ? it->second : nullptr;
+        return (it != m_PaintNodeIndex.end() && it->first == id) ? it->second : nullptr;
     };
     std::vector<GraphRouting::Route> routes;
     const bool useOrthogonal = numLinks > 0 && m_WireStyle == WireStyle::Orthogonal && numLinks <= 64;

@@ -535,8 +535,13 @@ void VideoPlayerModal::BuildUI()
                         m_SeekFill->Style().Set(Style::Width, StyleLength::Percent(Math::Clamp01(targetTime / duration) * 100.0f));
                     if (m_TimeLabel)
                         m_TimeLabel->SetText(FormatTime(targetTime) + " / " + FormatTime(duration));
-                    SyncAnnotationOverlay();
-                    UpdateSubtitleText(targetTime);
+                    const int curFrame = static_cast<int>(targetTime * kReviewFrameRate);
+                    if (curFrame != m_LastDisplayedFrame)
+                    {
+                        m_LastDisplayedFrame = curFrame;
+                        SyncAnnotationOverlay();
+                        UpdateSubtitleText(targetTime);
+                    }
                 }
                 else if (m_SeekFillB)
                 {
@@ -624,7 +629,13 @@ void VideoPlayerModal::BuildUI()
                 m_SeekFill->Style().Set(Style::Width, StyleLength::Percent(ratio * 100.0f));
             if (m_TimeLabel)
                 m_TimeLabel->SetText(FormatTime(targetTime) + " / " + FormatTime(dur));
-            UpdateSubtitleText(targetTime);
+            const int curFrame = static_cast<int>(targetTime * kReviewFrameRate);
+            if (curFrame != m_LastDisplayedFrame)
+            {
+                m_LastDisplayedFrame = curFrame;
+                SyncAnnotationOverlay();
+                UpdateSubtitleText(targetTime);
+            }
         };
 
         m_SeekBar->RegisterEventHandler(kEventMouseDown, [this, scrubSeekBar](UIEvent& e)

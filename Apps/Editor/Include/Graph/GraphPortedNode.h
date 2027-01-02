@@ -103,6 +103,11 @@ public:
         return 0;
     }
     void Reset() override;
+    /** Toggle lightweight overview chrome when the graph canvas zooms far out. */
+    virtual void SetOverviewMode(bool overview)
+    {
+        (void)overview;
+    }
 
 protected:
     /** Write this node's parameters through the panel's undo scope. Every kind

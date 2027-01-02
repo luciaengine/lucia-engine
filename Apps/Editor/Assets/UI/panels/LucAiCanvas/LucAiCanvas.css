@@ -1535,3 +1535,7 @@
 
 .lucai-icon-select { background-image: url("editor:Icons/arrowmouse.svg"); }
 .lucai-icon-hand { background-image: url("editor:Icons/hand.svg"); }
+
+.lucai-overview-hidden {
+    display: none;
+}
