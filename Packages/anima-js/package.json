@@ -13,7 +13,7 @@
   },
   "description": "Procedural wildlife taxonomy, articulated body/limb/wing/tail mesh generation, and gait/flight/swim phase animation covering 329 species across birds, insects, mammals, amphibians, reptiles, fish, molluscs, annelids, cnidarians, crustaceans, and echinoderms for native C++20 and Three.js web exports. Includes MIT-licensed code adapted from animaJS; not affiliated with its upstream authors.",
   "enabledByDefault": true,
-  "assets": "",
+  "assets": "Assets",
   "modules": [
     {
       "name": "AnimaJs",

@@ -9,6 +9,7 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Editor/Entities/EditorComponentTraits.h"
+#include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "Engine/Rendering/ExternalProceduralProviders.h"
 #include "Engine/Rendering/ProceduralMeshInstanceService.h"
@@ -189,6 +190,9 @@ struct AnimaJsEditorRegistrar
 {
     AnimaJsEditorRegistrar()
     {
+        Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
+            {"anima-js", "UI/AnimaJsChrome.css"});
+
         const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::AnimaCreature>();
 
         Editor::EditorComponentTraits traits;

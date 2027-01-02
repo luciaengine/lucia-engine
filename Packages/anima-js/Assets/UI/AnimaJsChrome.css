@@ -1,0 +1,5 @@
+/* Inspector icon for AnimaJS Wildlife. */
+.anima-js-inspector-icon {
+    background-image: url("editor:Icons/sparkles.svg");
+    background-image-tint: var(--menu-icon-green);
+}
