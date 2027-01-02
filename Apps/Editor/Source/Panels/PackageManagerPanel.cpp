@@ -95,20 +95,9 @@ std::unique_ptr<UIElement> MakePackageIcon(const PackageManagerEntry& entry, boo
     return icon;
 }
 
-std::string TrimAscii(const std::string& value)
-{
-    size_t start = 0;
-    while (start < value.size() && std::isspace(static_cast<unsigned char>(value[start])))
-        ++start;
-    size_t end = value.size();
-    while (end > start && std::isspace(static_cast<unsigned char>(value[end - 1])))
-        --end;
-    return value.substr(start, end - start);
-}
-
 bool IsGitHubUrl(const std::string& url)
 {
-    return url.rfind("https://github.com/", 0) == 0 || url.rfind("http://github.com/", 0) == 0;
+    return url.starts_with("https://github.com/") || url.starts_with("http://github.com/");
 }
 
 std::string FormatUpstreamCommitUrl(const PackageUpstreamEntryStatus& up, const std::string& commit)
@@ -359,17 +348,17 @@ void PackageManagerPanel::SetDataSource(SnapshotProvider provider, PackageManage
 
 std::string PackageManagerPanel::FormatUpstreamRepoUrl(const std::string& rawUrl)
 {
-    std::string url = TrimAscii(rawUrl);
+    std::string url = TrimWhitespace(rawUrl);
     if (url.empty())
         return {};
     constexpr std::string_view kGitSshPrefix = "git@github.com:";
-    if (url.rfind(kGitSshPrefix, 0) == 0)
+    if (url.starts_with(kGitSshPrefix))
         url = "https://github.com/" + url.substr(kGitSshPrefix.size());
-    if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0)
+    if (!url.starts_with("https://") && !url.starts_with("http://"))
         return {};
     while (!url.empty() && url.back() == '/')
         url.pop_back();
-    if (url.size() > 4 && url.compare(url.size() - 4, 4, ".git") == 0)
+    if (url.size() > 4 && url.ends_with(".git"))
         url.resize(url.size() - 4);
     return url;
 }
