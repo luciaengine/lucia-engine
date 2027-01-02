@@ -93,6 +93,7 @@ public:
     void SetPeaks(std::vector<float> peaks);
     void SetProgress(float ratio); // [0, 1]
     void SetAccentColor(uint32_t argb);
+    void SetDrawBackground(bool draw) { m_DrawBackground = draw; }
     void SetStatusText(std::string text);
     void SetOnSeek(SeekCallback onSeek) { m_OnSeek = std::move(onSeek); }
 
@@ -107,6 +108,7 @@ private:
     uint32_t m_AccentArgb = 0xFF4A9EFFu;
     std::string m_StatusText;
     bool m_Dragging = false;
+    bool m_DrawBackground = true;
     SeekCallback m_OnSeek;
 };
 } // namespace GameEngine::Editor::LucAi

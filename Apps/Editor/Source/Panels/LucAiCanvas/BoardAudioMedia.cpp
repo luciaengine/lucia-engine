@@ -599,8 +599,11 @@ void AudioWaveformBar::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx, const
     if (w <= 2.0f || h <= 2.0f)
         return;
     const float cs = ctx.ContentScale;
-    const uint32_t bg = UI::PackFromARGB(0x6612161Cu);
-    ctx.Emit(UI::MakeRect(x * cs, y * cs, w * cs, h * cs, bg, 3.0f * cs, 3.0f * cs, 3.0f * cs, 3.0f * cs));
+    if (m_DrawBackground)
+    {
+        const uint32_t bg = UI::PackFromARGB(0x6612161Cu);
+        ctx.Emit(UI::MakeRect(x * cs, y * cs, w * cs, h * cs, bg, 3.0f * cs, 3.0f * cs, 3.0f * cs, 3.0f * cs));
+    }
 
     const uint32_t accent = UI::PackFromARGB(m_AccentArgb != 0 ? m_AccentArgb : UI::ResolveAccentArgb(style));
     const uint32_t unplayed = UI::PackFromARGB(0x709AA5B4u);

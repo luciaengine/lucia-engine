@@ -548,23 +548,23 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         if (!preview || preview->GetChildren().empty())
             return;
         const float width = GraphNodeMetrics::GetNodeWidth(node) - 2.0f * GraphNodeMetrics::kNodeBlockInsetGraph;
+        auto* pictureEl = preview->FindById("Picture"_sid);
+        if (pictureEl)
+            pictureEl->SetId({});
+        else
+            pictureEl = preview->GetChildren().front().get();
         if (videoAspect > 0.0f)
         {
             preview->AddClass("lucai-video-frame");
-            preview->Style().Set(Style::AspectRatio, videoAspect);
-            preview->GetChildren().front()->AddClass(kThumbnailCssSizeClass);
-            preview->GetChildren().front()->AddClass("lucai-video-picture");
+            preview->GetChildren().front()->Style().Set(Style::AspectRatio, videoAspect);
+            pictureEl->AddClass(kThumbnailCssSizeClass);
+            pictureEl->AddClass("lucai-video-picture");
         }
         else
             preview->Style().Set(Style::FlexGrow, width / kPreviewAspect);
         const auto resolved = primaryMediaIndex < m_MediaFiles.size()
             ? m_MediaFiles[primaryMediaIndex].Path
             : ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter));
-        auto* pictureEl = preview->FindById("Picture"_sid);
-        if (pictureEl)
-            pictureEl->SetId({});
-        else
-            pictureEl = preview->GetChildren().front().get();
         LoadThumbnailOnAttach(*pictureEl, resolved, 256);
         auto* controlsRow = preview->FindById("VideoControls"_sid);
         if (controlsRow)
@@ -662,6 +662,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
                         if (auto* row = controlsRef.Get())
                             row->RemoveClass("hidden");
                     });
+                wave->SetDrawBackground(false);
                 wave->Style().Set(Style::Width, StyleLength::Percent(100.0f));
                 wave->Style().Set(Style::Height, StyleLength::Percent(100.0f));
                 m_AudioWaveform = MakeWeakRef(wave.get());

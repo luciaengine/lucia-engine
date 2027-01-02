@@ -617,25 +617,26 @@
     flex-direction: row;
     align-items: center;
     gap: calc(6px * var(--adaptive-scale, 1));
-    margin-top: 6px;
-    padding: 2px 0;
+    margin-top: 4px;
+    padding: 2px 6px 2px 4px;
     flex-shrink: 0;
     width: 100%;
     min-width: 0;
+    border-radius: 6px;
+    background-color: rgba(18, 22, 28, 0.40);
     pointer-events: auto;
 }
 
 .lucai-node-play {
     flex-shrink: 0;
-    width: calc(24px * var(--adaptive-scale, 1));
-    min-width: calc(24px * var(--adaptive-scale, 1));
-    height: calc(24px * var(--adaptive-scale, 1));
-    min-height: calc(24px * var(--adaptive-scale, 1));
+    width: calc(22px * var(--adaptive-scale, 1));
+    min-width: calc(22px * var(--adaptive-scale, 1));
+    height: calc(22px * var(--adaptive-scale, 1));
+    min-height: calc(22px * var(--adaptive-scale, 1));
     padding: 0;
-    border-radius: calc(12px * var(--adaptive-scale, 1));
-    border-width: 1px;
-    border-color: var(--lucai-divider);
-    background-color: var(--ui_color_bg_panel);
+    border-radius: calc(11px * var(--adaptive-scale, 1));
+    border-width: 0;
+    background-color: transparent;
     pointer-events: auto;
 }
 
@@ -674,6 +675,7 @@
     height: calc(24px * var(--adaptive-scale, 1));
     min-height: 20px;
     margin-top: 0;
+    margin-left: calc(4px * var(--adaptive-scale, 1));
     pointer-events: auto;
 }
 
@@ -795,6 +797,17 @@
     flex-basis: auto;
     flex-shrink: 0;
     flex-grow: 0;
+}
+
+.lucai-video-frame .lucai-node-picture-wrap {
+    flex-grow: 0;
+    flex-basis: auto;
+    flex-shrink: 0;
+}
+
+.lucai-video-frame .lucai-node-picture {
+    width: 100%;
+    height: 100%;
 }
 
 .lucai-node-take-row {
@@ -953,9 +966,9 @@
 .lucai-frame-header {
     position: relative;
     flex-direction: column;
-    justify-content: flex-end;
-    height: 36px;
-    min-height: 36px;
+    justify-content: flex-start;
+    height: 40px;
+    min-height: 40px;
     padding: 0;
     border-top-left-radius: 5px;
     border-top-right-radius: 5px;
@@ -967,29 +980,28 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    height: 24px;
+    height: 28px;
+    flex-shrink: 0;
     gap: 4px;
-    padding: 0 6px 2px 6px;
-    pointer-events: none;
-}
-
-.lucai-frame-header-spacer {
-    flex-grow: 1;
+    padding: 0 6px;
     min-width: 0;
     pointer-events: none;
 }
 
+.lucai-frame-header-spacer {
+    display: none;
+}
+
 .lucai-frame-drag {
-    position: absolute;
-    left: 0;
-    top: 0;
+    position: relative;
     width: 100%;
-    height: 100%;
+    height: 12px;
+    flex-shrink: 0;
     display: flex;
     flex-direction: row;
-    align-items: flex-start;
+    align-items: center;
     justify-content: center;
-    padding-top: 3px;
+    padding: 0;
     border-top-left-radius: 5px;
     border-top-right-radius: 5px;
     background-color: transparent;
@@ -1029,9 +1041,12 @@
 }
 
 .lucai-frame-title {
-    width: 180px;
-    flex-shrink: 1;
+    flex-grow: 1;
+    flex-basis: 0;
     min-width: 0;
+    height: 22px;
+    min-height: 22px;
+    align-self: center;
     pointer-events: auto;
 }
 
@@ -1039,9 +1054,10 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    align-self: center;
     width: 22px;
-    height: 20px;
-    min-height: 20px;
+    height: 22px;
+    min-height: 22px;
     flex-shrink: 0;
     padding: 0;
     border-width: 0;
@@ -1057,8 +1073,8 @@
 }
 
 .lucai-frame-color-btn {
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
 }
 
 .lucai-frame-color-swatch {
@@ -1074,6 +1090,7 @@
 .lucai-frame-remove {
     font-size: 14px;
     line-height: 1;
+    padding-bottom: 1px;
 }
 
 .lucai-frame-action:hover,
@@ -1192,13 +1209,35 @@
     min-width: 0;
     min-height: 0;
     margin: 0;
-    gap: calc(6px * var(--adaptive-scale, 1));
+    padding: 0 calc(10px * var(--adaptive-scale, 1));
+    justify-content: center;
+    align-items: center;
+    gap: calc(8px * var(--adaptive-scale, 1));
+    border-width: 1px;
+    border-radius: 6px;
+    border-color: var(--lucai-divider);
+    background-color: var(--ui_color_bg_field);
     font-size: calc(12px * var(--adaptive-scale, 1));
+}
+
+.lucai-node-render:hover {
+    background-color: var(--lucai-highlight);
+    border-color: var(--ui_icon_tint_hover);
+}
+
+.lucai-node-render .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_standard);
+}
+
+.lucai-node-render:hover .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_hover);
 }
 
 .lucai-node-render label,
 .lucai-node-run-action,
 .lucai-node-run-action .button-text {
+    color: var(--lucai-ink);
+    white-space: nowrap;
     font-size: calc(12px * var(--adaptive-scale, 1));
 }
 
@@ -1213,6 +1252,11 @@
 .lucai-workspace .graph-node-layer .lucai-icon {
     width: calc(15px * var(--adaptive-scale, 1));
     height: calc(15px * var(--adaptive-scale, 1));
+}
+
+.lucai-workspace .graph-node-layer .graph-node-header {
+    padding-left: calc(6px * var(--length-scale, 1));
+    padding-right: calc(6px * var(--length-scale, 1));
 }
 
 .lucai-workspace .graph-node-layer .graph-node-icon {
@@ -1238,7 +1282,9 @@
 
 .lucai-render-end-icon {
     order: 1;
-    margin-left: calc(6px * var(--adaptive-scale, 1));
+    width: calc(13px * var(--adaptive-scale, 1));
+    height: calc(13px * var(--adaptive-scale, 1));
+    margin-left: calc(2px * var(--adaptive-scale, 1));
 }
 
 .lucai-graph-stage {

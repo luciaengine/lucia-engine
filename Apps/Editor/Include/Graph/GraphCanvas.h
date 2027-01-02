@@ -61,7 +61,16 @@ public:
     static constexpr float kNodeDragThresholdPx = 4.f;
     /** Smallest zoom that still keeps a 13px-at-1x title around 7.6px. */
     static constexpr float kMinZoom = 0.585f;
+    static constexpr float kOverviewZoom = 0.25f;
     static constexpr float kMaxZoom = 3.f;
+    static float StepZoom(float currentZoom, float factor)
+    {
+        if (factor < 1.f)
+            return currentZoom <= kMinZoom + 0.001f ? kOverviewZoom : std::max(kMinZoom, currentZoom * factor);
+        if (currentZoom < kMinZoom - 0.001f)
+            return kMinZoom;
+        return std::min(kMaxZoom, currentZoom * factor);
+    }
     static constexpr const char* kNodeCornerRadiusPreference = "nodeGraph.nodeCornerRadius";
     static constexpr float kDefaultNodeCornerRadius = 4.f;
     static constexpr float kMinNodeCornerRadius = 0.f;

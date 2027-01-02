@@ -804,4 +804,12 @@ TEST_F(GraphCanvasTests, NodeDragSnapsLiveWhenEnabledAndMovesFreelyWhenDisabled)
     EXPECT_FLOAT_EQ(node->PositionY, 27.0f);
 }
 
+TEST_F(GraphCanvasTests, StepZoomDropsOneBigStepPastMinZoomAndReturns)
+{
+    EXPECT_FLOAT_EQ(GraphCanvas::StepZoom(GraphCanvas::kMinZoom + 0.05f, 0.9f), GraphCanvas::kMinZoom);
+    EXPECT_FLOAT_EQ(GraphCanvas::StepZoom(GraphCanvas::kMinZoom, 0.9f), GraphCanvas::kOverviewZoom);
+    EXPECT_FLOAT_EQ(GraphCanvas::StepZoom(GraphCanvas::kOverviewZoom, 0.9f), GraphCanvas::kOverviewZoom);
+    EXPECT_FLOAT_EQ(GraphCanvas::StepZoom(GraphCanvas::kOverviewZoom, 1.1f), GraphCanvas::kMinZoom);
+}
+
 } // namespace

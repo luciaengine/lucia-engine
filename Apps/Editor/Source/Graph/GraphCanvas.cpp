@@ -743,7 +743,7 @@ GraphCanvas::GraphCanvas(Graph::Model* model)
     {
         m_PanX = m_Model->Viewport.PanX;
         m_PanY = m_Model->Viewport.PanY;
-        m_Zoom = std::max(kMinZoom, std::min(kMaxZoom, m_Model->Viewport.Zoom));
+        m_Zoom = std::max(kOverviewZoom, std::min(kMaxZoom, m_Model->Viewport.Zoom));
         SnapPanToDevicePixels();
     }
     AddClass("node-canvas");
@@ -2154,7 +2154,7 @@ void GraphCanvas::SnapPanToDevicePixels()
 }
 void GraphCanvas::SetPanZoom(float panX, float panY, float zoom)
 {
-    const float clampedZoom = std::max(GraphCanvas::kMinZoom, std::min(GraphCanvas::kMaxZoom, zoom));
+    const float clampedZoom = std::max(GraphCanvas::kOverviewZoom, std::min(GraphCanvas::kMaxZoom, zoom));
     if (panX == m_PanX && panY == m_PanY && clampedZoom == m_Zoom)
         return;
     HideTooltip(this);
@@ -4642,7 +4642,7 @@ void GraphCanvas::RegisterEventHandlers()
         float gx = (localX - self->m_PanX) / self->m_Zoom;
         float gy = (localY - self->m_PanY) / self->m_Zoom;
         float zoomFactor = ev.ScrollY > 0 ? 0.9f : 1.1f; /* reversed: scroll up = zoom out, scroll down = zoom in */
-        float newZoom = std::max(GraphCanvas::kMinZoom, std::min(GraphCanvas::kMaxZoom, self->m_Zoom * zoomFactor));
+        float newZoom = GraphCanvas::StepZoom(self->m_Zoom, zoomFactor);
         self->m_PanX = localX - gx * newZoom;
         self->m_PanY = localY - gy * newZoom;
         self->m_Zoom = newZoom;

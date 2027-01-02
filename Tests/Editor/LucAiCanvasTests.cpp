@@ -1179,19 +1179,20 @@ TEST(LucAiCanvasTests, FrameHeaderDragCoversFullWidthAndCentersFourGripDots)
     UIElement* frame = header->GetParent();
     ASSERT_NE(frame, nullptr);
 
-    // Drag backdrop sits behind the header row so the title field and action buttons stay clickable.
+    // Drag strip sits above the header row so it never clips or covers the title field.
     ASSERT_GE(header->GetChildren().size(), 2u);
     EXPECT_EQ(header->GetChildren().front().get(), dragHandle);
     UIElement* title = panel->FindById("LucAiFrameTitle:frame-1"_sid);
     ASSERT_NE(title, nullptr);
     EXPECT_TRUE(title->GetResolvedStyle().Visual.PointerEvents);
 
-    // Drag handle spans the entire frame header width with generous height and grab cursor feedback.
+    // Drag handle spans the entire frame header width above the title/button row.
     EXPECT_NEAR(dragHandle->GetLayoutX(), header->GetLayoutX(), 1.0f);
     EXPECT_NEAR(dragHandle->GetLayoutWidth(), header->GetLayoutWidth(), 1.0f);
     EXPECT_NEAR(dragHandle->GetLayoutWidth(), frame->GetLayoutWidth() - 2.0f, 2.0f);
-    EXPECT_GE(dragHandle->GetLayoutHeight(), 28.0f);
-    EXPECT_LE(dragHandle->GetLayoutHeight(), 36.0f);
+    EXPECT_GE(dragHandle->GetLayoutHeight(), 10.0f);
+    EXPECT_LE(dragHandle->GetLayoutHeight(), 16.0f);
+    EXPECT_LE(dragHandle->GetLayoutY() + dragHandle->GetLayoutHeight(), title->GetLayoutY() + 0.5f);
     EXPECT_TRUE(dragHandle->GetResolvedStyle().Visual.PointerEvents);
     EXPECT_EQ(dragHandle->GetResolvedStyle().Visual.Cursor, CursorStyle::Grab);
 
@@ -1236,6 +1237,7 @@ TEST(LucAiCanvasTests, FrameHeaderDragCoversFullWidthAndCentersFourGripDots)
     }
     const float dotsCenterX = (minDotLeft + maxDotRight) * 0.5f;
     EXPECT_NEAR(dotsCenterX, centerX, 1.5f);
+    EXPECT_NEAR(firstDotCenterY, dragHandle->GetLayoutY() + dragHandle->GetLayoutHeight() * 0.5f, 1.0f);
 
     // Dragging from left, center, and right of the header moves the grouped node.
     GraphCanvas* canvas = nullptr;
