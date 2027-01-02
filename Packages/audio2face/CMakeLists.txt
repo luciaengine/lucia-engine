@@ -1,5 +1,6 @@
 # Audio2Face package: clean-room audio-driven 52-channel facial animation,
-# formant viseme solver, 6-axis emotion modulator, PGD blendshape solver, and live MorphTargetWeights driving.
+# formant viseme solver, 10-axis Audio2Emotion post-processor, upstream Skin/Eyes/Tongue/Teeth
+# post-processing, PGD blendshape solver, Scene View gizmos, and live MorphTargetWeights driving.
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     if(NOT TARGET GePkgModule_Audio2Face)
         ge_add_engine_package_module(GePkgModule_Audio2Face

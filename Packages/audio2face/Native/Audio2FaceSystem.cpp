@@ -12,6 +12,8 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Mathematics/Angle.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
@@ -33,6 +35,8 @@ using Animation::FacialChannel;
 using Animation::FacialPose;
 
 constexpr float kMaxStepDt = 0.05f;
+constexpr float kDefaultEvalDt = 1.0f / 30.0f;
+constexpr float kSyntheticCycleSeconds = 4.0f;
 constexpr uint32 kFrameSamples = 512u;
 
 struct EntityKey
@@ -63,6 +67,7 @@ struct RuntimeEntry
     std::string LoadedWavPath;
     std::vector<float> ScratchPcm;
     FacialPose LastPose;
+    AnimatorAuxOutputs LastAux;
     bool Initialized = false;
     bool SeenThisFrame = false;
 };
@@ -115,7 +120,10 @@ void WriteMorphTargetsValueGated(ECS::World& world, ECS::EntityHandle entity, co
     ++writable->version;
 }
 
-void DriveChildFaceIndicators(ECS::World& world, ECS::EntityHandle rootEntity, const FacialPose& pose)
+void DriveChildFaceIndicators(ECS::World& world,
+                              ECS::EntityHandle rootEntity,
+                              const FacialPose& pose,
+                              const AnimatorAuxOutputs& aux)
 {
     const float jaw = pose.GetWeight(FacialChannel::JawOpen);
     const float funnel = pose.GetWeight(FacialChannel::MouthFunnel);
@@ -136,7 +144,10 @@ void DriveChildFaceIndicators(ECS::World& world, ECS::EntityHandle rootEntity, c
             if (label == "FaceJaw")
             {
                 xf = Components::Transform::FromTRS(
-                    Mathematics::WorldPosition::FromVector3(Mathematics::Vector3(0.0f, -0.055f - jaw * 0.045f, 0.085f)),
+                    Mathematics::WorldPosition::FromVector3(Mathematics::Vector3(
+                        0.0f,
+                        -0.055f - jaw * 0.045f + aux.LowerTeethOffsetY,
+                        0.085f + aux.LowerTeethOffsetZ)),
                     Mathematics::Quaternion::Identity(),
                     Mathematics::Vector3(0.11f - funnel * 0.03f + smile * 0.03f, 0.022f + jaw * 0.035f, 0.035f));
             }
@@ -156,16 +167,26 @@ void DriveChildFaceIndicators(ECS::World& world, ECS::EntityHandle rootEntity, c
             }
             else if (label == "FaceLeftEye")
             {
+                const Mathematics::Quaternion eyeRot =
+                    Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(0.0f, 1.0f, 0.0f),
+                                                           Mathematics::ToRadians(aux.LeftEyeYawDeg)) *
+                    Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(1.0f, 0.0f, 0.0f),
+                                                           Mathematics::ToRadians(-aux.LeftEyePitchDeg));
                 xf = Components::Transform::FromTRS(
                     Mathematics::WorldPosition::FromVector3(Mathematics::Vector3(pos.x, 0.035f, 0.10f)),
-                    Mathematics::Quaternion::Identity(),
+                    eyeRot.Normalized(),
                     Mathematics::Vector3(0.032f, std::max(0.004f, 0.024f * (1.0f - blinkL)), 0.018f));
             }
             else if (label == "FaceRightEye")
             {
+                const Mathematics::Quaternion eyeRot =
+                    Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(0.0f, 1.0f, 0.0f),
+                                                           Mathematics::ToRadians(aux.RightEyeYawDeg)) *
+                    Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(1.0f, 0.0f, 0.0f),
+                                                           Mathematics::ToRadians(-aux.RightEyePitchDeg));
                 xf = Components::Transform::FromTRS(
                     Mathematics::WorldPosition::FromVector3(Mathematics::Vector3(pos.x, 0.035f, 0.10f)),
-                    Mathematics::Quaternion::Identity(),
+                    eyeRot.Normalized(),
                     Mathematics::Vector3(0.032f, std::max(0.004f, 0.024f * (1.0f - blinkR)), 0.018f));
             }
         });
@@ -187,6 +208,7 @@ void Audio2FaceSystem::Update(ECS::World& world, float32 deltaTime)
 {
     const std::uint64_t worldId = world.GetWorldId();
     const float dt = std::isfinite(deltaTime) ? std::clamp(deltaTime, 0.0f, kMaxStepDt) : 0.0f;
+    const float evalDt = (dt > 1e-4f) ? dt : kDefaultEvalDt;
 
     std::lock_guard<std::mutex> lock(g_Mutex);
     for (auto& [key, entry] : g_Entries)
@@ -199,6 +221,7 @@ void Audio2FaceSystem::Update(ECS::World& world, float32 deltaTime)
     {
         ECS::EntityHandle Entity;
         FacialPose Pose;
+        AnimatorAuxOutputs Aux;
     };
     std::vector<PendingFaceDrive> childDrives;
 
@@ -213,8 +236,6 @@ void Audio2FaceSystem::Update(ECS::World& world, float32 deltaTime)
             entry.SeenThisFrame = true;
             entry.Initialized = true;
 
-            comp.PlaybackTime += dt;
-
             const std::string requestedWav(comp.GetWavPathView());
             if (!requestedWav.empty() && requestedWav != entry.LoadedWavPath)
             {
@@ -224,11 +245,13 @@ void Audio2FaceSystem::Update(ECS::World& world, float32 deltaTime)
                 {
                     entry.WavAudio = std::move(loaded);
                     comp.WavLoadedSamples = static_cast<uint32>(entry.WavAudio.Samples.size());
+                    comp.WavDurationSeconds = entry.WavAudio.DurationSeconds;
                 }
                 else
                 {
                     entry.WavAudio = LoadedWavAudio{};
                     comp.WavLoadedSamples = 0u;
+                    comp.WavDurationSeconds = 0.0f;
                 }
             }
             else if (requestedWav.empty() && !entry.LoadedWavPath.empty())
@@ -236,22 +259,55 @@ void Audio2FaceSystem::Update(ECS::World& world, float32 deltaTime)
                 entry.LoadedWavPath.clear();
                 entry.WavAudio = LoadedWavAudio{};
                 comp.WavLoadedSamples = 0u;
+                comp.WavDurationSeconds = 0.0f;
+            }
+
+            if (!std::isfinite(comp.PlaybackTime) || comp.PlaybackTime < 0.0f)
+                comp.PlaybackTime = 0.0f;
+
+            const bool useWav = !entry.WavAudio.Samples.empty() && !comp.UseSyntheticSpeech;
+            const float clipDuration = useWav ? entry.WavAudio.DurationSeconds : kSyntheticCycleSeconds;
+            if (!useWav)
+                comp.WavDurationSeconds = kSyntheticCycleSeconds;
+
+            if (comp.Playing)
+            {
+                comp.PlaybackTime += dt;
+                if (clipDuration > 1e-4f)
+                {
+                    if (comp.Looping)
+                        comp.PlaybackTime = Math::Wrap(comp.PlaybackTime, clipDuration);
+                    else if (comp.PlaybackTime > clipDuration)
+                        comp.PlaybackTime = clipDuration;
+                }
             }
 
             AudioPcmFrame frame;
             frame.SampleRateHz = kTargetSampleRateHz;
             frame.ChannelCount = 1u;
 
-            if (!entry.WavAudio.Samples.empty() && !comp.UseSyntheticSpeech)
+            if (useWav)
             {
                 const size_t total = entry.WavAudio.Samples.size();
-                const size_t start = static_cast<size_t>(comp.PlaybackTime * static_cast<float>(kTargetSampleRateHz)) % total;
+                const size_t start = static_cast<size_t>(comp.PlaybackTime * static_cast<float>(kTargetSampleRateHz));
                 entry.ScratchPcm.resize(kFrameSamples);
-                for (size_t i = 0u; i < kFrameSamples; ++i)
-                    entry.ScratchPcm[i] = entry.WavAudio.Samples[(start + i) % total];
+                if (comp.Looping)
+                {
+                    for (size_t i = 0u; i < kFrameSamples; ++i)
+                        entry.ScratchPcm[i] = entry.WavAudio.Samples[(start + i) % total];
+                }
+                else if (start < total)
+                {
+                    for (size_t i = 0u; i < kFrameSamples; ++i)
+                        entry.ScratchPcm[i] = (start + i < total) ? entry.WavAudio.Samples[start + i] : 0.0f;
+                }
+                else
+                {
+                    std::fill(entry.ScratchPcm.begin(), entry.ScratchPcm.end(), 0.0f);
+                }
                 frame.Samples = entry.ScratchPcm;
             }
-            else if (comp.UseSyntheticSpeech)
+            else if (comp.UseSyntheticSpeech && (comp.Looping || comp.PlaybackTime < kSyntheticCycleSeconds))
             {
                 GenerateSyntheticSpeechFrame(comp.PlaybackTime, kFrameSamples, kTargetSampleRateHz, entry.ScratchPcm);
                 frame.Samples = entry.ScratchPcm;
@@ -262,50 +318,27 @@ void Audio2FaceSystem::Update(ECS::World& world, float32 deltaTime)
                 frame.Samples = entry.ScratchPcm;
             }
 
-            Audio2FaceSolverConfig cfg;
-            cfg.Gain = comp.Gain;
-            cfg.AttackSmoothing = comp.AttackSmoothing;
-            cfg.ReleaseSmoothing = comp.ReleaseSmoothing;
-            cfg.RegularizationL2 = comp.RegularizationL2;
-            cfg.SymmetryCoupling = comp.SymmetryCoupling;
-            cfg.BlinkRatePerMin = comp.BlinkRatePerMin;
-            cfg.EmotionBlend = comp.EmotionBlend;
-            cfg.EnableMicroSaccades = comp.EnableMicroSaccades;
-            entry.Solver.SetConfig(cfg);
-
-            Audio2EmotionWeights emo;
-            emo.Neutral = comp.EmotionNeutral;
-            emo.Joy = comp.EmotionJoy;
-            emo.Anger = comp.EmotionAnger;
-            emo.Sadness = comp.EmotionSadness;
-            emo.Fear = comp.EmotionFear;
-            emo.Surprise = comp.EmotionSurprise;
-            entry.Solver.SetEmotion(emo);
+            entry.Solver.SetConfig(BuildSolverConfigFromComponent(comp));
+            entry.Solver.SetEmotion(BuildEmotionWeightsFromComponent(comp));
             entry.Solver.SetTimeSeconds(comp.PlaybackTime);
+            entry.Solver.SetDeltaTimeSeconds(evalDt);
 
             FacialPose pose;
             if (!entry.Solver.Evaluate(frame, pose))
                 return;
 
             entry.LastPose = pose;
-            const auto& feat = entry.Solver.GetLastFeatures();
-            comp.OutJawOpen = pose.GetWeight(FacialChannel::JawOpen);
-            comp.OutMouthFunnel = pose.GetWeight(FacialChannel::MouthFunnel);
-            comp.OutMouthPucker = pose.GetWeight(FacialChannel::MouthPucker);
-            comp.OutSmileAvg = 0.5f * (pose.GetWeight(FacialChannel::MouthSmileLeft) + pose.GetWeight(FacialChannel::MouthSmileRight));
-            comp.OutBrowInnerUp = pose.GetWeight(FacialChannel::BrowInnerUp);
-            comp.OutBlinkAvg = 0.5f * (pose.GetWeight(FacialChannel::EyeBlinkLeft) + pose.GetWeight(FacialChannel::EyeBlinkRight));
-            comp.OutFrownAvg = 0.5f * (pose.GetWeight(FacialChannel::MouthFrownLeft) + pose.GetWeight(FacialChannel::MouthFrownRight));
-            comp.OutEnergyRms = feat.RmsEnergy;
+            entry.LastAux = entry.Solver.GetLastAuxOutputs();
+            FillComponentReadouts(pose, entry.Solver.GetLastFeatures(), entry.LastAux, comp);
 
             WriteMorphTargetsValueGated(world, entity, pose);
 
             if (comp.DriveChildFaceRig)
-                childDrives.push_back({entity, pose});
+                childDrives.push_back({entity, pose, entry.LastAux});
         });
 
     for (const PendingFaceDrive& drive : childDrives)
-        DriveChildFaceIndicators(world, drive.Entity, drive.Pose);
+        DriveChildFaceIndicators(world, drive.Entity, drive.Pose, drive.Aux);
 
     for (auto it = g_Entries.begin(); it != g_Entries.end();)
     {

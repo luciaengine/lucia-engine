@@ -1,9 +1,11 @@
 #pragma once
 
+#include "Audio2FaceComponent.h"
 #include "Audio2FaceFormantSolver.h"
 
 #include "ECS/ECS.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
+#include "Types/FlatMap.h"
 #include "UI/AssetBoundDockPanel.h"
 #include "UndoRedo/UndoRedoService.h"
 
@@ -22,29 +24,7 @@ class World;
 namespace GameEngine::Audio2Face
 {
 
-struct Audio2FacePanelState
-{
-    bool Enabled = true;
-    bool UseSyntheticSpeech = true;
-    bool DriveChildFaceRig = true;
-    bool EnableMicroSaccades = true;
-    float Gain = 3.2f;
-    float AttackSmoothing = 0.25f;
-    float ReleaseSmoothing = 0.55f;
-    float RegularizationL2 = 0.08f;
-    float SymmetryCoupling = 0.65f;
-    float BlinkRatePerMin = 16.0f;
-    float EmotionBlend = 0.75f;
-    float EmotionNeutral = 0.60f;
-    float EmotionJoy = 0.25f;
-    float EmotionAnger = 0.0f;
-    float EmotionSadness = 0.0f;
-    float EmotionFear = 0.0f;
-    float EmotionSurprise = 0.15f;
-    float PreviewTime = 0.25f;
-    char WavPath[256] = "";
-    char EndpointUrl[128] = "";
-};
+using Audio2FacePanelState = Components::Audio2Face;
 
 class Audio2FacePanel final : public Editor::AssetBoundDockPanel, public Editor::IPanelUndoRedo
 {
@@ -72,22 +52,23 @@ class Audio2FacePanel final : public Editor::AssetBoundDockPanel, public Editor:
     void SyncToTargetEntity();
     ECS::EntityHandle ResolveTargetEntity(ECS::World* world) const;
     void EvaluatePreviewFrame();
+    void ExportCurveToProject(bool asCsv);
     void SetStatus(const std::string& message);
 
     std::shared_ptr<Audio2FacePanelState> m_State;
     std::shared_ptr<bool> m_Alive;
+    FlatMap<std::string, bool> m_SectionExpanded;
     ECS::EntityHandle m_SpawnedRoot{};
     FormantAudio2FaceProvider m_PreviewSolver;
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
 
-    Label* m_OutJaw = nullptr;
-    Label* m_OutFunnel = nullptr;
-    Label* m_OutPucker = nullptr;
-    Label* m_OutSmile = nullptr;
-    Label* m_OutBrow = nullptr;
-    Label* m_OutBlink = nullptr;
+    Label* m_OutMouthJaw = nullptr;
+    Label* m_OutEyesBlink = nullptr;
+    Label* m_OutBrows = nullptr;
+    Label* m_OutCheeksTongue = nullptr;
     Label* m_OutEnergy = nullptr;
+    Label* m_OutExportStatus = nullptr;
 };
 
 } // namespace GameEngine::Audio2Face

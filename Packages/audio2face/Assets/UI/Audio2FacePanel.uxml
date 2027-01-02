@@ -1,18 +1,19 @@
 <UIElement class="a2f-root">
   <UIElement class="a2f-header">
     <UIElement class="a2f-title-group">
-      <UIElement class="audio2face-tab-icon a2f-header-icon" />
       <Label id="A2fTitle" class="a2f-title" text="Audio2Face" />
     </UIElement>
     <UIElement class="a2f-header-actions">
-      <Button id="A2fSpawnDemoButton" class="small primary a2f-action-btn" text="Spawn Talking Face Demo" tooltip="Spawn an articulated talking face rig driven by Audio2Face and 52 MorphTargetWeights channels." />
+      <Button id="A2fSpawnDemoButton" class="small secondary a2f-action-btn" text="Spawn Talking Face Demo" tooltip="Spawn an articulated talking face rig driven by Audio2Face and 52 MorphTargetWeights channels." />
     </UIElement>
   </UIElement>
-  <Label class="a2f-subtitle" text="Clean-room formant viseme analysis, 6-axis emotion modulation, and PGD-regularized 52-channel facial blendshape solving." />
+  <CollapsibleInfoCard text="Runs a clean-room local formant analyzer, 10-emotion post-processor, and PGD 52-channel blendshape solver with no bundled neural weights. Configure External Endpoint to route frames to an external NVIDIA Audio2Face-3D CUDA microservice bridge." />
   <Label id="A2fStatusLabel" class="a2f-status" text="Ready. Enable Test Speech or select a 16 kHz WAV file." />
   <UIElement class="a2f-toolbar-row">
-    <Button id="A2fSampleButton" class="small secondary a2f-action-btn" text="Evaluate Preview Frame" tooltip="Step the formant analyzer and PGD solver on the active audio input." />
-    <Button id="A2fResetButton" class="small secondary a2f-action-btn" text="Reset Defaults" tooltip="Restore default Audio2Face formant solver and emotion weights." />
+    <Button id="A2fSampleButton" class="small secondary a2f-action-btn" text="Evaluate Preview Frame" tooltip="Step the formant analyzer, 10-emotion post-processor, and PGD solver on the active audio input." />
+    <Button id="A2fExportJsonButton" class="small secondary a2f-action-btn" text="Export JSON" tooltip="Export a 52-channel facial animation curve JSON file to Assets/Exports/Audio2Face/." />
+    <Button id="A2fExportCsvButton" class="small secondary a2f-action-btn" text="Export CSV" tooltip="Export a 52-channel facial animation curve CSV file to Assets/Exports/Audio2Face/." />
+    <Button id="A2fResetButton" class="small secondary a2f-action-btn" text="Reset Defaults" tooltip="Restore default Audio2Face post-processing, emotion, and solver parameters." />
   </UIElement>
   <UIElement class="a2f-scroll-host">
     <ScrollView id="A2fScroll" class="inspector-scrollview">

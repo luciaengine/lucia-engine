@@ -4,6 +4,7 @@
 #include "Types/Types.h"
 
 #include <array>
+#include <filesystem>
 #include <functional>
 #include <span>
 #include <string>
@@ -64,23 +65,33 @@ struct Audio2FaceEndpointConfig
     std::string EndpointUrl;
     uint32 TimeoutMs = 8000u;
     bool Enabled = false;
-    // [Neutral, Joy, Anger, Sadness, Fear, Surprise]
-    std::array<float, 6> Emotion = {0.60f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    // [Amazement, Anger, Cheekiness, Disgust, Fear, Grief, Joy, OutOfBreath, Pain, Sadness]
+    std::array<float, 10> Emotion = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f, 0.0f, 0.0f, 0.0f};
 };
 
-/// Serializes an AudioPcmFrame + emotion weights to a JSON microservice request payload.
+/// Serializes an AudioPcmFrame + 10-axis upstream emotion weights to a JSON microservice request payload.
 std::string SerializeAudio2FaceRequestJson(const AudioPcmFrame& frame,
-                                         const std::array<float, 6>& emotionWeights);
+                                           const std::array<float, 10>& emotionWeights);
 
 /// Convenience overload using Audio2EmotionWeights.
 std::string SerializeAudio2FaceRequestJson(const AudioPcmFrame& frame,
-                                         const Audio2EmotionWeights& emotion);
+                                           const Audio2EmotionWeights& emotion);
 
 /// Serializes a single 52-channel FacialPose frame to JSON.
 std::string SerializeFacialPoseJson(const Animation::FacialPose& pose, float timestampSeconds = 0.0f);
 
-/// Serializes a sequence of FacialPose frames as a timed JSON stream.
+/// Serializes a sequence of 52-channel FacialPose frames as a timed JSON animation curve.
 std::string SerializeFacialPoseStreamJson(std::span<const Animation::FacialPose> frames, float fps);
+
+/// Serializes a sequence of 52-channel FacialPose frames as a CSV animation curve (time + 52 channels).
+std::string SerializeFacialPoseStreamCsv(std::span<const Animation::FacialPose> frames, float fps);
+
+/// Writes a 52-channel animation curve stream as JSON or CSV to `outputPath`.
+bool ExportFacialPoseStreamFile(const std::filesystem::path& outputPath,
+                                std::span<const Animation::FacialPose> frames,
+                                float fps,
+                                bool asCsv,
+                                std::string* outError = nullptr);
 
 /// Parses a 52-channel FacialPose from a JSON response object (`{"blendshapes":{...}}` or flat map).
 bool ParseAudio2FaceResponseJson(std::string_view json,

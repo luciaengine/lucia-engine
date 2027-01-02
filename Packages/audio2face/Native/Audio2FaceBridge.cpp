@@ -3,12 +3,13 @@
 #include "Audio2FaceFormantSolver.h"
 
 #include "Animation/Facial/FacialChannel.h"
+#include "Mathematics/Interpolation.h"
+#include "Types/FormatNumber.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <iomanip>
-#include <sstream>
+#include <fstream>
 #include <unordered_map>
 #include <vector>
 
@@ -203,7 +204,7 @@ bool EnvelopeLipSyncProvider::Evaluate(const AudioPcmFrame& frame, FacialPose& o
         return false;
 
     const float rms = static_cast<float>(std::sqrt(sumSq / static_cast<double>(finiteCount)));
-    const float openness = std::clamp(rms * m_Gain, 0.0f, 1.0f);
+    const float openness = Math::Clamp01(rms * m_Gain);
     outPose.SetWeight(FacialChannel::JawOpen, openness);
     outPose.SetWeight(FacialChannel::MouthFunnel, openness * 0.35f);
     outPose.Clamp();
@@ -211,7 +212,7 @@ bool EnvelopeLipSyncProvider::Evaluate(const AudioPcmFrame& frame, FacialPose& o
 }
 
 Audio2FaceEvaluator::Audio2FaceEvaluator(float smoothing)
-    : m_Smoothing(std::isfinite(smoothing) ? std::clamp(smoothing, 0.0f, 1.0f) : 0.0f)
+    : m_Smoothing(std::isfinite(smoothing) ? Math::Clamp01(smoothing) : 0.0f)
 {
     m_CurrentPose.Reset();
 }
@@ -239,68 +240,148 @@ void Audio2FaceEvaluator::Reset()
 }
 
 std::string SerializeAudio2FaceRequestJson(const AudioPcmFrame& frame,
-                                         const std::array<float, 6>& emotionWeights)
+                                           const std::array<float, 10>& emotionWeights)
 {
-    std::ostringstream out;
-    out << std::fixed << std::setprecision(5);
-    out << "{\"sampleRateHz\":" << frame.SampleRateHz
-        << ",\"channelCount\":" << frame.ChannelCount
-        << ",\"emotion\":{"
-        << "\"neutral\":" << emotionWeights[0]
-        << ",\"joy\":" << emotionWeights[1]
-        << ",\"anger\":" << emotionWeights[2]
-        << ",\"sadness\":" << emotionWeights[3]
-        << ",\"fear\":" << emotionWeights[4]
-        << ",\"surprise\":" << emotionWeights[5]
-        << "},\"samples\":[";
+    std::string out;
+    out.reserve(512u + std::min<size_t>(frame.Samples.size(), 2048u) * 9u);
+    out += "{\"sampleRateHz\":";
+    out += std::to_string(frame.SampleRateHz);
+    out += ",\"channelCount\":";
+    out += std::to_string(frame.ChannelCount);
+    out += ",\"emotion\":{";
+    for (size_t i = 0u; i < kEmotionChannelCount; ++i)
+    {
+        if (i > 0u)
+            out += ',';
+        out += '"';
+        out += EmotionChannelToString(static_cast<Audio2EmotionChannel>(i));
+        out += "\":";
+        const float w = std::isfinite(emotionWeights[i]) ? Math::Clamp01(emotionWeights[i]) : 0.0f;
+        out += FormatFixedPlaces(w, 5);
+    }
+    out += "},\"samples\":[";
     const size_t limit = std::min<size_t>(frame.Samples.size(), 2048u);
     for (size_t i = 0u; i < limit; ++i)
     {
-        if (i > 0u) out << ",";
+        if (i > 0u)
+            out += ',';
         const float s = std::isfinite(frame.Samples[i]) ? std::clamp(frame.Samples[i], -1.0f, 1.0f) : 0.0f;
-        out << s;
+        out += FormatFixedPlaces(s, 5);
     }
-    out << "]}";
-    return out.str();
+    out += "]}";
+    return out;
 }
 
 std::string SerializeAudio2FaceRequestJson(const AudioPcmFrame& frame,
-                                         const Audio2EmotionWeights& emotion)
+                                           const Audio2EmotionWeights& emotion)
 {
-    return SerializeAudio2FaceRequestJson(frame, std::array<float, 6>{
-        emotion.Neutral, emotion.Joy, emotion.Anger,
-        emotion.Sadness, emotion.Fear, emotion.Surprise});
+    return SerializeAudio2FaceRequestJson(frame, emotion.ToArray());
 }
 
 std::string SerializeFacialPoseJson(const FacialPose& pose, float timestampSeconds)
 {
-    std::ostringstream out;
-    out << std::fixed << std::setprecision(5);
-    out << "{\"t\":" << timestampSeconds << ",\"blendshapes\":{";
+    std::string out;
+    out.reserve(1400u);
+    out += "{\"t\":";
+    out += FormatFixedPlaces(std::isfinite(timestampSeconds) ? timestampSeconds : 0.0f, 5);
+    out += ",\"blendshapes\":{";
     for (size_t i = 0u; i < FacialPose::kChannelCount; ++i)
     {
-        if (i > 0u) out << ",";
+        if (i > 0u)
+            out += ',';
         const auto ch = static_cast<FacialChannel>(i);
-        out << "\"" << Animation::FacialChannelToString(ch) << "\":"
-            << std::clamp(pose.Weights[i], 0.0f, 1.0f);
+        out += '"';
+        out += Animation::FacialChannelToString(ch);
+        out += "\":";
+        const float w = std::isfinite(pose.Weights[i]) ? Math::Clamp01(pose.Weights[i]) : 0.0f;
+        out += FormatFixedPlaces(w, 5);
     }
-    out << "}}";
-    return out.str();
+    out += "}}";
+    return out;
 }
 
 std::string SerializeFacialPoseStreamJson(std::span<const FacialPose> frames, float fps)
 {
     const float safeFps = (std::isfinite(fps) && fps > 0.0f) ? fps : 30.0f;
-    std::ostringstream out;
-    out << std::fixed << std::setprecision(4);
-    out << "{\"fps\":" << safeFps << ",\"frames\":[";
+    std::string out;
+    out.reserve(128u + frames.size() * 1400u);
+    out += "{\"fps\":";
+    out += FormatFixedPlaces(safeFps, 4);
+    out += ",\"channelCount\":";
+    out += std::to_string(FacialPose::kChannelCount);
+    out += ",\"frameCount\":";
+    out += std::to_string(frames.size());
+    out += ",\"frames\":[";
     for (size_t i = 0u; i < frames.size(); ++i)
     {
-        if (i > 0u) out << ",";
-        out << SerializeFacialPoseJson(frames[i], static_cast<float>(i) / safeFps);
+        if (i > 0u)
+            out += ',';
+        out += SerializeFacialPoseJson(frames[i], static_cast<float>(i) / safeFps);
     }
-    out << "]}";
-    return out.str();
+    out += "]}";
+    return out;
+}
+
+std::string SerializeFacialPoseStreamCsv(std::span<const FacialPose> frames, float fps)
+{
+    const float safeFps = (std::isfinite(fps) && fps > 0.0f) ? fps : 30.0f;
+    std::string out;
+    out.reserve(1024u + frames.size() * 440u);
+    out += "time";
+    for (size_t i = 0u; i < FacialPose::kChannelCount; ++i)
+    {
+        out += ',';
+        out += Animation::FacialChannelToString(static_cast<FacialChannel>(i));
+    }
+    out += '\n';
+
+    for (size_t f = 0u; f < frames.size(); ++f)
+    {
+        out += FormatFixedPlaces(static_cast<float>(f) / safeFps, 5);
+        for (size_t i = 0u; i < FacialPose::kChannelCount; ++i)
+        {
+            out += ',';
+            const float w = std::isfinite(frames[f].Weights[i]) ? Math::Clamp01(frames[f].Weights[i]) : 0.0f;
+            out += FormatFixedPlaces(w, 5);
+        }
+        out += '\n';
+    }
+    return out;
+}
+
+bool ExportFacialPoseStreamFile(const std::filesystem::path& outputPath,
+                                std::span<const FacialPose> frames,
+                                float fps,
+                                bool asCsv,
+                                std::string* outError)
+{
+    if (outputPath.empty())
+    {
+        if (outError) *outError = "Output path is empty";
+        return false;
+    }
+
+    std::error_code ec;
+    if (outputPath.has_parent_path())
+        std::filesystem::create_directories(outputPath.parent_path(), ec);
+
+    const std::string payload = asCsv
+        ? SerializeFacialPoseStreamCsv(frames, fps)
+        : SerializeFacialPoseStreamJson(frames, fps);
+
+    std::ofstream out(outputPath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open())
+    {
+        if (outError) *outError = "Could not open output file for writing";
+        return false;
+    }
+    out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    if (!out.good())
+    {
+        if (outError) *outError = "Failed while writing export file";
+        return false;
+    }
+    return true;
 }
 
 bool ParseAudio2FaceResponseJson(std::string_view json,

@@ -1,10 +1,10 @@
 {
   "name": "audio2face",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "displayName": "Audio2Face",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
-  "description": "Clean-room audio-driven 52-channel facial animation with formant viseme analysis, 6-axis emotion modulation, PGD blendshape solving, and live MorphTargetWeights driving.",
+  "description": "Clean-room audio-driven 52-channel facial animation with formant viseme analysis, 10-axis Audio2Emotion post-processing, Skin/Eyes/Tongue/Teeth controls, PGD blendshape solving, Scene View gizmos, and live MorphTargetWeights driving.",
   "enabledByDefault": true,
   "assets": "Assets/",
   "modules": [
