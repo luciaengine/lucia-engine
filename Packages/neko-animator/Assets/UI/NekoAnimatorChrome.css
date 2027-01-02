@@ -9,3 +9,104 @@
     background-position: center;
     background-image-tint: var(--menu-icon-coral);
 }
+.neko-action-btn {
+    flex-shrink: 0;
+    font-size: 12px;
+    background-color: transparent;
+}
+.neko-hidden {
+    display: none;
+}
+.neko-search-bar {
+    margin-bottom: 6px;
+}
+.neko-bone-list {
+    flex-direction: column;
+    gap: 2px;
+}
+.neko-bone-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    padding-right: 6px;
+    border-radius: 3px;
+}
+.neko-bone-row-selected {
+    background-color: var(--ui_color_bg_selected);
+}
+.neko-bone-btn {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    justify-content: flex-start;
+    font-size: 12px;
+    background-color: transparent;
+}
+.neko-bone-badges {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 4px;
+}
+.neko-badge-ik {
+    font-size: 12px;
+    color: var(--ui_color_accent_green);
+}
+.neko-badge-pin {
+    font-size: 12px;
+    color: var(--ui_color_accent_blue);
+}
+.neko-badge-spr {
+    font-size: 12px;
+    color: var(--ui_color_prefab);
+}
+.neko-badge-hlp {
+    font-size: 12px;
+    color: var(--ui_color_text_secondary);
+}
+.neko-badge-missed {
+    font-size: 12px;
+    color: var(--ui_color_error_text);
+}
+.neko-badge-reached {
+    font-size: 12px;
+    color: var(--ui_color_accent_green);
+}
+.neko-bone-depth-0 {
+    padding-left: 4px;
+}
+.neko-bone-depth-1 {
+    padding-left: 14px;
+}
+.neko-bone-depth-2 {
+    padding-left: 24px;
+}
+.neko-bone-depth-3 {
+    padding-left: 34px;
+}
+.neko-bone-depth-4 {
+    padding-left: 44px;
+}
+.neko-bone-depth-5 {
+    padding-left: 54px;
+}
+.neko-bone-depth-6 {
+    padding-left: 64px;
+}
+.neko-bone-depth-7 {
+    padding-left: 74px;
+}
+.neko-limb-subheader {
+    font-size: 12px;
+    color: var(--ui_color_text_bright);
+    margin-top: 6px;
+    margin-bottom: 2px;
+}
+.neko-button-wrap {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+}

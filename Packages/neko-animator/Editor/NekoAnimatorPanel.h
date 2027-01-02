@@ -38,11 +38,16 @@ class NekoAnimatorPanel final : public Editor::AssetBoundDockPanel, public Edito
     void ClearDemoRig();
     void TogglePlayPause();
     void StepFrames(int delta);
+    void JumpFirstFrame();
+    void JumpLastFrame();
+    void JumpPrevKey();
+    void JumpNextKey();
     void AddKeyframe();
     void DeleteKeyframe();
     void SetStatus(const std::string& message);
     void RebuildControls();
     ECS::EntityHandle ResolveTargetEntity(ECS::World* world);
+    Components::NekoAnimator ReadEffectiveComponent();
     void ApplyParamEdit(const std::string& label,
                         const std::function<void(Components::NekoAnimator&)>& mutate,
                         bool commit);

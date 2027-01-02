@@ -27,12 +27,6 @@
     flex-shrink: 0;
     gap: 6px;
 }
-.neko-subtitle {
-    flex-shrink: 0;
-    color: var(--ui_color_text_secondary);
-    font-size: 12px;
-    white-space: normal;
-}
 .neko-status {
     flex-shrink: 0;
     color: var(--ui_color_accent_blue);
@@ -43,12 +37,7 @@
     flex-direction: row;
     flex-wrap: wrap;
     flex-shrink: 0;
-    gap: 6px;
-}
-.neko-action-btn {
-    flex-shrink: 0;
-    font-size: 12px;
-    background-color: transparent;
+    gap: 4px;
 }
 .neko-scroll-host {
     flex-direction: column;

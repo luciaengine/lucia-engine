@@ -29,7 +29,7 @@ class NekoAnimatorEnginePlugin final : public Plugins::IEnginePlugin
     const Plugins::PluginDescriptor& GetDescriptor() const override
     {
         static const Plugins::PluginDescriptor descriptor{
-            "neko-animator", "Neko Animator", "0.2.0", true};
+            "neko-animator", "Neko Animator", "0.3.0", true};
         return descriptor;
     }
 
@@ -41,6 +41,14 @@ class NekoAnimatorEnginePlugin final : public Plugins::IEnginePlugin
         const Components::NekoAnimator defaults{};
         ECS::ComponentFactory::RegisterDefaultBytes(
             ECS::GetComponentTypeId<Components::NekoAnimator>(), &defaults, sizeof(defaults), /*addable=*/true);
+
+        ECS::ComponentRegistry::RegisterComponent<Components::NekoAnimatorRuntimeBridge>("NekoAnimatorRuntimeBridge");
+        static_assert(std::is_trivially_copyable_v<Components::NekoAnimatorRuntimeBridge>,
+                      "NekoAnimatorRuntimeBridge requires a trivially copyable component");
+        const Components::NekoAnimatorRuntimeBridge bridgeDefaults{};
+        ECS::ComponentFactory::RegisterDefaultBytes(
+            ECS::GetComponentTypeId<Components::NekoAnimatorRuntimeBridge>(),
+            &bridgeDefaults, sizeof(bridgeDefaults), /*addable=*/false);
     }
 
     void RegisterSceneSchemas() override

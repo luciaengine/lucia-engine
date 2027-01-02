@@ -2,18 +2,22 @@
   <UIElement class="neko-header">
     <Label id="NekoTitle" class="neko-title" text="Neko Animator" />
     <UIElement class="neko-header-actions">
-      <Button id="NekoSpawnButton" class="small primary neko-action-btn" text="Spawn Demo Rig" tooltip="Spawn a live rigged character driven by Neko Animator" />
-      <Button id="NekoClearButton" class="small secondary neko-action-btn" text="Clear" tooltip="Remove the last spawned Neko Animator rig" />
+      <Button id="NekoSpawnButton" class="small secondary neko-action-btn" text="Spawn Rig" tooltip="Spawn an articulated humanoid rig driven by Neko Animator" />
+      <Button id="NekoClearButton" class="small secondary neko-action-btn" text="Clear" tooltip="Remove the active Neko Animator rig" />
     </UIElement>
   </UIElement>
-  <Label id="NekoSubtitle" class="neko-subtitle" text="Multi-keyframe pose timeline, analytical 2-bone limb IK, world-space pinning, breathing, and head-look." />
-  <Label id="NekoStatusLabel" class="neko-status" text="Spawn a demo rig or select an entity with NekoAnimator to edit keyframes and limb pins." />
+  <CollapsibleInfoCard id="NekoInfoCard" text="Pose timeline, analytical 2-bone limb IK, world-space spatial pins, per-bone joint limits, hand shapes, secondary-motion springs, helper twist bones, and 10 clip range action tools." />
+  <Label id="NekoStatusLabel" class="neko-status" text="Spawn a rig or select an entity with NekoAnimator to edit poses, pins, springs, and clips." />
   <UIElement class="neko-transport-row">
-    <Button id="NekoStepBackButton" class="small secondary neko-action-btn" text="Prev Frame" tooltip="Step timeline backward by one frame" />
+    <Button id="NekoFirstFrameButton" class="small secondary neko-action-btn" text="First" tooltip="Jump to first frame" />
+    <Button id="NekoPrevKeyButton" class="small secondary neko-action-btn" text="Prev Key" tooltip="Jump to previous keyframe" />
+    <Button id="NekoStepBackButton" class="small secondary neko-action-btn" text="Prev" tooltip="Step backward by one frame" />
     <Button id="NekoPlayPauseButton" class="small secondary neko-action-btn" text="Pause" tooltip="Play or pause timeline playback" />
-    <Button id="NekoStepFwdButton" class="small secondary neko-action-btn" text="Next Frame" tooltip="Step timeline forward by one frame" />
-    <Button id="NekoAddKeyButton" class="small secondary neko-action-btn" text="Add Key" tooltip="Insert or overwrite a pose keyframe at the current time" />
-    <Button id="NekoDeleteKeyButton" class="small secondary neko-action-btn" text="Delete Key" tooltip="Remove the keyframe nearest the current time" />
+    <Button id="NekoStepFwdButton" class="small secondary neko-action-btn" text="Next" tooltip="Step forward by one frame" />
+    <Button id="NekoNextKeyButton" class="small secondary neko-action-btn" text="Next Key" tooltip="Jump to next keyframe" />
+    <Button id="NekoLastFrameButton" class="small secondary neko-action-btn" text="Last" tooltip="Jump to last frame" />
+    <Button id="NekoAddKeyButton" class="small secondary neko-action-btn" text="Add Key" tooltip="Insert or overwrite a pose keyframe at the current frame" />
+    <Button id="NekoDeleteKeyButton" class="small secondary neko-action-btn" text="Delete Key" tooltip="Remove the keyframe nearest the current frame" />
   </UIElement>
   <UIElement class="neko-scroll-host">
     <ScrollView id="NekoScroll" class="inspector-scrollview">

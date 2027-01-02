@@ -1,10 +1,10 @@
 {
   "name": "neko-animator",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "displayName": "Neko Animator",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
-  "description": "Multi-keyframe pose timeline, analytical 2-bone limb IK, world-space pinning, cross-fading states, breathing, and head-look.",
+  "description": "Multi-keyframe humanoid animator with 2-bone limb IK, spatial pins, joint limits, hand shapes, springs, helper twist bones, 10 clip action tools, and BVH/JSON export.",
   "enabledByDefault": true,
   "assets": "Assets/",
   "modules": [

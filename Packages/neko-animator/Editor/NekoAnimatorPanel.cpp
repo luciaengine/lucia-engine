@@ -5,21 +5,17 @@
 #include "ECS/ECSTemplates.h"
 #include "Editor/Registries/EditorSceneCommands.h"
 #include "Inspectors/InspectorDragHelpers.h"
-#include "Inspectors/InspectorUIHelpers.h"
 #include "NekoAnimatorDemoRig.h"
-#include "Types/FormatNumber.h"
+#include "NekoAnimatorRuntimeBridge.h"
+#include "NekoAnimatorSections.h"
 #include "UI/Controls/Button.h"
-#include "UI/Controls/Dropdown.h"
-#include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
 #include "UndoRedo/IEditorCommand.h"
 
-#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
 
 namespace GameEngine::NekoAnimator
 {
@@ -110,7 +106,7 @@ struct NekoAnimatorPanel::SpawnCommand final : public Editor::IEditorCommand
         if (Alive.lock() && Panel)
         {
             Panel->m_SpawnedRoot = {};
-            Panel->SetStatus("Removed Neko Animator demo rig.");
+            Panel->SetStatus("Removed Neko Animator rig.");
         }
     }
 };
@@ -139,7 +135,7 @@ struct NekoAnimatorPanel::ClearCommand final : public Editor::IEditorCommand
         if (Alive.lock() && Panel)
         {
             Panel->m_SpawnedRoot = {};
-            Panel->SetStatus("Cleared Neko Animator demo rig.");
+            Panel->SetStatus("Cleared Neko Animator rig.");
         }
     }
 
@@ -153,7 +149,7 @@ struct NekoAnimatorPanel::ClearCommand final : public Editor::IEditorCommand
         if (Alive.lock() && Panel)
         {
             Panel->m_SpawnedRoot = Target;
-            Panel->SetStatus("Restored Neko Animator demo rig.");
+            Panel->SetStatus("Restored Neko Animator rig.");
         }
     }
 };
@@ -179,12 +175,20 @@ void NekoAnimatorPanel::OnLayoutBound()
         btn->SetOnClick([this](UIEvent&) { SpawnDemoRig(); });
     if (auto* btn = FindById<Button>("NekoClearButton"_sid).Get())
         btn->SetOnClick([this](UIEvent&) { ClearDemoRig(); });
+    if (auto* btn = FindById<Button>("NekoFirstFrameButton"_sid).Get())
+        btn->SetOnClick([this](UIEvent&) { JumpFirstFrame(); });
+    if (auto* btn = FindById<Button>("NekoPrevKeyButton"_sid).Get())
+        btn->SetOnClick([this](UIEvent&) { JumpPrevKey(); });
     if (auto* btn = FindById<Button>("NekoStepBackButton"_sid).Get())
         btn->SetOnClick([this](UIEvent&) { StepFrames(-1); });
     if (auto* btn = FindById<Button>("NekoPlayPauseButton"_sid).Get())
         btn->SetOnClick([this](UIEvent&) { TogglePlayPause(); });
     if (auto* btn = FindById<Button>("NekoStepFwdButton"_sid).Get())
         btn->SetOnClick([this](UIEvent&) { StepFrames(1); });
+    if (auto* btn = FindById<Button>("NekoNextKeyButton"_sid).Get())
+        btn->SetOnClick([this](UIEvent&) { JumpNextKey(); });
+    if (auto* btn = FindById<Button>("NekoLastFrameButton"_sid).Get())
+        btn->SetOnClick([this](UIEvent&) { JumpLastFrame(); });
     if (auto* btn = FindById<Button>("NekoAddKeyButton"_sid).Get())
         btn->SetOnClick([this](UIEvent&) { AddKeyframe(); });
     if (auto* btn = FindById<Button>("NekoDeleteKeyButton"_sid).Get())
@@ -216,6 +220,23 @@ ECS::EntityHandle NekoAnimatorPanel::ResolveTargetEntity(ECS::World* world)
             found = e;
     });
     return found;
+}
+
+Comp NekoAnimatorPanel::ReadEffectiveComponent()
+{
+    if (ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld())
+    {
+        const ECS::EntityHandle entity = ResolveTargetEntity(world);
+        if (entity.IsValid())
+        {
+            if (const Comp* c = world->GetComponent<Comp>(entity))
+            {
+                m_Draft = *c;
+                return *c;
+            }
+        }
+    }
+    return m_Draft;
 }
 
 void NekoAnimatorPanel::ApplyParamEdit(const std::string& label,
@@ -300,7 +321,7 @@ void NekoAnimatorPanel::ClearDemoRig()
 
 void NekoAnimatorPanel::TogglePlayPause()
 {
-    const bool nextPlaying = !m_Draft.Playing;
+    const bool nextPlaying = !ReadEffectiveComponent().Playing;
     ApplyParamEdit("Toggle Neko Playback", [nextPlaying](Comp& c) { c.Playing = nextPlaying; }, true);
     if (auto* btn = FindById<Button>("NekoPlayPauseButton"_sid).Get())
         btn->SetText(nextPlaying ? "Pause" : "Play");
@@ -324,6 +345,62 @@ void NekoAnimatorPanel::StepFrames(int delta)
     if (auto* btn = FindById<Button>("NekoPlayPauseButton"_sid).Get())
         btn->SetText("Play");
     SetStatus(std::string("Stepped ") + (delta >= 0 ? "+" : "") + std::to_string(delta) + " frame(s).");
+}
+
+void NekoAnimatorPanel::JumpFirstFrame()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    const ECS::EntityHandle entity = ResolveTargetEntity(world);
+    if (!world || !entity.IsValid())
+        return;
+    ApplyParamEdit("Jump First Frame", [](Comp& c) { c.Playing = false; c.ScrubTimeSeconds = 0.0f; ++c.ScrubSerial; }, true);
+    if (const auto* api = ResolveNekoRuntimeApi(world, entity); api && api->JumpFirstFrame)
+        api->JumpFirstFrame(world->GetWorldId(), entity);
+    if (auto* btn = FindById<Button>("NekoPlayPauseButton"_sid).Get())
+        btn->SetText("Play");
+    SetStatus("Jumped to first frame.");
+}
+
+void NekoAnimatorPanel::JumpLastFrame()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    const ECS::EntityHandle entity = ResolveTargetEntity(world);
+    if (!world || !entity.IsValid())
+        return;
+    ApplyParamEdit("Jump Last Frame", [](Comp& c) { c.Playing = false; }, true);
+    if (const auto* api = ResolveNekoRuntimeApi(world, entity); api && api->JumpLastFrame)
+        api->JumpLastFrame(world->GetWorldId(), entity);
+    if (auto* btn = FindById<Button>("NekoPlayPauseButton"_sid).Get())
+        btn->SetText("Play");
+    SetStatus("Jumped to last frame.");
+}
+
+void NekoAnimatorPanel::JumpPrevKey()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    const ECS::EntityHandle entity = ResolveTargetEntity(world);
+    if (!world || !entity.IsValid())
+        return;
+    ApplyParamEdit("Jump Previous Key", [](Comp& c) { c.Playing = false; }, true);
+    if (const auto* api = ResolveNekoRuntimeApi(world, entity); api && api->JumpPrevKey)
+        api->JumpPrevKey(world->GetWorldId(), entity);
+    if (auto* btn = FindById<Button>("NekoPlayPauseButton"_sid).Get())
+        btn->SetText("Play");
+    SetStatus("Jumped to previous keyframe.");
+}
+
+void NekoAnimatorPanel::JumpNextKey()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    const ECS::EntityHandle entity = ResolveTargetEntity(world);
+    if (!world || !entity.IsValid())
+        return;
+    ApplyParamEdit("Jump Next Key", [](Comp& c) { c.Playing = false; }, true);
+    if (const auto* api = ResolveNekoRuntimeApi(world, entity); api && api->JumpNextKey)
+        api->JumpNextKey(world->GetWorldId(), entity);
+    if (auto* btn = FindById<Button>("NekoPlayPauseButton"_sid).Get())
+        btn->SetText("Play");
+    SetStatus("Jumped to next keyframe.");
 }
 
 void NekoAnimatorPanel::AddKeyframe()
@@ -354,106 +431,24 @@ void NekoAnimatorPanel::DeleteKeyframe()
 
 void NekoAnimatorPanel::RebuildControls()
 {
-    auto* host = FindById<UIElement>("NekoControlsHost"_sid).Get();
-    if (!host)
+    auto* hostEl = FindById<UIElement>("NekoControlsHost"_sid).Get();
+    if (!hostEl)
         return;
     InspectorDrag::FinalizeAndClearLabelDragState();
-    host->RemoveAllChildren();
+    hostEl->RemoveAllChildren();
 
-    auto makeFoldout = [&](const char* title) -> UIElement* {
-        auto fold = std::make_unique<Foldout>();
-        fold->SetTitle(title);
-        fold->AddClass("rp-foldout");
-        fold->AddClass("inspector-component-section");
-        fold->SetExpanded(true);
-        UIElement* body = fold->GetContentContainer();
-        host->AddChild(std::move(fold));
-        return body;
+    NekoSectionHost sectionHost;
+    sectionHost.SectionKeyPrefix = "NekoAnimatorPanel";
+    sectionHost.ResolveWorld = []() { return EngineCore::GetInstance().EnsurePrimaryWorld(); };
+    sectionHost.ResolveEntity = [this](ECS::World* world) { return ResolveTargetEntity(world); };
+    sectionHost.ReadComponent = [this]() { return ReadEffectiveComponent(); };
+    sectionHost.ApplyEdit = [this](const std::string& label, const std::function<void(Comp&)>& mutate, bool commit) {
+        ApplyParamEdit(label, mutate, commit);
     };
+    sectionHost.ReportStatus = [this](const std::string& msg) { SetStatus(msg); };
+    sectionHost.OnRigReplaced = [this](ECS::EntityHandle newRoot) { m_SpawnedRoot = newRoot; };
 
-    if (UIElement* body = makeFoldout("Timeline & State"))
-    {
-        const std::vector<Dropdown::Option> presets = {
-            {"0", "Idle"}, {"1", "Alert"}, {"2", "Wave"}, {"3", "Crouch"},
-        };
-        if (Dropdown* dd = InspectorUI::AddDropdownRow(
-                body, "State Preset", presets, static_cast<int>(m_Draft.StatePreset),
-                "Active pose state blended with timeline keyframes."))
-        {
-            dd->SetOnValueChanged([this](const std::string& val) {
-                int idx = 0;
-                try { idx = std::stoi(val); } catch (...) { idx = 0; }
-                const auto preset = static_cast<Components::NekoAnimatorStatePreset>(std::clamp(idx, 0, 3));
-                ApplyParamEdit("Change Neko State", [preset](Comp& c) { c.StatePreset = preset; }, true);
-            });
-        }
-
-        const auto scrubRow = InspectorDrag::AddFloatSliderRow(
-            body, "Scrub Time", 0.0f, 0.0f, 2.4f,
-            [this](float v) {
-                ApplyParamEdit("Scrub Timeline", [v](Comp& c) {
-                    c.ScrubTimeSeconds = v;
-                    ++c.ScrubSerial;
-                }, false);
-            },
-            [this](float v) {
-                ApplyParamEdit("Scrub Timeline", [v](Comp& c) {
-                    c.Playing = false;
-                    c.ScrubTimeSeconds = v;
-                    ++c.ScrubSerial;
-                }, true);
-                if (auto* btn = FindById<Button>("NekoPlayPauseButton"_sid).Get())
-                    btn->SetText("Play");
-            },
-            "Scrub timeline playback cursor.", "s");
-        InspectorDrag::SetupLabelDragSlider(scrubRow.Label, scrubRow.Slider, nullptr, nullptr, 0.0f);
-
-        auto addSlider = [&](const char* label, float initial, float minV, float maxV, float defV,
-                             const char* unit, const char* tip,
-                             std::function<void(Comp&, float)> setter) {
-            const auto row = InspectorDrag::AddFloatSliderRow(
-                body, label, initial, minV, maxV,
-                [this, label, setter](float v) {
-                    ApplyParamEdit(std::string("Change ") + label, [setter, v](Comp& c) { setter(c, v); }, false);
-                },
-                [this, label, setter](float v) {
-                    ApplyParamEdit(std::string("Change ") + label, [setter, v](Comp& c) { setter(c, v); }, true);
-                },
-                tip, unit);
-            InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, defV);
-        };
-
-        addSlider("Breathing Amp", m_Draft.BreathingAmplitudeDegrees, 0.0f, 12.0f, 2.4f, "deg",
-                  "Chest breathing amplitude.", [](Comp& c, float v) { c.BreathingAmplitudeDegrees = v; });
-        addSlider("Breathing Rate", m_Draft.BreathingFrequencyHz, 0.0f, 1.5f, 0.30f, "Hz",
-                  "Chest breathing frequency.", [](Comp& c, float v) { c.BreathingFrequencyHz = v; });
-        addSlider("Head Yaw", m_Draft.HeadYawDegrees, -70.0f, 70.0f, 0.0f, "deg",
-                  "Procedural head-look yaw.", [](Comp& c, float v) { c.HeadYawDegrees = v; });
-        addSlider("Head Pitch", m_Draft.HeadPitchDegrees, -45.0f, 45.0f, 0.0f, "deg",
-                  "Procedural head-look pitch.", [](Comp& c, float v) { c.HeadPitchDegrees = v; });
-        addSlider("Spine Lean", m_Draft.SpineLeanDegrees, -30.0f, 30.0f, 0.0f, "deg",
-                  "Additive spine lean angle.", [](Comp& c, float v) { c.SpineLeanDegrees = v; });
-    }
-
-    if (UIElement* body = makeFoldout("Limb Pinning (2-Bone IK)"))
-    {
-        InspectorDrag::AddToggleRow(
-            body, "Pin Left Foot", m_Draft.PinLeftFoot,
-            [this](bool v) { ApplyParamEdit("Toggle Pin Left Foot", [v](Comp& c) { c.PinLeftFoot = v; }, true); },
-            "Anchor left foot in world space.");
-        InspectorDrag::AddToggleRow(
-            body, "Pin Right Foot", m_Draft.PinRightFoot,
-            [this](bool v) { ApplyParamEdit("Toggle Pin Right Foot", [v](Comp& c) { c.PinRightFoot = v; }, true); },
-            "Anchor right foot in world space.");
-        InspectorDrag::AddToggleRow(
-            body, "Pin Left Hand", m_Draft.PinLeftHand,
-            [this](bool v) { ApplyParamEdit("Toggle Pin Left Hand", [v](Comp& c) { c.PinLeftHand = v; }, true); },
-            "Anchor left hand in world space.");
-        InspectorDrag::AddToggleRow(
-            body, "Pin Right Hand", m_Draft.PinRightHand,
-            [this](bool v) { ApplyParamEdit("Toggle Pin Right Hand", [v](Comp& c) { c.PinRightHand = v; }, true); },
-            "Anchor right hand in world space.");
-    }
+    BuildNekoAnimatorSections(hostEl, sectionHost);
 }
 
 } // namespace GameEngine::NekoAnimator

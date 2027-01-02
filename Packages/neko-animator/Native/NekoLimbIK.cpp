@@ -21,6 +21,12 @@ bool IsFiniteVec(const Vector3& v)
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
+bool IsFiniteQuat(const Quaternion& q)
+{
+    const glm::quat& g = q.GetGLM();
+    return std::isfinite(g.w) && std::isfinite(g.x) && std::isfinite(g.y) && std::isfinite(g.z);
+}
+
 Quaternion FromTo(const Vector3& fromRaw, const Vector3& toRaw)
 {
     const Vector3 from = fromRaw.NormalizeOrZero();
@@ -126,6 +132,19 @@ void NekoLimbPinController::Reset()
     m_Limbs = {};
 }
 
+void NekoLimbPinController::SetIkEnabled(NekoLimbId limb, bool enabled)
+{
+    const std::size_t idx = static_cast<std::size_t>(limb);
+    if (idx >= m_Limbs.size())
+        return;
+    m_Limbs[idx].IkEnabled = enabled;
+    if (!enabled)
+    {
+        m_Limbs[idx].Missed = false;
+        m_Limbs[idx].LastReachErrorMeters = 0.0f;
+    }
+}
+
 void NekoLimbPinController::SetPinRequested(NekoLimbId limb, bool pinned)
 {
     const std::size_t idx = static_cast<std::size_t>(limb);
@@ -133,14 +152,36 @@ void NekoLimbPinController::SetPinRequested(NekoLimbId limb, bool pinned)
         return;
     if (m_Limbs[idx].Pinned && !pinned)
     {
-        // Keep AnchorInitialized while BlendWeight decays smoothly to 0.
+        // Keep anchors initialized while BlendWeight decays smoothly to 0.
         m_Limbs[idx].Pinned = false;
     }
     else if (!m_Limbs[idx].Pinned && pinned)
     {
         m_Limbs[idx].Pinned = true;
         m_Limbs[idx].AnchorInitialized = false;
+        m_Limbs[idx].RotationAnchorInitialized = false;
     }
+}
+
+void NekoLimbPinController::SetLockRotation(NekoLimbId limb, bool lockRotation)
+{
+    const std::size_t idx = static_cast<std::size_t>(limb);
+    if (idx >= m_Limbs.size())
+        return;
+    if (m_Limbs[idx].LockRotation != lockRotation)
+    {
+        m_Limbs[idx].LockRotation = lockRotation;
+        if (lockRotation)
+            m_Limbs[idx].RotationAnchorInitialized = false;
+    }
+}
+
+void NekoLimbPinController::SetEaseFrames(NekoLimbId limb, int easeFrames)
+{
+    const std::size_t idx = static_cast<std::size_t>(limb);
+    if (idx >= m_Limbs.size())
+        return;
+    m_Limbs[idx].EaseFrames = std::clamp(easeFrames, 0, 60);
 }
 
 void NekoLimbPinController::SetPinAnchor(NekoLimbId limb, const Vector3& worldAnchor)
@@ -152,12 +193,44 @@ void NekoLimbPinController::SetPinAnchor(NekoLimbId limb, const Vector3& worldAn
     m_Limbs[idx].AnchorInitialized = true;
 }
 
+void NekoLimbPinController::SetPinRotationAnchor(NekoLimbId limb, const Quaternion& worldRotAnchor)
+{
+    const std::size_t idx = static_cast<std::size_t>(limb);
+    if (idx >= m_Limbs.size() || !IsFiniteQuat(worldRotAnchor))
+        return;
+    m_Limbs[idx].WorldRotationAnchor = worldRotAnchor.Normalized();
+    m_Limbs[idx].RotationAnchorInitialized = true;
+}
+
 void NekoLimbPinController::ClearPinAnchor(NekoLimbId limb)
 {
     const std::size_t idx = static_cast<std::size_t>(limb);
     if (idx >= m_Limbs.size())
         return;
     m_Limbs[idx].AnchorInitialized = false;
+    m_Limbs[idx].RotationAnchorInitialized = false;
+}
+
+void NekoLimbPinController::RemovePin(NekoLimbId limb)
+{
+    const std::size_t idx = static_cast<std::size_t>(limb);
+    if (idx >= m_Limbs.size())
+        return;
+    m_Limbs[idx].Pinned = false;
+    m_Limbs[idx].AnchorInitialized = false;
+    m_Limbs[idx].RotationAnchorInitialized = false;
+    m_Limbs[idx].BlendWeight = 0.0f;
+    m_Limbs[idx].Missed = false;
+    m_Limbs[idx].LastReachErrorMeters = 0.0f;
+}
+
+void NekoLimbPinController::SetLimbMissed(NekoLimbId limb, bool missed, float reachErrorMeters)
+{
+    const std::size_t idx = static_cast<std::size_t>(limb);
+    if (idx >= m_Limbs.size())
+        return;
+    m_Limbs[idx].Missed = missed;
+    m_Limbs[idx].LastReachErrorMeters = std::isfinite(reachErrorMeters) ? std::max(0.0f, reachErrorMeters) : 0.0f;
 }
 
 void NekoLimbPinController::Update(float deltaSeconds,
@@ -181,6 +254,58 @@ void NekoLimbPinController::Update(float deltaSeconds,
         {
             s.BlendWeight = 0.0f;
             s.AnchorInitialized = false;
+            s.RotationAnchorInitialized = false;
+            s.Missed = false;
+            s.LastReachErrorMeters = 0.0f;
+        }
+    }
+}
+
+void NekoLimbPinController::UpdateWithRotations(float deltaSeconds,
+                                                float fps,
+                                                float fallbackBlendRateHz,
+                                                const std::array<Vector3, 4>& currentEndEffectorsWorld,
+                                                const std::array<Quaternion, 4>& currentEndRotationsWorld)
+{
+    const float dt = (std::isfinite(deltaSeconds) && deltaSeconds > 0.0f) ? deltaSeconds : 0.0f;
+    const float safeFps = (std::isfinite(fps) && fps >= 1.0f) ? fps : 30.0f;
+    const float fallbackRate = (std::isfinite(fallbackBlendRateHz) && fallbackBlendRateHz > 0.1f)
+                                   ? fallbackBlendRateHz
+                                   : 12.0f;
+
+    for (std::size_t i = 0; i < m_Limbs.size(); ++i)
+    {
+        NekoLimbPinState& s = m_Limbs[i];
+        if (s.Pinned && !s.AnchorInitialized && IsFiniteVec(currentEndEffectorsWorld[i]))
+        {
+            s.WorldAnchor = currentEndEffectorsWorld[i];
+            s.AnchorInitialized = true;
+        }
+        if (s.Pinned && s.LockRotation && !s.RotationAnchorInitialized && IsFiniteQuat(currentEndRotationsWorld[i]))
+        {
+            s.WorldRotationAnchor = currentEndRotationsWorld[i].Normalized();
+            s.RotationAnchorInitialized = true;
+        }
+
+        const float targetWeight = s.Pinned ? 1.0f : 0.0f;
+        if (s.EaseFrames <= 0)
+        {
+            s.BlendWeight = targetWeight;
+        }
+        else
+        {
+            const float easeRate = std::max(0.25f, safeFps / static_cast<float>(s.EaseFrames));
+            const float effectiveRate = std::max(easeRate, fallbackRate * 0.25f);
+            s.BlendWeight = Math::MoveTowards(s.BlendWeight, targetWeight, effectiveRate * dt);
+        }
+
+        if (!s.Pinned && s.BlendWeight <= 1e-4f)
+        {
+            s.BlendWeight = 0.0f;
+            s.AnchorInitialized = false;
+            s.RotationAnchorInitialized = false;
+            s.Missed = false;
+            s.LastReachErrorMeters = 0.0f;
         }
     }
 }
@@ -201,6 +326,9 @@ bool NekoLimbPinController::ResolveTarget(NekoLimbId limb,
     if (idx >= m_Limbs.size())
         return false;
     const NekoLimbPinState& s = m_Limbs[idx];
+    if (!s.IkEnabled)
+        return false;
+
     const bool hasOffset = IsFiniteVec(offsetWorld) && offsetWorld.LengthSquared() > 1e-6f;
     if (s.BlendWeight > 1e-4f && s.AnchorInitialized)
     {
@@ -215,6 +343,21 @@ bool NekoLimbPinController::ResolveTarget(NekoLimbId limb,
         return true;
     }
     return false;
+}
+
+bool NekoLimbPinController::ResolveRotationTarget(NekoLimbId limb,
+                                                  Quaternion& outTargetWorldRot,
+                                                  float& outWeight) const
+{
+    const std::size_t idx = static_cast<std::size_t>(limb);
+    if (idx >= m_Limbs.size())
+        return false;
+    const NekoLimbPinState& s = m_Limbs[idx];
+    if (!s.IkEnabled || !s.LockRotation || !s.RotationAnchorInitialized || s.BlendWeight <= 1e-4f)
+        return false;
+    outTargetWorldRot = s.WorldRotationAnchor;
+    outWeight = s.BlendWeight;
+    return true;
 }
 
 } // namespace GameEngine::NekoAnimator

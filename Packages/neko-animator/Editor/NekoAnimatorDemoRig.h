@@ -2,6 +2,8 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h"
+#include "Components/Hierarchy.h"
+#include "Components/HierarchyQueries.h"
 #include "Components/Name.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
@@ -9,6 +11,7 @@
 #include "ECS/World.h"
 #include "Editor/Registries/EditorSceneCommands.h"
 #include "Engine/Rendering/ModelEntityFactory.h"
+#include "NekoAnimator.h"
 #include "NekoAnimatorComponent.h"
 
 #include <nlohmann/json.hpp>
@@ -54,9 +57,9 @@ class MinimalGlbBuilder
         const std::array<float, 3> offset =
             (parent < 0)
                 ? pos
-                : std::array<float, 3>{x - m_Centers[parent][0],
-                                       y - m_Centers[parent][1],
-                                       z - m_Centers[parent][2]};
+                : std::array<float, 3>{x - m_Centers[static_cast<std::size_t>(parent)][0],
+                                       y - m_Centers[static_cast<std::size_t>(parent)][1],
+                                       z - m_Centers[static_cast<std::size_t>(parent)][2]};
         m_Centers.push_back(pos);
         m_InverseBind.push_back({1.0f, 0.0f, 0.0f, 0.0f,
                                  0.0f, 1.0f, 0.0f, 0.0f,
@@ -64,7 +67,7 @@ class MinimalGlbBuilder
                                  -x, -y, -z, 1.0f});
         m_Model["nodes"].push_back({{"name", name}, {"translation", {offset[0], offset[1], offset[2]}}});
         if (parent >= 0)
-            m_Model["nodes"][parent]["children"].push_back(idx);
+            m_Model["nodes"][static_cast<std::size_t>(parent)]["children"].push_back(idx);
         m_Model["skins"][0]["joints"].push_back(idx);
         return idx;
     }
@@ -171,6 +174,78 @@ class MinimalGlbBuilder
         m_Model["scenes"][0]["nodes"].push_back(nodeIdx);
     }
 
+    void AddBoxPart(const std::string& name, int joint, int material,
+                    float cx, float cy, float cz, float hx, float hy, float hz)
+    {
+        struct Face { std::array<float, 3> N; std::array<std::array<float, 3>, 4> C; };
+        const std::array<Face, 6> faces = {{
+            {{0, 0, 1},  {{{cx - hx, cy - hy, cz + hz}, {cx + hx, cy - hy, cz + hz}, {cx + hx, cy + hy, cz + hz}, {cx - hx, cy + hy, cz + hz}}}},
+            {{0, 0, -1}, {{{cx + hx, cy - hy, cz - hz}, {cx - hx, cy - hy, cz - hz}, {cx - hx, cy + hy, cz - hz}, {cx + hx, cy + hy, cz - hz}}}},
+            {{1, 0, 0},  {{{cx + hx, cy - hy, cz + hz}, {cx + hx, cy - hy, cz - hz}, {cx + hx, cy + hy, cz - hz}, {cx + hx, cy + hy, cz + hz}}}},
+            {{-1, 0, 0}, {{{cx - hx, cy - hy, cz - hz}, {cx - hx, cy - hy, cz + hz}, {cx - hx, cy + hy, cz + hz}, {cx - hx, cy + hy, cz - hz}}}},
+            {{0, 1, 0},  {{{cx - hx, cy + hy, cz + hz}, {cx + hx, cy + hy, cz + hz}, {cx + hx, cy + hy, cz - hz}, {cx - hx, cy + hy, cz - hz}}}},
+            {{0, -1, 0}, {{{cx - hx, cy - hy, cz - hz}, {cx + hx, cy - hy, cz - hz}, {cx + hx, cy - hy, cz + hz}, {cx - hx, cy - hy, cz + hz}}}},
+        }};
+
+        std::vector<std::array<float, 3>> positions;
+        std::vector<std::array<float, 3>> normals;
+        std::vector<std::array<float, 2>> uvs;
+        std::vector<std::uint8_t> joints;
+        std::vector<std::array<float, 4>> weights;
+        std::vector<std::uint16_t> indices;
+
+        for (std::size_t f = 0; f < faces.size(); ++f)
+        {
+            const auto base = static_cast<std::uint16_t>(f * 4u);
+            constexpr std::array<std::array<float, 2>, 4> kQuadUvs = {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+            for (int v = 0; v < 4; ++v)
+            {
+                positions.push_back(faces[f].C[static_cast<std::size_t>(v)]);
+                normals.push_back(faces[f].N);
+                uvs.push_back(kQuadUvs[static_cast<std::size_t>(v)]);
+                joints.push_back(static_cast<std::uint8_t>(joint));
+                joints.push_back(0u);
+                joints.push_back(0u);
+                joints.push_back(0u);
+                weights.push_back({1.0f, 0.0f, 0.0f, 0.0f});
+            }
+            indices.push_back(base);
+            indices.push_back(static_cast<std::uint16_t>(base + 1u));
+            indices.push_back(static_cast<std::uint16_t>(base + 2u));
+            indices.push_back(base);
+            indices.push_back(static_cast<std::uint16_t>(base + 2u));
+            indices.push_back(static_cast<std::uint16_t>(base + 3u));
+        }
+
+        const int posAcc = PushBuffer(positions, "VEC3", 5126);
+        SetVec3Bounds(posAcc, positions);
+        const int normAcc = PushBuffer(normals, "VEC3", 5126);
+        const int uvAcc = PushBuffer(uvs, "VEC2", 5126);
+        const int jAcc = PushBuffer(joints, "VEC4", 5121, 4u);
+        const int wAcc = PushBuffer(weights, "VEC4", 5126);
+        const int idxAcc = PushBuffer(indices, "SCALAR", 5123);
+
+        const std::size_t meshIdx = m_Model["meshes"].size();
+        m_Model["meshes"].push_back({
+            {"name", name},
+            {"primitives", {{
+                {"attributes", {
+                    {"POSITION", posAcc},
+                    {"NORMAL", normAcc},
+                    {"TEXCOORD_0", uvAcc},
+                    {"JOINTS_0", jAcc},
+                    {"WEIGHTS_0", wAcc},
+                }},
+                {"indices", idxAcc},
+                {"material", material},
+            }}},
+        });
+
+        const std::size_t nodeIdx = m_Model["nodes"].size();
+        m_Model["nodes"].push_back({{"name", name}, {"mesh", meshIdx}, {"skin", 0}});
+        m_Model["scenes"][0]["nodes"].push_back(nodeIdx);
+    }
+
     std::vector<std::uint8_t> FinishGlb()
     {
         m_Model["skins"][0]["skeleton"] = 0;
@@ -244,12 +319,12 @@ class MinimalGlbBuilder
         {
             for (int c = 0; c < 3; ++c)
             {
-                lo[c] = std::min(lo[c], p[c]);
-                hi[c] = std::max(hi[c], p[c]);
+                lo[static_cast<std::size_t>(c)] = std::min(lo[static_cast<std::size_t>(c)], p[static_cast<std::size_t>(c)]);
+                hi[static_cast<std::size_t>(c)] = std::max(hi[static_cast<std::size_t>(c)], p[static_cast<std::size_t>(c)]);
             }
         }
-        m_Model["accessors"][accIdx]["min"] = {lo[0], lo[1], lo[2]};
-        m_Model["accessors"][accIdx]["max"] = {hi[0], hi[1], hi[2]};
+        m_Model["accessors"][static_cast<std::size_t>(accIdx)]["min"] = {lo[0], lo[1], lo[2]};
+        m_Model["accessors"][static_cast<std::size_t>(accIdx)]["max"] = {hi[0], hi[1], hi[2]};
     }
 
     nlohmann::json m_Model;
@@ -258,7 +333,10 @@ class MinimalGlbBuilder
     std::vector<std::array<float, 16>> m_InverseBind;
 };
 
-inline std::vector<std::uint8_t> BuildNekoHumanoidGlb(std::uint32_t& outBones, std::uint32_t& outParts)
+inline std::vector<std::uint8_t> BuildNekoCharacterGlb(Components::NekoCharacterPreset preset,
+                                                       Components::NekoPropPreset prop,
+                                                       std::uint32_t& outBones,
+                                                       std::uint32_t& outParts)
 {
     MinimalGlbBuilder b;
     const int hips = b.AddJoint("Hips", -1, 0.0f, 0.96f, 0.0f);
@@ -288,34 +366,88 @@ inline std::vector<std::uint8_t> BuildNekoHumanoidGlb(std::uint32_t& outBones, s
     const int rFoot = b.AddJoint("RightFoot", rLowerLeg, -0.10f, 0.06f, 0.0f);
     const int rToes = b.AddJoint("RightToes", rFoot, -0.10f, 0.02f, 0.11f);
 
-    const int matBody = b.AddMaterial("NekoCoral", 0.72f, 0.34f, 0.31f, 0.55f, 0.08f);
-    const int matSlate = b.AddMaterial("NekoSlate", 0.16f, 0.18f, 0.24f, 0.48f, 0.20f);
-    const int matPin = b.AddMaterial("NekoPinGold", 0.92f, 0.76f, 0.36f, 0.28f, 0.35f);
+    int matPrimary = 0;
+    int matSecondary = 0;
+    int matAccent = 0;
+    float headScaleX = 1.0f;
+    float headScaleY = 1.0f;
+    float headScaleZ = 1.0f;
+    float torsoScale = 1.0f;
 
-    b.AddEllipsoidPart("PelvisMesh", hips, matSlate, 0.0f, 0.96f, 0.0f, 0.155f, 0.09f, 0.105f);
-    b.AddEllipsoidPart("SpineMesh", spine, matBody, 0.0f, 1.12f, 0.0f, 0.135f, 0.12f, 0.095f);
-    b.AddEllipsoidPart("ChestMesh", chest, matBody, 0.0f, 1.32f, 0.0f, 0.175f, 0.155f, 0.118f);
-    b.AddEllipsoidPart("NeckMesh", neck, matSlate, 0.0f, 1.53f, 0.0f, 0.052f, 0.07f, 0.052f);
-    b.AddEllipsoidPart("HeadMesh", head, matBody, 0.0f, 1.67f, 0.0f, 0.112f, 0.126f, 0.115f);
-    b.AddEllipsoidPart("VisorMesh", head, matPin, 0.0f, 1.68f, 0.098f, 0.076f, 0.028f, 0.032f);
+    switch (preset)
+    {
+    case Components::NekoCharacterPreset::Mannequin:
+        matPrimary = b.AddMaterial("NekoCoral", 0.72f, 0.34f, 0.31f, 0.55f, 0.08f);
+        matSecondary = b.AddMaterial("NekoSlate", 0.16f, 0.18f, 0.24f, 0.48f, 0.20f);
+        matAccent = b.AddMaterial("NekoPinGold", 0.92f, 0.76f, 0.36f, 0.28f, 0.35f);
+        break;
+    case Components::NekoCharacterPreset::Ninja:
+        matPrimary = b.AddMaterial("NinjaGarb", 0.11f, 0.13f, 0.19f, 0.62f, 0.12f);
+        matSecondary = b.AddMaterial("NinjaArmor", 0.20f, 0.22f, 0.28f, 0.38f, 0.42f);
+        matAccent = b.AddMaterial("NinjaCrimson", 0.78f, 0.14f, 0.18f, 0.45f, 0.10f);
+        torsoScale = 0.94f;
+        break;
+    case Components::NekoCharacterPreset::Pumpkin:
+        matPrimary = b.AddMaterial("PumpkinGourd", 0.88f, 0.40f, 0.08f, 0.52f, 0.05f);
+        matSecondary = b.AddMaterial("PumpkinVest", 0.22f, 0.17f, 0.14f, 0.68f, 0.06f);
+        matAccent = b.AddMaterial("PumpkinStem", 0.20f, 0.52f, 0.22f, 0.58f, 0.05f);
+        headScaleX = 1.65f;
+        headScaleY = 1.38f;
+        headScaleZ = 1.65f;
+        torsoScale = 1.08f;
+        break;
+    }
 
-    b.AddEllipsoidPart("LeftUpperArmMesh", lUpperArm, matBody, 0.32f, 1.46f, 0.0f, 0.148f, 0.055f, 0.055f);
-    b.AddEllipsoidPart("LeftLowerArmMesh", lLowerArm, matSlate, 0.595f, 1.46f, 0.0f, 0.138f, 0.046f, 0.046f);
-    b.AddEllipsoidPart("LeftHandMesh", lHand, matPin, 0.78f, 1.46f, 0.0f, 0.062f, 0.034f, 0.044f);
+    b.AddEllipsoidPart("PelvisMesh", hips, matSecondary, 0.0f, 0.96f, 0.0f, 0.155f * torsoScale, 0.09f, 0.105f * torsoScale);
+    b.AddEllipsoidPart("SpineMesh", spine, matPrimary, 0.0f, 1.12f, 0.0f, 0.135f * torsoScale, 0.12f, 0.095f * torsoScale);
+    b.AddEllipsoidPart("ChestMesh", chest, matPrimary, 0.0f, 1.32f, 0.0f, 0.175f * torsoScale, 0.155f, 0.118f * torsoScale);
+    b.AddEllipsoidPart("NeckMesh", neck, matSecondary, 0.0f, 1.53f, 0.0f, 0.052f, 0.07f, 0.052f);
+    b.AddEllipsoidPart("HeadMesh", head, matPrimary, 0.0f, 1.68f, 0.0f,
+                       0.112f * headScaleX, 0.126f * headScaleY, 0.115f * headScaleZ);
 
-    b.AddEllipsoidPart("RightUpperArmMesh", rUpperArm, matBody, -0.32f, 1.46f, 0.0f, 0.148f, 0.055f, 0.055f);
-    b.AddEllipsoidPart("RightLowerArmMesh", rLowerArm, matSlate, -0.595f, 1.46f, 0.0f, 0.138f, 0.046f, 0.046f);
-    b.AddEllipsoidPart("RightHandMesh", rHand, matPin, -0.78f, 1.46f, 0.0f, 0.062f, 0.034f, 0.044f);
+    if (preset == Components::NekoCharacterPreset::Pumpkin)
+    {
+        b.AddEllipsoidPart("PumpkinStemMesh", head, matAccent, 0.0f, 1.86f, 0.0f, 0.036f, 0.055f, 0.036f);
+        b.AddEllipsoidPart("PumpkinLeftEye", head, matSecondary, 0.055f, 1.70f, 0.165f, 0.028f, 0.024f, 0.024f);
+        b.AddEllipsoidPart("PumpkinRightEye", head, matSecondary, -0.055f, 1.70f, 0.165f, 0.028f, 0.024f, 0.024f);
+    }
+    else if (preset == Components::NekoCharacterPreset::Ninja)
+    {
+        b.AddEllipsoidPart("HeadbandMesh", head, matAccent, 0.0f, 1.73f, 0.0f, 0.118f, 0.025f, 0.120f);
+        b.AddEllipsoidPart("WaistSashMesh", hips, matAccent, 0.0f, 0.99f, 0.0f, 0.160f, 0.032f, 0.115f);
+    }
+    else
+    {
+        b.AddEllipsoidPart("VisorMesh", head, matAccent, 0.0f, 1.68f, 0.098f, 0.076f, 0.028f, 0.032f);
+    }
 
-    b.AddEllipsoidPart("LeftUpperLegMesh", lUpperLeg, matBody, 0.10f, 0.735f, 0.0f, 0.075f, 0.238f, 0.078f);
-    b.AddEllipsoidPart("LeftLowerLegMesh", lLowerLeg, matSlate, 0.10f, 0.285f, 0.0f, 0.060f, 0.228f, 0.065f);
-    b.AddEllipsoidPart("LeftFootMesh", lFoot, matPin, 0.10f, 0.055f, 0.05f, 0.060f, 0.050f, 0.112f);
-    b.AddEllipsoidPart("LeftToesMesh", lToes, matSlate, 0.10f, 0.030f, 0.135f, 0.050f, 0.024f, 0.046f);
+    b.AddEllipsoidPart("LeftUpperArmMesh", lUpperArm, matPrimary, 0.32f, 1.46f, 0.0f, 0.148f, 0.055f, 0.055f);
+    b.AddEllipsoidPart("LeftLowerArmMesh", lLowerArm, matSecondary, 0.595f, 1.46f, 0.0f, 0.138f, 0.046f, 0.046f);
+    b.AddEllipsoidPart("LeftHandMesh", lHand, matAccent, 0.78f, 1.46f, 0.0f, 0.062f, 0.034f, 0.044f);
 
-    b.AddEllipsoidPart("RightUpperLegMesh", rUpperLeg, matBody, -0.10f, 0.735f, 0.0f, 0.075f, 0.238f, 0.078f);
-    b.AddEllipsoidPart("RightLowerLegMesh", rLowerLeg, matSlate, -0.10f, 0.285f, 0.0f, 0.060f, 0.228f, 0.065f);
-    b.AddEllipsoidPart("RightFootMesh", rFoot, matPin, -0.10f, 0.055f, 0.05f, 0.060f, 0.050f, 0.112f);
-    b.AddEllipsoidPart("RightToesMesh", rToes, matSlate, -0.10f, 0.030f, 0.135f, 0.050f, 0.024f, 0.046f);
+    b.AddEllipsoidPart("RightUpperArmMesh", rUpperArm, matPrimary, -0.32f, 1.46f, 0.0f, 0.148f, 0.055f, 0.055f);
+    b.AddEllipsoidPart("RightLowerArmMesh", rLowerArm, matSecondary, -0.595f, 1.46f, 0.0f, 0.138f, 0.046f, 0.046f);
+    b.AddEllipsoidPart("RightHandMesh", rHand, matAccent, -0.78f, 1.46f, 0.0f, 0.062f, 0.034f, 0.044f);
+
+    b.AddEllipsoidPart("LeftUpperLegMesh", lUpperLeg, matPrimary, 0.10f, 0.735f, 0.0f, 0.075f, 0.238f, 0.078f);
+    b.AddEllipsoidPart("LeftLowerLegMesh", lLowerLeg, matSecondary, 0.10f, 0.285f, 0.0f, 0.060f, 0.228f, 0.065f);
+    b.AddEllipsoidPart("LeftFootMesh", lFoot, matAccent, 0.10f, 0.055f, 0.05f, 0.060f, 0.050f, 0.112f);
+    b.AddEllipsoidPart("LeftToesMesh", lToes, matSecondary, 0.10f, 0.030f, 0.135f, 0.050f, 0.024f, 0.046f);
+
+    b.AddEllipsoidPart("RightUpperLegMesh", rUpperLeg, matPrimary, -0.10f, 0.735f, 0.0f, 0.075f, 0.238f, 0.078f);
+    b.AddEllipsoidPart("RightLowerLegMesh", rLowerLeg, matSecondary, -0.10f, 0.285f, 0.0f, 0.060f, 0.228f, 0.065f);
+    b.AddEllipsoidPart("RightFootMesh", rFoot, matAccent, -0.10f, 0.055f, 0.05f, 0.060f, 0.050f, 0.112f);
+    b.AddEllipsoidPart("RightToesMesh", rToes, matSecondary, -0.10f, 0.030f, 0.135f, 0.050f, 0.024f, 0.046f);
+
+    if (prop == Components::NekoPropPreset::Sword)
+    {
+        const int matBlade = b.AddMaterial("SwordSteel", 0.80f, 0.84f, 0.90f, 0.18f, 0.92f);
+        const int matGuard = b.AddMaterial("SwordGuard", 0.84f, 0.66f, 0.24f, 0.28f, 0.75f);
+        const int matGrip = b.AddMaterial("SwordGrip", 0.18f, 0.12f, 0.10f, 0.75f, 0.05f);
+        b.AddBoxPart("SwordGripMesh", rHand, matGrip, -0.78f, 1.46f, 0.02f, 0.018f, 0.018f, 0.11f);
+        b.AddBoxPart("SwordGuardMesh", rHand, matGuard, -0.78f, 1.46f, 0.14f, 0.085f, 0.016f, 0.016f);
+        b.AddBoxPart("SwordBladeMesh", rHand, matBlade, -0.78f, 1.46f, 0.56f, 0.024f, 0.008f, 0.42f);
+    }
 
     outBones = b.JointCount();
     outParts = b.MeshCount();
@@ -326,7 +458,8 @@ inline std::vector<std::uint8_t> BuildNekoHumanoidGlb(std::uint32_t& outBones, s
 
 inline NekoDemoSpawnReport SpawnNekoDemoEntity(ECS::World& world,
                                                const Components::Transform& rootTransform = {},
-                                               const Components::NekoAnimator& initialComp = {})
+                                               const Components::NekoAnimator& initialComp = {},
+                                               ECS::EntityHandle parentEntity = {})
 {
     NekoDemoSpawnReport report;
     auto* rs = EngineCore::GetInstance().GetRenderServices();
@@ -336,10 +469,14 @@ inline NekoDemoSpawnReport SpawnNekoDemoEntity(ECS::World& world,
         return report;
     }
 
-    const std::vector<std::uint8_t> glbBytes = Detail::BuildNekoHumanoidGlb(report.BoneCount, report.PartCount);
+    const std::vector<std::uint8_t> glbBytes = Detail::BuildNekoCharacterGlb(
+        initialComp.CharacterPreset, initialComp.PropPreset, report.BoneCount, report.PartCount);
     auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::string fileName =
+        std::string("neko_") + NekoCharacterPresetName(initialComp.CharacterPreset) + "_" +
+        NekoPropPresetName(initialComp.PropPreset) + ".glb";
     const std::filesystem::path glbPath =
-        am.GetAssetRoot() / "AnimationDemos" / "NekoAnimator" / "neko_demo_rig.glb";
+        am.GetAssetRoot() / "AnimationDemos" / "NekoAnimator" / fileName;
 
     std::error_code ec;
     std::filesystem::create_directories(glbPath.parent_path(), ec);
@@ -364,26 +501,54 @@ inline NekoDemoSpawnReport SpawnNekoDemoEntity(ECS::World& world,
     opts.SpawnImportedLights = false;
     opts.SpawnImportedHelperNodes = false;
 
+    const std::string rigName =
+        std::string("Neko Animator (") + NekoCharacterPresetName(initialComp.CharacterPreset) + ")";
     const Engine::Renderer::ModelEntityResult spawned =
         Engine::Renderer::ModelEntityFactory::CreateFromModel(
-            *rs, world, *model, modelGuid, "Neko Animator Rig", opts);
+            *rs, world, *model, modelGuid, rigName, opts);
     if (!spawned.IsValid())
     {
         report.Message = "ModelEntityFactory returned an invalid entity.";
         return report;
     }
 
-    world.AddComponentImmediate(spawned.rootEntity, Components::MakeName("Neko Animator Rig"));
+    world.AddComponentImmediate(spawned.rootEntity, Components::MakeName(rigName));
     world.AddComponentImmediate(spawned.rootEntity, rootTransform);
     world.AddComponentImmediate(spawned.rootEntity, initialComp);
+    if (parentEntity.IsValid() && world.IsValid(parentEntity))
+        world.AddComponentImmediate(spawned.rootEntity, Components::Parent{parentEntity});
 
     Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(&world);
     Editor::EditorSceneCommands::Get().SelectEntity(spawned.rootEntity);
 
     report.RootEntity = spawned.rootEntity;
-    report.Message = "Spawned Neko Animator rig (" + std::to_string(report.BoneCount) +
+    report.Message = "Spawned " + rigName + " (" + std::to_string(report.BoneCount) +
                      " bones, " + std::to_string(report.PartCount) + " segments).";
     return report;
+}
+
+inline NekoDemoSpawnReport SwitchNekoCharacterRig(ECS::World& world,
+                                                  ECS::EntityHandle existingRoot,
+                                                  Components::NekoCharacterPreset character,
+                                                  Components::NekoPropPreset prop)
+{
+    Components::Transform savedXf{};
+    Components::NekoAnimator savedComp{};
+    ECS::EntityHandle savedParent{};
+
+    if (existingRoot.IsValid() && world.IsValid(existingRoot))
+    {
+        if (const auto* xf = world.GetComponent<Components::Transform>(existingRoot))
+            savedXf = *xf;
+        if (const auto* c = world.GetComponent<Components::NekoAnimator>(existingRoot))
+            savedComp = *c;
+        if (const auto* p = world.GetComponent<Components::Parent>(existingRoot))
+            savedParent = p->Entity;
+        Components::DestroySubtree(world, existingRoot);
+    }
+    savedComp.CharacterPreset = character;
+    savedComp.PropPreset = prop;
+    return SpawnNekoDemoEntity(world, savedXf, savedComp, savedParent);
 }
 
 } // namespace GameEngine::NekoAnimator
