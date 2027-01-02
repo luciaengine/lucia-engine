@@ -17,7 +17,7 @@
     <Label id="AjianClockLabel" class="ajian-clock" text="0.00 / 4.00 s" />
   </UIElement>
   <UIElement class="ajian-library-bar">
-    <SearchFieldWithFilter id="AjianLibrarySearch" class="panel-search-bar ajian-search-field" fieldid="AjianLibrarySearchInput" placeholder="Search 35 motions and skills" />
+    <SearchFieldWithFilter id="AjianLibrarySearch" class="ajian-search-field" fieldid="AjianLibrarySearchInput" placeholder="Search 35 motions and skills" />
     <Label id="AjianLibraryCount" class="ajian-meta" text="35 motions" />
   </UIElement>
   <UIElement class="ajian-scroll-host">

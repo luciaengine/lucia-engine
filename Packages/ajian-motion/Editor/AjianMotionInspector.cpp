@@ -21,6 +21,7 @@
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/ScrollView.h"
 #include "UI/Controls/SearchFieldWithFilter.h"
 #include "UI/Controls/TextField.h"
 #include "UndoRedo/UndoRedoService.h"
@@ -83,6 +84,13 @@ Foldout* AddSection(UIElement* parent, std::string_view key, std::string_view ti
     raw->SetTitle(std::string(title));
     raw->AddClass("rp-foldout");
     raw->AddClass("inspector-component-section");
+    if (key == "library") raw->SetIconClass("ajian-sec-icon-library");
+    else if (key == "playback") raw->SetIconClass("ajian-sec-icon-playback");
+    else if (key == "locomotion") raw->SetIconClass("ajian-sec-icon-stride");
+    else if (key == "gesture") raw->SetIconClass("ajian-sec-icon-gestures");
+    else if (key == "sparse") raw->SetIconClass("ajian-sec-icon-sparse");
+    else if (key == "stage") raw->SetIconClass("ajian-sec-icon-stage");
+    else if (key == "export") raw->SetIconClass("ajian-sec-icon-io");
     if (UIElement* titleEl = InspectorDrag::FindChildByClass(raw->GetHeader(), "foldout-title"))
         titleEl->AddClass("inspector-component-section-title");
     raw->SetExpanded(expanded);
@@ -420,7 +428,7 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
         UIElement* body = sec->GetContentContainer();
         auto search = std::make_unique<SearchFieldWithFilter>();
         SearchFieldWithFilter* searchRaw = search.get();
-        searchRaw->AddClass("panel-search-bar");
+        searchRaw->AddClass("ajian-inspector-search");
         searchRaw->SetPlaceholder("Search 35 motions and skills");
         std::vector<Dropdown::Option> catOpts;
         catOpts.push_back({"all", "All Categories"});
@@ -433,10 +441,13 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
             body, "Library Matches", nullptr,
             std::to_string(GetAjianSkillLibrary().size()) + " motions", nullptr);
 
+        auto listScroll = std::make_unique<ScrollView>();
+        listScroll->AddClass("ajian-inspector-scroll");
         auto listHost = std::make_unique<UIElement>();
         listHost->AddClass("ajian-inspector-list");
         UIElement* listRaw = listHost.get();
-        body->AddChild(std::move(listHost));
+        listScroll->AddContent(std::move(listHost));
+        body->AddChild(std::move(listScroll));
 
         auto rebuildList = [ctx, state, listRaw, refresh]() {
             if (!listRaw)

@@ -801,6 +801,13 @@ void AjianMotionPanel::RebuildControls()
         fold->SetTitle(title);
         fold->AddClass("rp-foldout");
         fold->AddClass("inspector-component-section");
+        if (key == "library") fold->SetIconClass("ajian-sec-icon-library");
+        else if (key == "playback") fold->SetIconClass("ajian-sec-icon-playback");
+        else if (key == "stride") fold->SetIconClass("ajian-sec-icon-stride");
+        else if (key == "gestures") fold->SetIconClass("ajian-sec-icon-gestures");
+        else if (key == "sparse") fold->SetIconClass("ajian-sec-icon-sparse");
+        else if (key == "stage") fold->SetIconClass("ajian-sec-icon-stage");
+        else if (key == "io") fold->SetIconClass("ajian-sec-icon-io");
         if (UIElement* titleEl = InspectorDrag::FindChildByClass(fold->GetHeader(), "foldout-title"))
             titleEl->AddClass("inspector-component-section-title");
         const bool expanded = m_SectionExpanded.contains(key) ? m_SectionExpanded[key] : true;
@@ -831,10 +838,13 @@ void AjianMotionPanel::RebuildControls()
     // 1. Motion & Skills65 Library
     if (UIElement* body = makeFoldout("library", "Motion & Skills Library"))
     {
+        auto listScroll = std::make_unique<ScrollView>();
+        listScroll->AddClass("ajian-motion-scroll");
         auto listContainer = std::make_unique<UIElement>();
         listContainer->AddClass("ajian-motion-list");
         m_MotionListHost = listContainer.get();
-        body->AddChild(std::move(listContainer));
+        listScroll->AddContent(std::move(listContainer));
+        body->AddChild(std::move(listScroll));
         PopulateMotionList();
 
         InspectorUI::AddActionRowButtons(

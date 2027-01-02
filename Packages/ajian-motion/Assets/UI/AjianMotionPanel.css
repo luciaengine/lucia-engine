@@ -63,8 +63,10 @@
     gap: 8px;
 }
 .ajian-search-field {
+    height: 24px;
     flex-grow: 1;
-    min-width: 0;
+    flex-shrink: 1;
+    min-width: 120px;
 }
 .ajian-meta {
     flex-shrink: 0;
@@ -85,20 +87,24 @@
     padding-right: 6px;
     gap: 4px;
 }
-.ajian-motion-list {
-    flex-direction: column;
-    gap: 3px;
-    max-height: 220px;
-    overflow-y: auto;
-    padding: 4px;
+.ajian-motion-scroll {
+    height: 200px;
+    flex-shrink: 0;
     border-width: 1px;
     border-color: var(--ui_color_border_subtle);
     border-radius: var(--ui_radius_sm);
     background-color: var(--ui_color_bg_field);
 }
+.ajian-motion-list {
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px;
+}
 .ajian-motion-item {
     justify-content: flex-start;
     align-self: stretch;
+    flex-shrink: 0;
+    min-height: 24px;
     font-size: 12px;
     padding: 4px 8px;
     background-color: transparent;

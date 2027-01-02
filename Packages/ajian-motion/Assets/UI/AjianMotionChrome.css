@@ -9,23 +9,60 @@
     background-position: center;
     background-image-tint: var(--menu-icon-teal);
 }
-.ajian-inspector-list {
-    flex-direction: column;
-    gap: 3px;
-    max-height: 180px;
-    overflow-y: auto;
-    padding: 4px;
+.ajian-inspector-search {
+    height: 24px;
+    flex-shrink: 0;
+    margin-bottom: 4px;
+}
+.ajian-inspector-scroll {
+    height: 200px;
+    flex-shrink: 0;
     border-width: 1px;
     border-color: var(--ui_color_border_subtle);
     border-radius: var(--ui_radius_sm);
     background-color: var(--ui_color_bg_field);
 }
+.ajian-inspector-list {
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px;
+}
 .ajian-inspector-item {
     justify-content: flex-start;
     align-self: stretch;
+    flex-shrink: 0;
+    min-height: 24px;
     font-size: 12px;
     padding: 4px 8px;
     background-color: transparent;
+}
+.ajian-sec-icon-library {
+    background-image: url("editor:Icons/list.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.ajian-sec-icon-playback {
+    background-image: url("editor:Icons/film.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.ajian-sec-icon-stride {
+    background-image: url("editor:Icons/GizmoSpline.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.ajian-sec-icon-gestures {
+    background-image: url("editor:Icons/hand.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.ajian-sec-icon-sparse {
+    background-image: url("editor:Icons/bone_icon.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.ajian-sec-icon-stage {
+    background-image: url("editor:Icons/eye.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.ajian-sec-icon-io {
+    background-image: url("editor:Icons/save.svg");
+    background-image-tint: var(--menu-icon-teal);
 }
 .ajian-inspector-item:hover {
     background-color: var(--ui_color_bg_item_hover);
