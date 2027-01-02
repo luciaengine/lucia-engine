@@ -1,20 +1,20 @@
 <UIElement class="km-root">
   <UIElement class="km-header">
     <UIElement class="km-title-group">
-      <UIElement class="kimodo-motion-tab-icon km-header-icon" />
       <Label id="KmTitle" class="km-title" text="Kimodo Motion" />
     </UIElement>
     <UIElement class="km-header-actions">
-      <Button id="KmSpawnHumanoidButton" class="small primary km-action-btn" text="Spawn Demo Humanoid" tooltip="Spawn an articulated humanoid driven by the live Kimodo Motion solver and SkeletonStore." />
+      <Button id="KmSpawnHumanoidButton" class="small secondary km-action-btn" text="Spawn Demo Humanoid" tooltip="Spawn an articulated humanoid driven by the live Kimodo Motion solver and SkeletonStore." />
       <Button id="KmSpawnAllFiveButton" class="small secondary km-action-btn" text="Spawn All 5 Animation Demos" tooltip="Spawn a showcase stage with five articulated humanoids running AjianMotion, NekoAnimator, CrayonHumans, KimodoMotion, and Audio2Face side by side." />
     </UIElement>
   </UIElement>
-  <Label id="KmSubtitle" class="km-subtitle" text="Two-stage clean-room kinematic motion synthesis: root trajectory planning followed by constraint-conditioned full-body articulation for SOMA (77/30-joint) and G1 (34-joint) rigs." />
-  <Label id="KmStatusLabel" class="km-status" text="Ready. Edit parameters or click Generate to synthesize a clip." />
+  <CollapsibleInfoCard id="KmInfoCard" text="Clean-room local two-stage kinematic synthesis (Stage 1 root trajectory planning, Stage 2 constraint-conditioned full-body articulation) runs out of the box for SOMA-77, SOMA-30 Core, and G1-34 skeletons. Switch Model Version to Remote PyTorch Server and configure External Endpoint to delegate to a user-run diffusion server. SMPL-X, Llama-3, and neural checkpoints are never bundled." />
+  <Label id="KmStatusLabel" class="km-status" text="Ready. Select an example, author constraints, or click Generate." />
   <UIElement class="km-toolbar-row">
-    <Button id="KmGenerateButton" class="small secondary km-action-btn" text="Generate" tooltip="Synthesize Stage 1 trajectory and Stage 2 body motion." />
+    <Button id="KmPrevFrameButton" class="small secondary km-action-btn" text="Prev Frame" tooltip="Step backward one frame on the motion timeline." />
     <Button id="KmPlayButton" class="small secondary km-action-btn" text="Play / Pause" tooltip="Toggle live preview playback on the active Kimodo entity." />
-    <Button id="KmExportBvhButton" class="small secondary km-action-btn" text="Export BVH" tooltip="Export the synthesized motion clip as a BVH file under Assets/Exports/KimodoMotion/." />
+    <Button id="KmNextFrameButton" class="small secondary km-action-btn" text="Next Frame" tooltip="Step forward one frame on the motion timeline." />
+    <Button id="KmGenerateButton" class="small secondary km-action-btn" text="Generate" tooltip="Synthesize Stage 1 trajectory and Stage 2 full-body motion." />
     <Button id="KmResetButton" class="small secondary km-action-btn" text="Reset Defaults" tooltip="Restore default Kimodo Motion parameters." />
   </UIElement>
   <UIElement class="km-scroll-host">

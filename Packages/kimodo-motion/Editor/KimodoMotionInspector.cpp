@@ -2,8 +2,8 @@
 
 #include "KimodoBridge.h"
 #include "KimodoConstraintSolver.h"
-#include "KimodoDemoSpawner.h"
 #include "KimodoMotionComponent.h"
+#include "KimodoMotionSections.h"
 
 #include "Assets/AssetManager.h"
 #include "Core/Engine.h"
@@ -12,24 +12,14 @@
 #include "ECS/WorldTemplateImplementations.inl"
 #include "EditorChangeNotifications.h"
 #include "InspectorRegistry.h"
-#include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
-#include "Types/FormatNumber.h"
-#include "UI/Controls/Dropdown.h"
-#include "UI/Controls/Foldout.h"
-#include "UI/Controls/Label.h"
-#include "UI/Controls/TextField.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <functional>
-#include <map>
 #include <memory>
 #include <string>
-#include <string_view>
-#include <vector>
 
 namespace GameEngine::KimodoMotion
 {
@@ -40,35 +30,20 @@ using Comp = Components::KimodoMotion;
 using History = Editor::UndoRedoService;
 using Snapshot = History::SnapshotTarget::Snapshot;
 
-bool& SectionExpanded(std::string_view key, bool expandedByDefault)
-{
-    static std::map<std::string, bool, std::less<>> s_Flags;
-    if (auto it = s_Flags.find(key); it != s_Flags.end())
-        return it->second;
-    return s_Flags.emplace(std::string(key), expandedByDefault).first->second;
-}
-
-Foldout* AddSection(UIElement* parent, std::string_view key, std::string_view title, bool expandedByDefault)
-{
-    if (!parent)
-        return nullptr;
-    bool& expanded = SectionExpanded("KimodoMotion/" + std::string(key), expandedByDefault);
-    auto section = std::make_unique<Foldout>();
-    Foldout* raw = section.get();
-    raw->SetTitle(std::string(title));
-    raw->AddClass("rp-foldout");
-    raw->AddClass("inspector-component-section");
-    if (UIElement* titleEl = InspectorDrag::FindChildByClass(raw->GetHeader(), "foldout-title"))
-        titleEl->AddClass("inspector-component-section-title");
-    raw->SetExpanded(expanded);
-    raw->SetOnExpandedChanged([&expanded](Foldout&, bool nowExpanded) { expanded = nowExpanded; });
-    parent->AddChild(std::move(section));
-    return raw;
-}
+constexpr const char* kInfoCardText =
+    "Clean-room local two-stage kinematic synthesis (Stage 1 root trajectory planning, Stage 2 constraint-conditioned "
+    "full-body articulation) runs out of the box for SOMA-77, SOMA-30 Core, and G1-34 skeletons. Switch Model Version "
+    "to Remote PyTorch Server and configure External Endpoint to delegate to a user-run inference server. "
+    "SMPL-X, Llama-3, and neural checkpoints are never bundled.";
 
 ECS::World* ResolveWorld(const InspectorContext& ctx)
 {
     return ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+}
+
+std::filesystem::path GetKimodoExportDir()
+{
+    return EngineCore::GetInstance().GetAssetManager().GetAssetRoot() / "Exports" / "KimodoMotion";
 }
 
 struct EditTarget
@@ -85,9 +60,11 @@ struct EditTarget
 
     static bool Capture(const EditTarget& target, Snapshot& bytes)
     {
-        if (!target.IsValid()) return false;
+        if (!target.IsValid())
+            return false;
         const Comp* comp = target.World->GetComponent<Comp>(target.Entity);
-        if (!comp) return false;
+        if (!comp)
+            return false;
         bytes.resize(sizeof(Comp));
         std::memcpy(bytes.data(), comp, sizeof(Comp));
         return true;
@@ -95,7 +72,8 @@ struct EditTarget
 
     static bool Restore(const EditTarget& target, const Snapshot& bytes)
     {
-        if (!target.IsValid() || bytes.size() != sizeof(Comp)) return false;
+        if (!target.IsValid() || bytes.size() != sizeof(Comp))
+            return false;
         Comp restored{};
         std::memcpy(&restored, bytes.data(), sizeof(Comp));
         target.World->AddComponentImmediate(target.Entity, restored);
@@ -111,114 +89,6 @@ struct EditTarget
     }
 };
 
-void ApplyEdit(const InspectorContext& ctx,
-               const std::string& label,
-               const std::function<void(Comp&)>& mutate,
-               const std::function<void()>& refresh)
-{
-    ECS::World* world = ResolveWorld(ctx);
-    if (!world || !ctx.Entity.IsValid() || !world->IsValid(ctx.Entity))
-        return;
-    const Comp* existing = world->GetComponent<Comp>(ctx.Entity);
-    if (!existing)
-        return;
-
-    auto write = [&]() {
-        Comp next = *existing;
-        mutate(next);
-        world->AddComponentImmediate(ctx.Entity, next);
-    };
-
-    if (!ctx.Undo)
-    {
-        write();
-        if (ctx.ChangeNotifications)
-            ctx.ChangeNotifications->NotifyComponentCommit<Comp>(world, ctx.Entity);
-        if (refresh) refresh();
-        return;
-    }
-
-    EditTarget target{world, ctx.Entity, ctx.ChangeNotifications, refresh};
-    auto edit = ctx.Undo->BeginInteractiveEdit(
-        label,
-        History::SnapshotTarget(target, EditTarget::Capture, EditTarget::Restore, EditTarget::Notify));
-    if (!edit)
-    {
-        write();
-        EditTarget::Notify(target, Editor::EditChangeKind::Commit);
-        return;
-    }
-    write();
-    edit.Commit();
-}
-
-void AddFloatSlider(UIElement* parent,
-                    const InspectorContext& ctx,
-                    const std::string& label,
-                    float initial,
-                    float minVal,
-                    float maxVal,
-                    float defaultVal,
-                    const char* tooltip,
-                    const char* unit,
-                    std::function<void(Comp&, float)> setter,
-                    std::function<void()> refresh)
-{
-    auto edit = std::make_shared<History::InteractiveEdit>();
-    auto apply = [ctx, edit, label, setter, refresh](float value, bool commit) {
-        ECS::World* world = ResolveWorld(ctx);
-        if (!world || !ctx.Entity.IsValid() || !world->IsValid(ctx.Entity))
-            return;
-        auto writeVal = [world, entity = ctx.Entity, setter, value]() {
-            if (const Comp* cur = world->GetComponent<Comp>(entity))
-            {
-                Comp next = *cur;
-                setter(next, value);
-                world->AddComponentImmediate(entity, next);
-            }
-        };
-        if (!ctx.Undo)
-        {
-            writeVal();
-            if (ctx.ChangeNotifications)
-                ctx.ChangeNotifications->NotifyComponentChange<Comp>(
-                    world, ctx.Entity, commit ? Editor::EditChangeKind::Commit : Editor::EditChangeKind::Preview);
-            if (refresh) refresh();
-            return;
-        }
-        EditTarget target{world, ctx.Entity, ctx.ChangeNotifications, refresh};
-        if (!*edit)
-        {
-            *edit = ctx.Undo->BeginInteractiveEdit(
-                "Change " + label,
-                History::SnapshotTarget(target, EditTarget::Capture, EditTarget::Restore, EditTarget::Notify));
-        }
-        if (!*edit)
-        {
-            writeVal();
-            EditTarget::Notify(target, commit ? Editor::EditChangeKind::Commit : Editor::EditChangeKind::Preview);
-            return;
-        }
-        if (commit)
-        {
-            writeVal();
-            edit->Commit();
-            *edit = History::InteractiveEdit{};
-        }
-        else
-        {
-            edit->Preview([writeVal] { writeVal(); });
-        }
-    };
-
-    const auto row = InspectorDrag::AddFloatSliderRow(
-        parent, label, initial, minVal, maxVal,
-        [apply](float v) { apply(v, false); },
-        [apply](float v) { apply(v, true); },
-        tooltip, unit);
-    InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, defaultVal);
-}
-
 } // namespace
 
 void BuildKimodoMotionInspector(const InspectorContext& ctx)
@@ -229,192 +99,232 @@ void BuildKimodoMotionInspector(const InspectorContext& ctx)
     const Comp* compPtr = world->GetComponent<Comp>(ctx.Entity);
     if (!compPtr)
         return;
-    const Comp comp = *compPtr;
+    const Comp initialComp = *compPtr;
 
-    struct Readouts
-    {
-        Label* Intent = nullptr;
-        Label* Root = nullptr;
-        Label* Contacts = nullptr;
-        Label* ExportStatus = nullptr;
-    };
-    auto readouts = std::make_shared<Readouts>();
+    InspectorUI::AddInfoCard(ctx.Parent, kInfoCardText);
 
-    auto refresh = [ctx, readouts]() {
+    auto refs = std::make_shared<KimodoMotionDiagnosticsRefs>();
+    auto activeEdit = std::make_shared<History::InteractiveEdit>();
+    auto lastStatus = std::make_shared<std::string>("Ready");
+
+    auto refreshDiagnostics = [ctx, refs, lastStatus](const KimodoMotionClip* clipOverride = nullptr) {
         ECS::World* w = ResolveWorld(ctx);
         if (!w || !ctx.Entity.IsValid() || !w->IsValid(ctx.Entity))
             return;
         const Comp* cur = w->GetComponent<Comp>(ctx.Entity);
-        if (!cur) return;
-        const auto intent = static_cast<KimodoMotionIntent>(cur->ActiveIntent);
-        if (readouts->Intent)
-            readouts->Intent->SetText(KimodoMotionIntentToString(intent));
-        if (readouts->Root)
-        {
-            readouts->Root->SetText(
-                FormatFixed(cur->ActiveRootX, 2) + ", " +
-                FormatFixed(cur->ActiveRootY, 2) + ", " +
-                FormatFixed(cur->ActiveRootZ, 2) + " (" +
-                FormatFixed(cur->ActiveHeadingDeg, 1) + " deg)");
-        }
-        if (readouts->Contacts)
-        {
-            readouts->Contacts->SetText(
-                std::string(cur->LeftFootLocked ? "Locked" : "Swing") + " / " +
-                std::string(cur->RightFootLocked ? "Locked" : "Swing"));
-        }
+        if (!cur)
+            return;
+        UpdateKimodoDiagnosticsLabels(*cur, clipOverride, *refs, lastStatus.get());
     };
 
-    InspectorDrag::AddToggleRow(
-        ctx.Parent, "Enabled", comp.Enabled,
-        [ctx, refresh](bool v) { ApplyEdit(ctx, "Toggle Kimodo Motion", [v](Comp& c) { c.Enabled = v; }, refresh); },
-        "Enable or disable two-stage kinematic motion synthesis on this entity.");
+    auto applyEdit = [ctx, activeEdit, refreshDiagnostics](
+                         const std::string& undoLabel,
+                         std::function<void(Comp&)> mutate,
+                         bool commit,
+                         bool regenerate,
+                         bool rebuildUi) {
+        ECS::World* w = ResolveWorld(ctx);
+        if (!w || !ctx.Entity.IsValid() || !w->IsValid(ctx.Entity))
+            return;
 
-    const std::vector<Dropdown::Option> rigOptions = {
-        {"0", "SOMA (77 / 30 joints)"},
-        {"1", "G1 (34 joints)"},
-    };
-    if (Dropdown* dd = InspectorUI::AddDropdownRow(
-            ctx.Parent, "Skeleton", rigOptions, static_cast<int>(comp.SkeletonKind),
-            "Clean-room humanoid or robotic skeleton layout."))
-    {
-        dd->SetOnValueChanged([ctx, refresh](const std::string& val) {
-            const auto kind = (val == "1") ? KimodoSkeletonKind::G1 : KimodoSkeletonKind::Soma;
-            ApplyEdit(ctx, "Change Kimodo Skeleton", [kind](Comp& c) {
-                c.SkeletonKind = kind;
-                ++c.DirtyRevision;
-            }, refresh);
-        });
-    }
+        auto writeFn = [w, entity = ctx.Entity, mutate, regenerate]() {
+            if (const Comp* cur = w->GetComponent<Comp>(entity))
+            {
+                Comp next = *cur;
+                mutate(next);
+                if (regenerate)
+                    ++next.DirtyRevision;
+                w->AddComponentImmediate(entity, next);
+            }
+        };
 
-    InspectorDrag::AddToggleRow(
-        ctx.Parent, "SOMA Core 30", comp.Core30Only,
-        [ctx, refresh](bool v) {
-            ApplyEdit(ctx, "Toggle SOMA Core 30", [v](Comp& c) {
-                c.Core30Only = v;
-                ++c.DirtyRevision;
-            }, refresh);
-        },
-        "Use the 30-joint core SOMA hierarchy instead of the full 77-joint rig.");
-
-    if (TextField* promptField = InspectorUI::AddTextRow(
-            ctx.Parent, "Prompt", std::string(comp.GetPromptView()),
-            "Keywords: walk, run, turn, reach, wave, crouch, pick up, balance."))
-    {
-        promptField->SetOnValueChanged([ctx, refresh](const std::string& val) {
-            ApplyEdit(ctx, "Change Motion Prompt", [val](Comp& c) { c.SetPrompt(val); }, refresh);
-        });
-    }
-
-    if (Foldout* sec = AddSection(ctx.Parent, "trajectory", "Trajectory & Playback", true))
-    {
-        UIElement* body = sec->GetContentContainer();
-        InspectorDrag::AddToggleRow(
-            body, "Playing", comp.Playing,
-            [ctx, refresh](bool v) { ApplyEdit(ctx, "Toggle Playing", [v](Comp& c) { c.Playing = v; }, refresh); });
-        InspectorDrag::AddToggleRow(
-            body, "Looping", comp.Looping,
-            [ctx, refresh](bool v) { ApplyEdit(ctx, "Toggle Looping", [v](Comp& c) { c.Looping = v; }, refresh); });
-        InspectorDrag::AddToggleRow(
-            body, "Apply Root Motion", comp.ApplyRootMotion,
-            [ctx, refresh](bool v) { ApplyEdit(ctx, "Toggle Root Motion", [v](Comp& c) { c.ApplyRootMotion = v; }, refresh); });
-        InspectorDrag::AddToggleRow(
-            body, "Drive Child Rig", comp.DriveChildTransforms,
-            [ctx, refresh](bool v) { ApplyEdit(ctx, "Toggle Child Rig", [v](Comp& c) { c.DriveChildTransforms = v; }, refresh); });
-        AddFloatSlider(body, ctx, "Duration", comp.DurationSeconds, 0.5f, 12.0f, 4.0f,
-                       "Total clip duration in seconds.", "s",
-                       [](Comp& c, float v) { c.DurationSeconds = v; ++c.DirtyRevision; }, refresh);
-        AddFloatSlider(body, ctx, "Target Speed", comp.TargetSpeedMps, 0.0f, 5.0f, 1.35f,
-                       "Preferred locomotion speed along the Stage 1 trajectory.", "m/s",
-                       [](Comp& c, float v) { c.TargetSpeedMps = v; ++c.DirtyRevision; }, refresh);
-        AddFloatSlider(body, ctx, "Playback Speed", comp.PlaybackSpeed, 0.0f, 3.0f, 1.0f,
-                       "Playback rate multiplier.", "x",
-                       [](Comp& c, float v) { c.PlaybackSpeed = v; }, refresh);
-        AddFloatSlider(body, ctx, "Waypoint End X", comp.WaypointEndX, -8.0f, 8.0f, 0.0f,
-                       "Ground-plane X endpoint for Stage 1 trajectory.", "m",
-                       [](Comp& c, float v) { c.WaypointEndX = v; ++c.DirtyRevision; }, refresh);
-        AddFloatSlider(body, ctx, "Waypoint End Z", comp.WaypointEndZ, -8.0f, 8.0f, 2.4f,
-                       "Ground-plane Z endpoint for Stage 1 trajectory.", "m",
-                       [](Comp& c, float v) { c.WaypointEndZ = v; ++c.DirtyRevision; }, refresh);
-    }
-
-    if (Foldout* sec = AddSection(ctx.Parent, "constraints", "Constraints & Bridge", true))
-    {
-        UIElement* body = sec->GetContentContainer();
-        InspectorDrag::AddToggleRow(
-            body, "Foot Contact Lock", comp.FootLockEnabled,
-            [ctx, refresh](bool v) {
-                ApplyEdit(ctx, "Toggle Foot Lock", [v](Comp& c) { c.FootLockEnabled = v; ++c.DirtyRevision; }, refresh);
-            },
-            "Lock planted feet during stance phases using two-bone leg IK.");
-        InspectorDrag::AddToggleRow(
-            body, "Hand IK Target", comp.UseHandConstraint,
-            [ctx, refresh](bool v) {
-                ApplyEdit(ctx, "Toggle Hand Target", [v](Comp& c) { c.UseHandConstraint = v; ++c.DirtyRevision; }, refresh);
-            },
-            "Apply an analytical two-bone reach target to the right hand.");
-        AddFloatSlider(body, ctx, "Hand Target X", comp.HandTargetX, -1.5f, 1.5f, 0.35f, nullptr, "m",
-                       [](Comp& c, float v) { c.HandTargetX = v; ++c.DirtyRevision; }, refresh);
-        AddFloatSlider(body, ctx, "Hand Target Y", comp.HandTargetY, 0.2f, 2.2f, 1.28f, nullptr, "m",
-                       [](Comp& c, float v) { c.HandTargetY = v; ++c.DirtyRevision; }, refresh);
-        AddFloatSlider(body, ctx, "Hand Target Z", comp.HandTargetZ, -1.5f, 1.5f, 0.42f, nullptr, "m",
-                       [](Comp& c, float v) { c.HandTargetZ = v; ++c.DirtyRevision; }, refresh);
-        if (TextField* endpointField = InspectorUI::AddTextRow(
-                body, "External Endpoint", std::string(comp.GetEndpointView()),
-                "Optional user-run motion inference server URL. Leave empty for local clean-room synthesis."))
+        if (!ctx.Undo)
         {
-            endpointField->SetOnValueChanged([ctx, refresh](const std::string& val) {
-                ApplyEdit(ctx, "Change External Endpoint", [val](Comp& c) { c.SetEndpoint(val); }, refresh);
-            });
-        }
-    }
-
-    if (Foldout* sec = AddSection(ctx.Parent, "readout", "Live Solver Readout", true))
-    {
-        UIElement* body = sec->GetContentContainer();
-        readouts->Intent = InspectorUI::AddReadoutRow(body, "Intent", nullptr, "Walk", nullptr);
-        readouts->Root = InspectorUI::AddReadoutRow(body, "Root / Heading", nullptr, "0.00, 0.00, 0.00", nullptr);
-        readouts->Contacts = InspectorUI::AddReadoutRow(body, "Foot Contacts", nullptr, "Locked / Locked", nullptr);
-        readouts->ExportStatus = InspectorUI::AddReadoutRow(body, "Status", nullptr, "Ready", nullptr);
-        refresh();
-    }
-
-    InspectorUI::AddActionRowButtons(ctx.Parent, "kimodo-actions-row", {
-        {"Export BVH", "Write synthesized clip as BVH under Generated/KimodoMotion/.", [ctx, readouts] {
-            ECS::World* w = ResolveWorld(ctx);
-            if (!w || !ctx.Entity.IsValid() || !w->IsValid(ctx.Entity))
-                return;
-            KimodoMotionClip clip;
-            if (const Comp* c = w->GetComponent<Comp>(ctx.Entity))
+            writeFn();
+            if (ctx.ChangeNotifications)
             {
-                KimodoMotionRequest req;
-                req.SkeletonKind = c->SkeletonKind;
-                req.Core30Only = c->Core30Only;
-                req.Prompt = std::string(c->GetPromptView());
-                req.DurationSeconds = c->DurationSeconds;
-                req.TargetSpeedMps = c->TargetSpeedMps;
-                req.FootLockEnabled = c->FootLockEnabled;
-                clip = GenerateKimodoMotion(req);
+                ctx.ChangeNotifications->NotifyComponentChange<Comp>(
+                    w, ctx.Entity, commit ? Editor::EditChangeKind::Commit : Editor::EditChangeKind::Preview);
             }
-            std::string bvh;
-            if (!ExportKimodoMotionToBvh(clip, bvh))
-            {
-                if (readouts->ExportStatus) readouts->ExportStatus->SetText("Export failed");
-                return;
-            }
-            const std::filesystem::path outPath =
-                EngineCore::GetInstance().GetAssetManager().GetAssetRoot() / "Exports" / "KimodoMotion" / "kimodo_export.bvh";
-            std::error_code ec;
-            std::filesystem::create_directories(outPath.parent_path(), ec);
-            std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
-            out.write(bvh.data(), static_cast<std::streamsize>(bvh.size()));
-            if (readouts->ExportStatus)
-                readouts->ExportStatus->SetText(out.good() ? "Saved kimodo_export.bvh" : "Write failed");
-        }},
-        {"Reset Defaults", "Restore default Kimodo Motion parameters.", [ctx, refresh] {
-            ApplyEdit(ctx, "Reset Kimodo Motion Defaults", [](Comp& c) { c = Comp{}; }, refresh);
-            if (ctx.RequestInspectorRefresh)
+            refreshDiagnostics(nullptr);
+            if (commit && rebuildUi && ctx.RequestInspectorRefresh)
                 ctx.RequestInspectorRefresh();
+            return;
+        }
+
+        EditTarget target{w, ctx.Entity, ctx.ChangeNotifications, [refreshDiagnostics]() { refreshDiagnostics(nullptr); }};
+        if (!*activeEdit)
+        {
+            *activeEdit = ctx.Undo->BeginInteractiveEdit(
+                undoLabel,
+                History::SnapshotTarget(target, EditTarget::Capture, EditTarget::Restore, EditTarget::Notify));
+        }
+        if (!*activeEdit)
+        {
+            writeFn();
+            EditTarget::Notify(target, commit ? Editor::EditChangeKind::Commit : Editor::EditChangeKind::Preview);
+            if (commit && rebuildUi && ctx.RequestInspectorRefresh)
+                ctx.RequestInspectorRefresh();
+            return;
+        }
+
+        if (commit)
+        {
+            writeFn();
+            activeEdit->Commit();
+            *activeEdit = History::InteractiveEdit{};
+            if (rebuildUi && ctx.RequestInspectorRefresh)
+                ctx.RequestInspectorRefresh();
+        }
+        else
+        {
+            activeEdit->Preview(writeFn);
+        }
+    };
+
+    auto readComp = [ctx](Comp& outComp) -> bool {
+        ECS::World* w = ResolveWorld(ctx);
+        if (!w || !ctx.Entity.IsValid() || !w->IsValid(ctx.Entity))
+            return false;
+        if (const Comp* c = w->GetComponent<Comp>(ctx.Entity))
+        {
+            outComp = *c;
+            return true;
+        }
+        return false;
+    };
+
+    KimodoMotionUiCallbacks callbacks;
+    callbacks.Read = readComp;
+    callbacks.Edit = applyEdit;
+    callbacks.OnStatus = [lastStatus, refreshDiagnostics](const std::string& msg) {
+        *lastStatus = msg;
+        refreshDiagnostics(nullptr);
+    };
+    callbacks.OnGenerate = [readComp, applyEdit, lastStatus, refreshDiagnostics](const std::string& statusMessage) {
+        Comp cur{};
+        if (!readComp(cur))
+            return;
+        applyEdit("Generate Kimodo Motion", [](Comp& c) { ++c.DirtyRevision; }, true, true, false);
+        if (readComp(cur))
+        {
+            const KimodoMotionClip clip = GenerateKimodoMotion(BuildKimodoRequestFromComponent(cur));
+            *lastStatus = statusMessage;
+            refreshDiagnostics(&clip);
+        }
+    };
+    callbacks.OnExportBvh = [readComp, lastStatus, refreshDiagnostics]() {
+        Comp cur{};
+        if (!readComp(cur))
+            return;
+        const KimodoMotionClip clip = GenerateKimodoMotion(BuildKimodoRequestFromComponent(cur));
+        const std::filesystem::path outPath =
+            ResolveKimodoExportPath(GetKimodoExportDir(), cur.GetMotionIoNameView(), "kimodo_export", ".bvh");
+        std::string err;
+        if (SaveKimodoMotionFile(clip, outPath, KimodoMotionExportFormat::Bvh, cur.StandardTPoseBvh, &err))
+            *lastStatus = "Exported " + outPath.filename().string();
+        else
+            *lastStatus = err.empty() ? "BVH export failed" : err;
+        refreshDiagnostics(&clip);
+    };
+    callbacks.OnMotionIo = [readComp, applyEdit, lastStatus, refreshDiagnostics](bool isLoad) {
+        Comp cur{};
+        if (!readComp(cur))
+            return;
+        const char* ext = (cur.ExportFormat == KimodoMotionExportFormat::Json) ? ".json" : ".bvh";
+        const std::filesystem::path ioPath =
+            ResolveKimodoExportPath(GetKimodoExportDir(), cur.GetMotionIoNameView(), "kimodo_motion", ext);
+
+        if (!isLoad)
+        {
+            const KimodoMotionClip clip = GenerateKimodoMotion(BuildKimodoRequestFromComponent(cur));
+            std::string err;
+            if (SaveKimodoMotionFile(clip, ioPath, cur.ExportFormat, cur.StandardTPoseBvh, &err))
+                *lastStatus = "Saved " + ioPath.filename().string();
+            else
+                *lastStatus = err.empty() ? "Motion save failed" : err;
+            refreshDiagnostics(&clip);
+            return;
+        }
+
+        KimodoMotionClip loaded{};
+        std::string err;
+        if (!LoadKimodoMotionFile(ioPath, loaded, &err))
+        {
+            *lastStatus = err.empty() ? ("Could not load " + ioPath.filename().string()) : err;
+            refreshDiagnostics(nullptr);
+            return;
+        }
+
+        applyEdit("Load Kimodo Motion",
+                  [loaded](Comp& c) {
+                      c.SkeletonKind = loaded.SkeletonKind;
+                      c.Core30Only = loaded.Core30Only;
+                      c.DurationSeconds = std::clamp(loaded.DurationSeconds, 0.25f, 12.0f);
+                      c.ModelFps = std::clamp(loaded.Fps, 15.0f, 60.0f);
+                      c.Seed = loaded.Seed;
+                      c.RealRobotRotations = loaded.RealRobotRotations;
+                      c.PlaybackTime = 0.0f;
+                  },
+                  true, true, true);
+        *lastStatus = "Loaded " + ioPath.filename().string() + " (" + std::to_string(loaded.Frames.size()) + " frames)";
+        refreshDiagnostics(&loaded);
+    };
+    callbacks.OnConstraintsIo = [readComp, applyEdit, lastStatus, refreshDiagnostics](bool isLoad) {
+        Comp cur{};
+        if (!readComp(cur))
+            return;
+        const std::filesystem::path ioPath =
+            ResolveKimodoExportPath(GetKimodoExportDir(), cur.GetConstraintsIoNameView(), "kimodo_constraints", ".json");
+
+        std::string err;
+        if (!isLoad)
+        {
+            if (SaveKimodoConstraintsFile(cur, ioPath, &err))
+                *lastStatus = "Saved " + ioPath.filename().string();
+            else
+                *lastStatus = err.empty() ? "Constraint save failed" : err;
+            refreshDiagnostics(nullptr);
+            return;
+        }
+
+        Comp parsed = cur;
+        if (!LoadKimodoConstraintsFile(ioPath, parsed, &err))
+        {
+            *lastStatus = err.empty() ? ("Could not load " + ioPath.filename().string()) : err;
+            refreshDiagnostics(nullptr);
+            return;
+        }
+
+        applyEdit("Load Kimodo Constraints",
+                  [parsed](Comp& c) {
+                      c.GizmoSpace = parsed.GizmoSpace;
+                      c.DensePath = parsed.DensePath;
+                      c.ShowOnlyCurrentConstraint = parsed.ShowOnlyCurrentConstraint;
+                      c.WaypointEndX = parsed.WaypointEndX;
+                      c.WaypointEndZ = parsed.WaypointEndZ;
+                      c.UseHandConstraint = parsed.UseHandConstraint;
+                      c.HandTargetX = parsed.HandTargetX;
+                      c.HandTargetY = parsed.HandTargetY;
+                      c.HandTargetZ = parsed.HandTargetZ;
+                      c.ConstraintCount = parsed.ConstraintCount;
+                      c.ActiveConstraintIndex = parsed.ActiveConstraintIndex;
+                      c.DraftConstraint = parsed.DraftConstraint;
+                      for (uint32 i = 0u; i < kMaxKimodoConstraints; ++i)
+                          c.Constraints[i] = parsed.Constraints[i];
+                  },
+                  true, true, true);
+        *lastStatus = "Loaded " + std::to_string(parsed.ConstraintCount) + " constraints from " + ioPath.filename().string();
+        refreshDiagnostics(nullptr);
+    };
+
+    BuildKimodoMotionSections(ctx.Parent, "KimodoInspector", initialComp, callbacks, *refs);
+    refreshDiagnostics(nullptr);
+
+    InspectorUI::AddActionRowButtons(ctx.Parent, "km-inspector-footer-row", {
+        {"Reset Defaults", "Restore default Kimodo Motion component parameters.", [applyEdit, lastStatus] {
+            *lastStatus = "Restored defaults";
+            applyEdit("Reset Kimodo Motion Defaults", [](Comp& c) { c = Comp{}; }, true, true, true);
         }},
     });
 }

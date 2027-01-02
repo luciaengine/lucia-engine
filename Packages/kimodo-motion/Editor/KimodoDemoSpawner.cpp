@@ -287,7 +287,9 @@ KimodoSpawnReport SpawnKimodoDemoHumanoid(ECS::World& world,
                                           const Vector3& position,
                                           KimodoSkeletonKind kind,
                                           bool core30Only,
-                                          const std::string& prompt)
+                                          const std::string& prompt,
+                                          ECS::EntityHandle parent,
+                                          bool notifyAndSelect)
 {
     KimodoSpawnReport report;
     auto& engine = EngineCore::GetInstance();
@@ -300,9 +302,13 @@ KimodoSpawnReport SpawnKimodoDemoHumanoid(ECS::World& world,
     const ECS::EntityHandle root = BuildArticulatedHumanoid(
         world, rs, label, position, assets, assets.AccentMats[3], kind, core30Only);
 
+    if (parent.IsValid() && world.IsValid(parent))
+        world.AddComponentImmediate<Components::Parent>(root, Components::Parent{parent});
+
     Components::KimodoMotion comp{};
     comp.SkeletonKind = kind;
     comp.Core30Only = core30Only;
+    comp.Dataset = (kind == KimodoSkeletonKind::G1) ? KimodoDataset::UnitreeG1 : KimodoDataset::BonesSeed;
     comp.SetPrompt(prompt);
     comp.Playing = true;
     comp.Looping = true;
@@ -313,8 +319,11 @@ KimodoSpawnReport SpawnKimodoDemoHumanoid(ECS::World& world,
     report.CreatedEntities.push_back(root);
     report.AttachedComponents.push_back("KimodoMotion");
     report.Summary = "Spawned articulated " + label + " with live SkeletonStore + child pose driving.";
-    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(&world);
-    Editor::EditorSceneCommands::Get().SelectEntity(root);
+    if (notifyAndSelect)
+    {
+        Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(&world);
+        Editor::EditorSceneCommands::Get().SelectEntity(root);
+    }
     return report;
 }
 

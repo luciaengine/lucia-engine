@@ -25,7 +25,9 @@ KimodoSpawnReport SpawnKimodoDemoHumanoid(ECS::World& world,
                                           const Mathematics::Vector3& position,
                                           KimodoSkeletonKind kind,
                                           bool core30Only,
-                                          const std::string& prompt);
+                                          const std::string& prompt,
+                                          ECS::EntityHandle parent = {},
+                                          bool notifyAndSelect = true);
 
 /// Spawns a showcase stage of 5 visible articulated humanoids side by side exercising
 /// AjianMotion, NekoAnimator, CrayonHumans, KimodoMotion, and Audio2Face via ComponentRegistry.

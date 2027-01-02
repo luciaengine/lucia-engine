@@ -12,14 +12,9 @@
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Editor/Registries/EditorSceneCommands.h"
 #include "Inspectors/InspectorDragHelpers.h"
-#include "Inspectors/InspectorUIHelpers.h"
-#include "Types/FormatNumber.h"
 #include "UI/Controls/Button.h"
-#include "UI/Controls/Dropdown.h"
-#include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
-#include "UI/Controls/TextField.h"
 #include "UndoRedo/History/EditChangeKind.h"
 #include "UndoRedo/IEditorCommand.h"
 
@@ -27,11 +22,8 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <functional>
 #include <memory>
 #include <type_traits>
-#include <vector>
 
 namespace GameEngine::KimodoMotion
 {
@@ -40,16 +32,8 @@ namespace
 
 using Comp = Components::KimodoMotion;
 
-static_assert(std::is_trivially_copyable_v<KimodoPanelState>,
-              "KimodoPanelState must be trivially copyable for snapshot undo/redo.");
-
-void CopyFixed(char* dst, size_t cap, std::string_view src)
-{
-    std::memset(dst, 0, cap);
-    const size_t n = std::min(src.size(), cap - 1u);
-    if (n > 0u)
-        std::memcpy(dst, src.data(), n);
-}
+static_assert(std::is_trivially_copyable_v<Comp>,
+              "Components::KimodoMotion must be trivially copyable for snapshot undo/redo.");
 
 void MountScrollContent(ScrollView* scroll, UIElement* content)
 {
@@ -71,11 +55,16 @@ void DestroyEntitySubtree(ECS::World* world, ECS::EntityHandle root)
     Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
 }
 
+std::filesystem::path GetKimodoExportDir()
+{
+    return EngineCore::GetInstance().GetAssetManager().GetAssetRoot() / "Exports" / "KimodoMotion";
+}
+
 } // namespace
 
 struct KimodoMotionPanel::StateSnapshotTarget
 {
-    std::weak_ptr<KimodoPanelState> Target;
+    std::weak_ptr<Comp> Target;
     std::weak_ptr<bool> Alive;
     KimodoMotionPanel* Panel = nullptr;
 
@@ -85,8 +74,8 @@ struct KimodoMotionPanel::StateSnapshotTarget
         const auto ptr = st.Target.lock();
         if (!ptr)
             return false;
-        outBytes.resize(sizeof(KimodoPanelState));
-        std::memcpy(outBytes.data(), ptr.get(), sizeof(KimodoPanelState));
+        outBytes.resize(sizeof(Comp));
+        std::memcpy(outBytes.data(), ptr.get(), sizeof(Comp));
         return true;
     }
 
@@ -94,9 +83,9 @@ struct KimodoMotionPanel::StateSnapshotTarget
                       const Editor::UndoRedoService::SnapshotTarget::Snapshot& bytes)
     {
         const auto ptr = st.Target.lock();
-        if (!ptr || bytes.size() != sizeof(KimodoPanelState))
+        if (!ptr || bytes.size() != sizeof(Comp))
             return false;
-        std::memcpy(ptr.get(), bytes.data(), sizeof(KimodoPanelState));
+        std::memcpy(ptr.get(), bytes.data(), sizeof(Comp));
         return true;
     }
 
@@ -107,7 +96,7 @@ struct KimodoMotionPanel::StateSnapshotTarget
         st.Panel->PostSafeAction([alive = st.Alive, panel = st.Panel] {
             if (alive.lock())
             {
-                panel->SyncToTargetEntity();
+                panel->SyncToTargetEntity(/*forceRegenerate=*/true);
                 panel->RebuildControls();
                 panel->RegenerateClip();
             }
@@ -145,7 +134,7 @@ struct KimodoMotionPanel::SpawnDemoCommand final : public Editor::IEditorCommand
             if (!SpawnAllFive)
             {
                 Panel->m_SpawnedRoot = SpawnedRoot;
-                Panel->SyncToTargetEntity();
+                Panel->SyncToTargetEntity(/*forceRegenerate=*/true);
             }
             Panel->SetStatus(report.Summary);
         }
@@ -167,9 +156,10 @@ struct KimodoMotionPanel::SpawnDemoCommand final : public Editor::IEditorCommand
 
 KimodoMotionPanel::KimodoMotionPanel()
     : AssetBoundDockPanel("Kimodo Motion", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
-      m_State(std::make_shared<KimodoPanelState>()),
+      m_State(std::make_shared<Comp>()),
       m_Alive(std::make_shared<bool>(true))
 {
+    m_State->ApplyRootMotion = true;
 }
 
 KimodoMotionPanel::~KimodoMotionPanel()
@@ -183,18 +173,15 @@ void KimodoMotionPanel::OnLayoutBound()
     MountScrollContent(FindById<ScrollView>("KmScroll"_sid).Get(),
                        FindById<UIElement>("KmControlsHost"_sid).Get());
 
-    if (auto* genBtn = FindById<Button>("KmGenerateButton"_sid).Get())
-    {
-        genBtn->SetOnClick([this](UIEvent&) {
-            RegenerateClip();
-            SetStatus("Synthesized two-stage kinematic motion clip.");
-        });
-    }
+    PullFromTargetEntity();
+
+    if (auto* prevBtn = FindById<Button>("KmPrevFrameButton"_sid).Get())
+        prevBtn->SetOnClick([this](UIEvent&) { StepTimelineFrame(-1); });
 
     if (auto* playBtn = FindById<Button>("KmPlayButton"_sid).Get())
     {
         playBtn->SetOnClick([this](UIEvent&) {
-            KimodoPanelState next = *m_State;
+            Comp next = *m_State;
             next.Playing = !next.Playing;
             ApplyStateEdit("Toggle Playback", next, true);
             RebuildControls();
@@ -203,13 +190,26 @@ void KimodoMotionPanel::OnLayoutBound()
         });
     }
 
-    if (auto* exportBtn = FindById<Button>("KmExportBvhButton"_sid).Get())
-        exportBtn->SetOnClick([this](UIEvent&) { ExportBvh(); });
+    if (auto* nextBtn = FindById<Button>("KmNextFrameButton"_sid).Get())
+        nextBtn->SetOnClick([this](UIEvent&) { StepTimelineFrame(1); });
+
+    if (auto* genBtn = FindById<Button>("KmGenerateButton"_sid).Get())
+    {
+        genBtn->SetOnClick([this](UIEvent&) {
+            Comp next = *m_State;
+            ++next.DirtyRevision;
+            ApplyStateEdit("Generate Kimodo Motion", next, true);
+            RegenerateClip();
+            SetStatus("Synthesized two-stage kinematic motion clip.");
+        });
+    }
 
     if (auto* resetBtn = FindById<Button>("KmResetButton"_sid).Get())
     {
         resetBtn->SetOnClick([this](UIEvent&) {
-            ApplyStateEdit("Reset Kimodo Motion Defaults", KimodoPanelState{}, true);
+            Comp defaults{};
+            defaults.ApplyRootMotion = true;
+            ApplyStateEdit("Reset Kimodo Motion Defaults", defaults, true);
             RebuildControls();
             RegenerateClip();
             SetStatus("Restored default Kimodo Motion parameters.");
@@ -225,7 +225,7 @@ void KimodoMotionPanel::OnLayoutBound()
             cmd->SpawnAllFive = false;
             cmd->Kind = m_State->SkeletonKind;
             cmd->Core30Only = m_State->Core30Only;
-            cmd->Prompt = m_State->Prompt;
+            cmd->Prompt = std::string(m_State->GetPromptView());
             if (m_Undo)
                 m_Undo->Execute(std::move(cmd));
             else
@@ -270,7 +270,17 @@ ECS::EntityHandle KimodoMotionPanel::ResolveTargetEntity(ECS::World* world) cons
     return found;
 }
 
-void KimodoMotionPanel::SyncToTargetEntity()
+void KimodoMotionPanel::PullFromTargetEntity()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    const ECS::EntityHandle entity = ResolveTargetEntity(world);
+    if (!world || !entity.IsValid())
+        return;
+    if (const Comp* existing = world->GetComponent<Comp>(entity))
+        *m_State = *existing;
+}
+
+void KimodoMotionPanel::SyncToTargetEntity(bool forceRegenerate)
 {
     ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
     const ECS::EntityHandle entity = ResolveTargetEntity(world);
@@ -280,33 +290,18 @@ void KimodoMotionPanel::SyncToTargetEntity()
     if (!existing)
         return;
 
-    Comp next = *existing;
-    next.Enabled = m_State->Enabled;
-    next.SkeletonKind = m_State->SkeletonKind;
-    next.Core30Only = m_State->Core30Only;
-    next.Playing = m_State->Playing;
-    next.Looping = m_State->Looping;
-    next.ApplyRootMotion = m_State->ApplyRootMotion;
-    next.DriveChildTransforms = m_State->DriveChildTransforms;
-    next.FootLockEnabled = m_State->FootLockEnabled;
-    next.UseHandConstraint = m_State->UseHandTarget;
-    next.DurationSeconds = m_State->DurationSeconds;
-    next.TargetSpeedMps = m_State->TargetSpeedMps;
-    next.PlaybackSpeed = m_State->PlaybackSpeed;
-    next.WaypointEndX = m_State->WaypointEndX;
-    next.WaypointEndZ = m_State->WaypointEndZ;
-    next.HandTargetX = m_State->HandTargetX;
-    next.HandTargetY = m_State->HandTargetY;
-    next.HandTargetZ = m_State->HandTargetZ;
-    next.SetPrompt(m_State->Prompt);
-    next.SetEndpoint(m_State->EndpointUrl);
-    ++next.DirtyRevision;
+    Comp next = *m_State;
+    if (forceRegenerate)
+        next.DirtyRevision = std::max(existing->DirtyRevision, m_State->DirtyRevision) + 1u;
+    else if (next.DirtyRevision < existing->DirtyRevision)
+        next.DirtyRevision = existing->DirtyRevision;
+    m_State->DirtyRevision = next.DirtyRevision;
     world->AddComponentImmediate(entity, next);
 }
 
-void KimodoMotionPanel::ApplyStateEdit(const char* label, const KimodoPanelState& next, bool commit)
+void KimodoMotionPanel::ApplyStateEdit(const std::string& label, const Comp& next, bool commit)
 {
-    if (!m_ActiveEdit && std::memcmp(m_State.get(), &next, sizeof(KimodoPanelState)) == 0)
+    if (!m_ActiveEdit && std::memcmp(m_State.get(), &next, sizeof(Comp)) == 0)
         return;
 
     auto write = [this, next]() {
@@ -346,242 +341,95 @@ void KimodoMotionPanel::ApplyStateEdit(const char* label, const KimodoPanelState
     }
 }
 
+void KimodoMotionPanel::StepTimelineFrame(int deltaFrames)
+{
+    Comp next = *m_State;
+    const float duration = std::max(0.25f, next.DurationSeconds);
+    const float fps = std::clamp(next.ModelFps, 15.0f, 60.0f);
+    const int totalFrames = std::max(2, static_cast<int>(std::round(duration * fps)) + 1);
+    const int maxFrame = totalFrames - 1;
+    const int curFrame = std::clamp(static_cast<int>(std::lround((next.PlaybackTime / duration) * static_cast<float>(maxFrame))), 0, maxFrame);
+    int targetFrame = curFrame + deltaFrames;
+    if (next.Looping && maxFrame > 0)
+    {
+        if (targetFrame < 0) targetFrame = maxFrame;
+        else if (targetFrame > maxFrame) targetFrame = 0;
+    }
+    else
+    {
+        targetFrame = std::clamp(targetFrame, 0, maxFrame);
+    }
+    next.Playing = false;
+    next.PlaybackTime = std::clamp(static_cast<float>(targetFrame) / fps, 0.0f, duration);
+    ApplyStateEdit(deltaFrames < 0 ? "Previous Frame" : "Next Frame", next, true);
+    RebuildControls();
+    RefreshDiagnostics();
+}
+
 void KimodoMotionPanel::RebuildControls()
 {
     auto* host = FindById<UIElement>("KmControlsHost"_sid).Get();
     if (!host)
         return;
     InspectorDrag::FinalizeAndClearLabelDragState();
-    m_IntentReadout = nullptr;
-    m_FramesReadout = nullptr;
-    m_RootReadout = nullptr;
-    m_ContactReadout = nullptr;
+    m_Diagnostics = KimodoMotionDiagnosticsRefs{};
     host->RemoveAllChildren();
 
-    auto makeFoldout = [&](const char* title) -> UIElement* {
-        auto fold = std::make_unique<Foldout>();
-        fold->SetTitle(title);
-        fold->AddClass("rp-foldout");
-        fold->AddClass("inspector-component-section");
-        if (UIElement* titleEl = InspectorDrag::FindChildByClass(fold->GetHeader(), "foldout-title"))
-            titleEl->AddClass("inspector-component-section-title");
-        fold->SetExpanded(true);
-        UIElement* body = fold->GetContentContainer();
-        host->AddChild(std::move(fold));
-        return body;
+    KimodoMotionUiCallbacks callbacks;
+    callbacks.Read = [this](Comp& outComp) -> bool {
+        outComp = *m_State;
+        return true;
     };
-
-    auto addSlider = [&](UIElement* parent, const char* label, float initial, float minV, float maxV, float defV,
-                         const char* unit, const char* tip,
-                         std::function<void(KimodoPanelState&, float)> setter, bool regenerate) {
-        const auto row = InspectorDrag::AddFloatSliderRow(
-            parent, label, initial, minV, maxV,
-            [this, label, setter, regenerate](float v) {
-                KimodoPanelState next = *m_State;
-                setter(next, v);
-                ApplyStateEdit(label, next, false);
-                if (regenerate)
-                    RegenerateClip();
-                else
+    callbacks.Edit = [this](const std::string& undoLabel,
+                            std::function<void(Comp&)> mutate,
+                            bool commit,
+                            bool regenerate,
+                            bool rebuildUi) {
+        Comp next = *m_State;
+        mutate(next);
+        if (regenerate)
+            ++next.DirtyRevision;
+        ApplyStateEdit(undoLabel, next, commit);
+        if (regenerate)
+            RegenerateClip();
+        else
+            RefreshDiagnostics();
+        if (commit && rebuildUi)
+        {
+            std::weak_ptr<bool> weakAlive = m_Alive;
+            PostSafeAction([weakAlive, this] {
+                if (const auto alive = weakAlive.lock(); alive && *alive)
+                {
+                    RebuildControls();
                     RefreshDiagnostics();
-            },
-            [this, label, setter, regenerate](float v) {
-                KimodoPanelState next = *m_State;
-                setter(next, v);
-                ApplyStateEdit(label, next, true);
-                if (regenerate)
-                    RegenerateClip();
-                else
-                    RefreshDiagnostics();
-            },
-            tip, unit);
-        InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, defV);
+                }
+            });
+        }
     };
+    callbacks.OnGenerate = [this](const std::string& statusMessage) {
+        Comp next = *m_State;
+        ++next.DirtyRevision;
+        ApplyStateEdit("Generate Kimodo Motion", next, true);
+        RegenerateClip();
+        SetStatus(statusMessage);
+    };
+    callbacks.OnMotionIo = [this](bool isLoad) { HandleMotionIo(isLoad); };
+    callbacks.OnExportBvh = [this]() { ExportBvh(); };
+    callbacks.OnConstraintsIo = [this](bool isLoad) { HandleConstraintsIo(isLoad); };
+    callbacks.OnStatus = [this](const std::string& msg) { SetStatus(msg); };
 
-    if (UIElement* body = makeFoldout("Rig & Prompt"))
-    {
-        InspectorDrag::AddToggleRow(
-            body, "Enabled", m_State->Enabled,
-            [this](bool v) {
-                KimodoPanelState next = *m_State;
-                next.Enabled = v;
-                ApplyStateEdit("Toggle Kimodo Motion", next, true);
-            },
-            "Enable or disable two-stage kinematic motion synthesis on the active entity.");
-
-        const std::vector<Dropdown::Option> rigOptions = {
-            {"0", "SOMA (77 / 30 joints)"},
-            {"1", "G1 (34 joints)"},
-        };
-        if (Dropdown* dd = InspectorUI::AddDropdownRow(
-                body, "Skeleton", rigOptions, static_cast<int>(m_State->SkeletonKind),
-                "Clean-room humanoid or robotic skeleton layout."))
-        {
-            dd->SetOnValueChanged([this](const std::string& val) {
-                KimodoPanelState next = *m_State;
-                next.SkeletonKind = (val == "1") ? KimodoSkeletonKind::G1 : KimodoSkeletonKind::Soma;
-                ApplyStateEdit("Change Kimodo Skeleton", next, true);
-                RegenerateClip();
-            });
-        }
-
-        InspectorDrag::AddToggleRow(
-            body, "SOMA Core 30", m_State->Core30Only,
-            [this](bool v) {
-                KimodoPanelState next = *m_State;
-                next.Core30Only = v;
-                ApplyStateEdit("Toggle SOMA Core 30", next, true);
-                RegenerateClip();
-            },
-            "Use the 30-joint core SOMA hierarchy instead of the full 77-joint rig.");
-
-        if (TextField* prompt = InspectorUI::AddTextRow(
-                body, "Motion Prompt", m_State->Prompt,
-                "Keywords: walk, run, turn, reach, wave, crouch, pick up, balance."))
-        {
-            prompt->SetPlaceholder("walk, run, turn left, reach, wave, crouch, pick up");
-            prompt->SetOnValueChanged([this](const std::string& val) {
-                KimodoPanelState next = *m_State;
-                CopyFixed(next.Prompt, sizeof(next.Prompt), val);
-                ApplyStateEdit("Change Motion Prompt", next, true);
-                RegenerateClip();
-            });
-        }
-
-        if (TextField* endpoint = InspectorUI::AddTextRow(
-                body, "External Endpoint", m_State->EndpointUrl,
-                "Optional user-run motion inference server URL. Leave empty for local synthesis."))
-        {
-            endpoint->SetPlaceholder("Optional external server URL (empty = local)");
-            endpoint->SetOnValueChanged([this](const std::string& val) {
-                KimodoPanelState next = *m_State;
-                CopyFixed(next.EndpointUrl, sizeof(next.EndpointUrl), val);
-                ApplyStateEdit("Change Kimodo Endpoint", next, true);
-            });
-        }
-    }
-
-    if (UIElement* body = makeFoldout("Trajectory & Playback"))
-    {
-        InspectorDrag::AddToggleRow(
-            body, "Playing", m_State->Playing,
-            [this](bool v) {
-                KimodoPanelState next = *m_State;
-                next.Playing = v;
-                ApplyStateEdit("Toggle Playing", next, true);
-            });
-        InspectorDrag::AddToggleRow(
-            body, "Looping", m_State->Looping,
-            [this](bool v) {
-                KimodoPanelState next = *m_State;
-                next.Looping = v;
-                ApplyStateEdit("Toggle Looping", next, true);
-            });
-        InspectorDrag::AddToggleRow(
-            body, "Apply Root Motion", m_State->ApplyRootMotion,
-            [this](bool v) {
-                KimodoPanelState next = *m_State;
-                next.ApplyRootMotion = v;
-                ApplyStateEdit("Toggle Root Motion", next, true);
-            });
-        InspectorDrag::AddToggleRow(
-            body, "Drive Child Rig", m_State->DriveChildTransforms,
-            [this](bool v) {
-                KimodoPanelState next = *m_State;
-                next.DriveChildTransforms = v;
-                ApplyStateEdit("Toggle Child Rig", next, true);
-            });
-        addSlider(body, "Duration", m_State->DurationSeconds, 0.5f, 12.0f, 4.0f, "s",
-                  "Total clip duration in seconds.",
-                  [](KimodoPanelState& s, float v) { s.DurationSeconds = v; }, true);
-        addSlider(body, "Target Speed", m_State->TargetSpeedMps, 0.0f, 5.0f, 1.35f, "m/s",
-                  "Preferred locomotion speed along the Stage 1 trajectory.",
-                  [](KimodoPanelState& s, float v) { s.TargetSpeedMps = v; }, true);
-        addSlider(body, "Playback Speed", m_State->PlaybackSpeed, 0.0f, 3.0f, 1.0f, "x",
-                  "Playback rate multiplier.",
-                  [](KimodoPanelState& s, float v) { s.PlaybackSpeed = v; }, false);
-        addSlider(body, "Waypoint End X", m_State->WaypointEndX, -8.0f, 8.0f, 0.0f, "m",
-                  "Ground-plane X endpoint for Stage 1 trajectory.",
-                  [](KimodoPanelState& s, float v) { s.WaypointEndX = v; }, true);
-        addSlider(body, "Waypoint End Z", m_State->WaypointEndZ, -8.0f, 8.0f, 2.4f, "m",
-                  "Ground-plane Z endpoint for Stage 1 trajectory.",
-                  [](KimodoPanelState& s, float v) { s.WaypointEndZ = v; }, true);
-        addSlider(body, "Scrub Time", m_State->ScrubTime, 0.0f, std::max(0.5f, m_State->DurationSeconds), 0.0f, "s",
-                  "Preview time along the synthesized clip.",
-                  [](KimodoPanelState& s, float v) { s.ScrubTime = v; }, false);
-    }
-
-    if (UIElement* body = makeFoldout("Constraints & IK"))
-    {
-        InspectorDrag::AddToggleRow(
-            body, "Foot Contact Lock", m_State->FootLockEnabled,
-            [this](bool v) {
-                KimodoPanelState next = *m_State;
-                next.FootLockEnabled = v;
-                ApplyStateEdit("Toggle Foot Contact Lock", next, true);
-                RegenerateClip();
-            },
-            "Lock planted feet during stance phases using two-bone leg IK.");
-        InspectorDrag::AddToggleRow(
-            body, "Hand IK Target", m_State->UseHandTarget,
-            [this](bool v) {
-                KimodoPanelState next = *m_State;
-                next.UseHandTarget = v;
-                ApplyStateEdit("Toggle Hand IK Target", next, true);
-                RegenerateClip();
-            },
-            "Apply an analytical two-bone reach target to the right hand.");
-        addSlider(body, "Hand Target X", m_State->HandTargetX, -1.5f, 1.5f, 0.35f, "m", nullptr,
-                  [](KimodoPanelState& s, float v) { s.HandTargetX = v; }, true);
-        addSlider(body, "Hand Target Y", m_State->HandTargetY, 0.2f, 2.2f, 1.28f, "m", nullptr,
-                  [](KimodoPanelState& s, float v) { s.HandTargetY = v; }, true);
-        addSlider(body, "Hand Target Z", m_State->HandTargetZ, -1.5f, 1.5f, 0.42f, "m", nullptr,
-                  [](KimodoPanelState& s, float v) { s.HandTargetZ = v; }, true);
-    }
-
-    if (UIElement* body = makeFoldout("Synthesized Diagnostics"))
-    {
-        m_IntentReadout = InspectorUI::AddReadoutRow(body, "Parsed Intent", nullptr, "Walk", nullptr);
-        m_FramesReadout = InspectorUI::AddReadoutRow(body, "Frame Count", nullptr, "0", nullptr);
-        m_RootReadout = InspectorUI::AddReadoutRow(body, "Root Position", nullptr, "0.00, 0.00, 0.00", nullptr);
-        m_ContactReadout = InspectorUI::AddReadoutRow(body, "Contacts (L / R)", nullptr, "Locked / Locked", nullptr);
-    }
+    BuildKimodoMotionSections(host, "KimodoPanel", *m_State, callbacks, m_Diagnostics);
+    RefreshDiagnostics();
 }
 
 void KimodoMotionPanel::RegenerateClip()
 {
-    KimodoMotionRequest req;
-    req.SkeletonKind = m_State->SkeletonKind;
-    req.Core30Only = m_State->Core30Only;
-    req.Prompt = m_State->Prompt;
-    req.DurationSeconds = std::max(0.25f, m_State->DurationSeconds);
-    req.Fps = 30.0f;
-    req.TargetSpeedMps = m_State->TargetSpeedMps;
-    req.FootLockEnabled = m_State->FootLockEnabled;
-
-    const KimodoMotionIntent intent = ParseKimodoPromptIntent(req.Prompt);
-    if ((intent == KimodoMotionIntent::Walk || intent == KimodoMotionIntent::Run) &&
-        (std::fabs(m_State->WaypointEndX) > 1e-3f || std::fabs(m_State->WaypointEndZ) > 1e-3f))
-    {
-        req.Waypoints = {
-            {0.0f, 0.0f, 0.0f, 0.0f, false},
-            {req.DurationSeconds, m_State->WaypointEndX, m_State->WaypointEndZ, 0.0f, false},
-        };
-    }
-
-    if (m_State->UseHandTarget)
-    {
-        req.EndEffectorConstraints.push_back({
-            req.DurationSeconds * 0.5f,
-            Animation::HumanBone::RightHand,
-            Mathematics::Vector3(m_State->HandTargetX, m_State->HandTargetY, m_State->HandTargetZ),
-            1.0f});
-    }
+    const KimodoMotionRequest req = BuildKimodoRequestFromComponent(*m_State);
 
     RemoteKimodoMotionProvider provider;
     KimodoRemoteEndpointConfig cfg;
-    cfg.EndpointUrl = m_State->EndpointUrl;
-    cfg.Enabled = !cfg.EndpointUrl.empty();
+    cfg.EndpointUrl = std::string(m_State->GetEndpointView());
+    cfg.Enabled = (m_State->ModelVersion == KimodoModelVersion::RemotePyTorchServer) && !cfg.EndpointUrl.empty();
     cfg.SkeletonKind = m_State->SkeletonKind;
     cfg.Core30Only = m_State->Core30Only;
     provider.SetConfig(cfg);
@@ -592,52 +440,97 @@ void KimodoMotionPanel::RegenerateClip()
 
 void KimodoMotionPanel::RefreshDiagnostics()
 {
-    if (m_IntentReadout)
-        m_IntentReadout->SetText(KimodoMotionIntentToString(m_CurrentClip.Intent));
-    if (m_FramesReadout)
-        m_FramesReadout->SetText(std::to_string(m_CurrentClip.Frames.size()));
+    UpdateKimodoDiagnosticsLabels(*m_State, &m_CurrentClip, m_Diagnostics, &m_LastStatus);
+}
 
-    Animation::CanonicalHumanoidPose pose;
-    KimodoTrajectorySample root;
-    if (SampleKimodoClip(m_CurrentClip, m_State->ScrubTime, true, pose, root))
+void KimodoMotionPanel::HandleMotionIo(bool isLoad)
+{
+    const char* ext = (m_State->ExportFormat == KimodoMotionExportFormat::Json) ? ".json" : ".bvh";
+    const std::filesystem::path ioPath =
+        ResolveKimodoExportPath(GetKimodoExportDir(), m_State->GetMotionIoNameView(), "kimodo_motion", ext);
+
+    std::string err;
+    if (!isLoad)
     {
-        if (m_RootReadout)
-        {
-            m_RootReadout->SetText(FormatFixed(root.RootX, 2) + ", " +
-                                   FormatFixed(root.RootY, 2) + ", " +
-                                   FormatFixed(root.RootZ, 2));
-        }
-        if (m_ContactReadout)
-        {
-            m_ContactReadout->SetText(std::string(root.LeftFootContact ? "Locked" : "Swing") + " / " +
-                                      std::string(root.RightFootContact ? "Locked" : "Swing"));
-        }
+        if (m_CurrentClip.Frames.empty())
+            RegenerateClip();
+        if (SaveKimodoMotionFile(m_CurrentClip, ioPath, m_State->ExportFormat, m_State->StandardTPoseBvh, &err))
+            SetStatus("Saved motion to " + ioPath.generic_string());
+        else
+            SetStatus(err.empty() ? "Failed to save motion file." : err);
+        return;
     }
+
+    KimodoMotionClip loaded{};
+    if (!LoadKimodoMotionFile(ioPath, loaded, &err))
+    {
+        SetStatus(err.empty() ? ("Could not load " + ioPath.generic_string()) : err);
+        return;
+    }
+
+    Comp next = *m_State;
+    next.SkeletonKind = loaded.SkeletonKind;
+    next.Core30Only = loaded.Core30Only;
+    next.DurationSeconds = std::clamp(loaded.DurationSeconds, 0.25f, 12.0f);
+    next.ModelFps = std::clamp(loaded.Fps, 15.0f, 60.0f);
+    next.Seed = loaded.Seed;
+    next.RealRobotRotations = loaded.RealRobotRotations;
+    next.PlaybackTime = 0.0f;
+    ++next.DirtyRevision;
+    ApplyStateEdit("Load Kimodo Motion", next, true);
+    m_CurrentClip = std::move(loaded);
+    RebuildControls();
+    RefreshDiagnostics();
+    SetStatus("Loaded " + ioPath.filename().string() + " (" + std::to_string(m_CurrentClip.Frames.size()) + " frames).");
+}
+
+void KimodoMotionPanel::HandleConstraintsIo(bool isLoad)
+{
+    const std::filesystem::path ioPath =
+        ResolveKimodoExportPath(GetKimodoExportDir(), m_State->GetConstraintsIoNameView(), "kimodo_constraints", ".json");
+
+    std::string err;
+    if (!isLoad)
+    {
+        if (SaveKimodoConstraintsFile(*m_State, ioPath, &err))
+            SetStatus("Saved constraints JSON to " + ioPath.generic_string());
+        else
+            SetStatus(err.empty() ? "Failed to save constraints JSON." : err);
+        return;
+    }
+
+    Comp next = *m_State;
+    if (!LoadKimodoConstraintsFile(ioPath, next, &err))
+    {
+        SetStatus(err.empty() ? ("Could not load " + ioPath.generic_string()) : err);
+        return;
+    }
+    ApplyStateEdit("Load Constraints JSON", next, true);
+    RebuildControls();
+    RegenerateClip();
+    SetStatus("Loaded " + std::to_string(next.ConstraintCount) + " constraints from " + ioPath.filename().string());
 }
 
 void KimodoMotionPanel::ExportBvh()
 {
-    std::string bvh;
-    if (!ExportKimodoMotionToBvh(m_CurrentClip, bvh))
-    {
-        SetStatus("Nothing to export. Generate a clip first.");
-        return;
-    }
+    if (m_CurrentClip.Frames.empty())
+        RegenerateClip();
     const std::filesystem::path outPath =
-        EngineCore::GetInstance().GetAssetManager().GetAssetRoot() / "Exports" / "KimodoMotion" / "kimodo_panel_export.bvh";
-    std::error_code ec;
-    std::filesystem::create_directories(outPath.parent_path(), ec);
-    std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
-    out.write(bvh.data(), static_cast<std::streamsize>(bvh.size()));
-    SetStatus(out.good()
-        ? ("Exported BVH to " + outPath.generic_string())
-        : "Failed to write BVH file.");
+        ResolveKimodoExportPath(GetKimodoExportDir(), m_State->GetMotionIoNameView(), "kimodo_panel_export", ".bvh");
+    std::string err;
+    if (SaveKimodoMotionFile(m_CurrentClip, outPath, KimodoMotionExportFormat::Bvh, m_State->StandardTPoseBvh, &err))
+        SetStatus("Exported BVH to " + outPath.generic_string());
+    else
+        SetStatus(err.empty() ? "Failed to write BVH file." : err);
 }
 
 void KimodoMotionPanel::SetStatus(const std::string& message)
 {
+    m_LastStatus = message;
     if (auto* l = FindById<Label>("KmStatusLabel"_sid).Get())
         l->SetText(message);
+    if (m_Diagnostics.Status)
+        m_Diagnostics.Status->SetText(message);
 }
 
 } // namespace GameEngine::KimodoMotion

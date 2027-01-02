@@ -1,6 +1,6 @@
 # Kimodo Motion
 
-Clean-room C++20 package implementing two-stage kinematic motion synthesis (Stage 1 root trajectory planning, Stage 2 constraint-conditioned full-body articulation) for SOMA (77/30-joint) and G1 (34-joint) skeletons, with BVH/JSON export, live `SkeletonStore` skin-matrix driving, and a native editor panel/inspector.
+Clean-room C++20 package implementing two-stage kinematic motion synthesis (Stage 1 root trajectory planning, Stage 2 constraint-conditioned full-body articulation) for SOMA (77/30-joint) and Unitree G1 (34-joint) skeletons, with full upstream Viser workflow parity ported natively to Lucia Editor, live Scene View gizmos, BVH/JSON save/load, and `SkeletonStore` skin-matrix driving.
 
 ## License and Exclusions
 
@@ -14,14 +14,24 @@ Clean-room C++20 package implementing two-stage kinematic motion synthesis (Stag
 
 ## Features
 
-- Complete **SOMA 77-joint** (30 core + 40 finger + 7 twist/auxiliary) and **G1 34-joint** mapping tables (`KimodoSkeletonMap.{h,cpp}`) with bidirectional `MapKimodoFrameToCanonicalPose` and `MapCanonicalPoseToKimodoFrame`, plus `BuildKimodoSkeletonData`.
-- **Stage 1 (`SolveRootTrajectory`)**: Catmull-Rom 2D root trajectory honoring sparse waypoints and dense path constraints with continuous heading and stride-synchronized foot-contact schedules.
-- **Stage 2 (`GenerateKimodoMotion`)**: Keyword intent parser (`idle`, `walk`, `run`, `turn`, `reach`, `wave`, `crouch`, `pick up`, `balance`), full-body pose keyframes, sparse joint orientation/position constraints, analytical two-bone limb IK for end-effector targets, and stance foot-contact locking.
-- **Bridge (`KimodoBridge.{h,cpp}`)**: BVH export (`ExportKimodoMotionToBvh`), clean-room JSON request/response serialization (`SerializeKimodoRequestJson`, `ParseKimodoResponseJson`), and pluggable `RemoteKimodoMotionProvider` client seam with offline fallback.
-- **Live Runtime (`KimodoMotionComponent.h`, `KimodoMotionSystem.{h,cpp}`, `KimodoMotionSceneSchema.{h,cpp}`)**: Drives `SkeletonStore` (`CompactSkinMatrices` + `ExternalPoseActive = true`) and optional articulated child bone transforms.
-- **Editor UI**: Custom inspector + `AssetBoundDockPanel` under **Tools -> Animation -> Kimodo Motion** with undo/redo, BVH export, **Spawn Demo Humanoid**, and **Spawn All 5 Animation Demos** (`AjianMotion`, `NekoAnimator`, `CrayonHumans`, `KimodoMotion`, `Audio2Face`).
+- **Skeleton Mapping (`KimodoSkeletonMap.{h,cpp}`)**: Complete **SOMA-77** (30 core + 40 finger + 7 twist/auxiliary), **SOMA-30 Core**, and **G1-34** mapping tables with bidirectional `MapKimodoFrameToCanonicalPose` and `MapCanonicalPoseToKimodoFrame`, `BuildKimodoSkeletonData`, and full-hierarchy forward kinematics (`ComputeCanonicalSkeletonJoints`).
+- **Model Selection & Curated Examples (`KimodoMotionComponent.h`, `KimodoConstraintSolver.{h,cpp}`)**:
+  - Training dataset (`Bones-SEED`, `Unitree G1`), skeleton layout (`SOMA-77`, `SOMA-30 Core`, `G1-34`), model version (`Local Kinematic v1.0`, `Remote PyTorch Server`), and optional `External Endpoint`.
+  - Built-in 7-example library (`Walk Forward`, `Run & Turn`, `Curved Path Slalom`, `Reach & Pick Up`, `Wave Greeting`, `Crouch & Balance`, `Multi-Waypoint Patrol`) loading prompt, duration, speed, waypoints, and end-effector/full-body constraints.
+- **Generation Parameters & Post Processing**:
+  - Deterministic `Seed` + multi-sample generation (`NumSamples` 1..8, `ActiveSampleIndex`, `GenerateKimodoMotionBatch`), `DiffusionSteps` (10..100), `UseCfg`, `CfgTextWeight` (0..10), `CfgConstraintWeight` (0..10), `NumTransitionFrames` (1..30), and `UseSomaLayerSkin`.
+  - `FootLockEnabled`, `RootMargin` (0.0..0.5 m), and `RealRobotRotations` (clamping Unitree G1 1-DoF joint actuator ranges).
+- **Multi-Constraint Workflow (`constraint_ui.py` parity)**:
+  - Trivially copyable per-entity multi-constraint store supporting `2D Root Waypoint`, `2D Dense Path`, `End-Effector` (`Right Hand`, `Left Hand`, `Right Foot`, `Left Foot`), and `Full-Body Keyframe`.
+  - `GizmoSpace` (`World`, `Local`), `Make Smooth Dense Path`, `Show Only Current`, `Add / Update Constraint`, `Snap To Constraint`, `Reset Constraint`, `Clear All Constraints`, and `Save / Load Constraints JSON`.
+- **Playback, Display & Bridge (`KimodoBridge.{h,cpp}`, `KimodoMotionSystem.{h,cpp}`)**:
+  - Frame-accurate transport (`Prev Frame`, `Play / Pause`, `Next Frame`, `ModelFps` 15..60, `TimelineFrame`, `ScrubTime`), display toggles (`ShowSkeleton`, `ShowFootContacts`, `ShowSkinnedMesh`, `SkinnedMeshOpacity`), `StandardTPoseBvh` BVH export, BVH/JSON `Save / Load Motion` under `Assets/Exports/KimodoMotion/`, and `RemoteKimodoMotionProvider` client seam with offline fallback.
+- **Native Lucia Editor UI & Scene View Gizmos (`Editor/`, `Assets/UI/`)**:
+  - Full Viser folder parity in both **Tools -> Animation -> Kimodo Motion** (`KimodoMotionPanel`) and the component Inspector (`KimodoMotionInspector`) with `CollapsibleInfoCard`, neutral transparent secondary actions, and coalesced Undo/Redo.
+  - Registered Scene View gizmo (`KimodoMotionGizmo.{h,cpp}`) drawing the live Stage-1 ground trajectory curve, waypoint markers and heading arrows, foot-contact lock rings (green = locked, amber = swing), end-effector IK crosshairs and reach lines, and the full SOMA/G1 skeleton stick rig.
+  - Undoable Hierarchy context menu action **Create -> Animation -> Kimodo Motion Humanoid**.
 
 ## Upstream Parity Gap Notes
 
-- Pretrained neural motion-diffusion checkpoints and text-encoder models are intentionally **not bundled** due to weight licensing and repository size boundaries. Instead, a clean-room deterministic two-stage kinematic synthesizer runs locally out of the box, and `RemoteKimodoMotionProvider` provides the exact pluggable transport seam (`TransportFn`) + JSON request/response contract so a user-run external inference server drops straight in.
-- The SOMA-77 and G1-34 joint hierarchies are clean-room nominal rest layouts targeting standard joint naming conventions; deployments using custom bone-length exports should provide their own `SkeletonData` (bone matching automatically adapts via `MapKimodoJointToHumanBone`).
+- Pretrained neural motion-diffusion checkpoints and text-encoder models are intentionally **not bundled** due to weight licensing and repository size boundaries. Instead, a clean-room deterministic two-stage kinematic synthesizer runs locally out of the box, and `RemoteKimodoMotionProvider` provides the pluggable transport seam (`TransportFn`) and full JSON request/response contract so a user-run external PyTorch inference server drops straight in.
+- The SOMA-77 and G1-34 joint hierarchies are clean-room nominal rest layouts targeting standard joint naming conventions; deployments using custom bone-length exports should provide their own `SkeletonData` (bone matching adapts via `MapKimodoJointToHumanBone`).

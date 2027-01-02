@@ -1,6 +1,8 @@
 #pragma once
 
 #include "KimodoConstraintSolver.h"
+#include "KimodoMotionComponent.h"
+#include "KimodoMotionSections.h"
 #include "KimodoSkeletonMap.h"
 
 #include "ECS/ECS.h"
@@ -13,7 +15,6 @@
 
 namespace GameEngine
 {
-class Label;
 namespace ECS
 {
 class World;
@@ -22,30 +23,6 @@ class World;
 
 namespace GameEngine::KimodoMotion
 {
-
-struct KimodoPanelState
-{
-    KimodoSkeletonKind SkeletonKind = KimodoSkeletonKind::Soma;
-    bool Enabled = true;
-    bool Core30Only = true;
-    bool FootLockEnabled = true;
-    bool UseHandTarget = false;
-    bool Playing = true;
-    bool Looping = true;
-    bool ApplyRootMotion = true;
-    bool DriveChildTransforms = true;
-    float DurationSeconds = 4.0f;
-    float TargetSpeedMps = 1.35f;
-    float PlaybackSpeed = 1.0f;
-    float WaypointEndX = 0.0f;
-    float WaypointEndZ = 2.4f;
-    float HandTargetX = 0.35f;
-    float HandTargetY = 1.28f;
-    float HandTargetZ = 0.42f;
-    float ScrubTime = 0.0f;
-    char Prompt[128] = "walk forward smoothly";
-    char EndpointUrl[128] = "";
-};
 
 class KimodoMotionPanel final : public Editor::AssetBoundDockPanel, public Editor::IPanelUndoRedo
 {
@@ -69,25 +46,26 @@ class KimodoMotionPanel final : public Editor::AssetBoundDockPanel, public Edito
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
     void RebuildControls();
-    void ApplyStateEdit(const char* label, const KimodoPanelState& next, bool commit);
-    void SyncToTargetEntity();
+    void ApplyStateEdit(const std::string& label, const Components::KimodoMotion& next, bool commit);
+    void PullFromTargetEntity();
+    void SyncToTargetEntity(bool forceRegenerate = false);
     ECS::EntityHandle ResolveTargetEntity(ECS::World* world) const;
     void RegenerateClip();
     void RefreshDiagnostics();
+    void StepTimelineFrame(int deltaFrames);
+    void HandleMotionIo(bool isLoad);
+    void HandleConstraintsIo(bool isLoad);
     void ExportBvh();
     void SetStatus(const std::string& message);
 
-    std::shared_ptr<KimodoPanelState> m_State;
+    std::shared_ptr<Components::KimodoMotion> m_State;
     std::shared_ptr<bool> m_Alive;
     ECS::EntityHandle m_SpawnedRoot{};
     KimodoMotionClip m_CurrentClip;
+    std::string m_LastStatus = "Ready";
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
-
-    Label* m_IntentReadout = nullptr;
-    Label* m_FramesReadout = nullptr;
-    Label* m_RootReadout = nullptr;
-    Label* m_ContactReadout = nullptr;
+    KimodoMotionDiagnosticsRefs m_Diagnostics{};
 };
 
 } // namespace GameEngine::KimodoMotion

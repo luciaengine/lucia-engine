@@ -19,11 +19,6 @@
     align-items: center;
     gap: 6px;
 }
-.km-header-icon {
-    width: 16px;
-    height: 16px;
-    flex-shrink: 0;
-}
 .km-title {
     color: var(--ui_color_text_bright);
     font-size: 14px;
@@ -43,12 +38,6 @@
     flex-shrink: 0;
     font-size: 12px;
     background-color: transparent;
-}
-.km-subtitle {
-    flex-shrink: 0;
-    color: var(--ui_color_text_secondary);
-    font-size: 12px;
-    white-space: normal;
 }
 .km-status {
     flex-shrink: 0;

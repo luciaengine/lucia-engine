@@ -1,5 +1,6 @@
 #include "KimodoMotionSystem.h"
 
+#include "KimodoBridge.h"
 #include "KimodoMotionComponent.h"
 
 #include "Animation/AnimationPose.h"
@@ -7,6 +8,7 @@
 #include "Components/Animation/SkeletonRef.h"
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
+#include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -56,6 +58,9 @@ struct RuntimeEntry
     uint32 LastRevision = 0u;
     bool Initialized = false;
     bool SeenThisFrame = false;
+    bool MeshVisibilityInitialized = false;
+    bool LastShowSkinnedMesh = true;
+    bool UsedRemoteLastBuild = false;
     KimodoMotionClip Clip;
     Animation::CanonicalHumanoidPose LastPose;
     KimodoTrajectorySample LastRoot;
@@ -65,44 +70,6 @@ struct RuntimeEntry
 
 std::mutex g_Mutex;
 std::unordered_map<EntityKey, RuntimeEntry, EntityKeyHash> g_Entries;
-
-KimodoMotionRequest BuildRequestFromComponent(const Components::KimodoMotion& comp)
-{
-    KimodoMotionRequest req;
-    req.SkeletonKind = comp.SkeletonKind;
-    req.Core30Only = comp.Core30Only;
-    req.Prompt = std::string(comp.GetPromptView());
-    req.DurationSeconds = std::max(0.25f, std::isfinite(comp.DurationSeconds) ? comp.DurationSeconds : 4.0f);
-    req.Fps = 30.0f;
-    req.TargetSpeedMps = std::max(0.0f, std::isfinite(comp.TargetSpeedMps) ? comp.TargetSpeedMps : 1.35f);
-    req.Looping = comp.Looping;
-    req.FootLockEnabled = comp.FootLockEnabled;
-    req.Seed = comp.Seed;
-
-    const KimodoMotionIntent intent = ParseKimodoPromptIntent(req.Prompt);
-    if (std::fabs(comp.WaypointEndX) > 1e-3f || std::fabs(comp.WaypointEndZ) > 1e-3f)
-    {
-        if (intent == KimodoMotionIntent::Walk || intent == KimodoMotionIntent::Run)
-        {
-            req.Waypoints = {
-                {0.0f, 0.0f, 0.0f, 0.0f, false},
-                {req.DurationSeconds, comp.WaypointEndX, comp.WaypointEndZ, 0.0f, false},
-            };
-        }
-    }
-
-    if (comp.UseHandConstraint)
-    {
-        KimodoEndEffectorConstraint ee;
-        ee.TimeSeconds = req.DurationSeconds * 0.5f;
-        ee.EffectorBone = Animation::HumanBone::RightHand;
-        ee.WorldTarget = Mathematics::Vector3(comp.HandTargetX, comp.HandTargetY, comp.HandTargetZ);
-        ee.Weight = 1.0f;
-        req.EndEffectorConstraints.push_back(ee);
-    }
-
-    return req;
-}
 
 bool IsDescendantOf(ECS::World& world, ECS::EntityHandle candidate, ECS::EntityHandle ancestor)
 {
@@ -154,6 +121,31 @@ void DriveChildBoneTransforms(ECS::World& world,
         });
 }
 
+void ApplySkinnedMeshVisibility(ECS::World& world, ECS::EntityHandle rootEntity, bool visible)
+{
+    std::vector<ECS::EntityHandle> meshEntities;
+    if (world.HasComponent<Components::MeshRenderer>(rootEntity))
+        meshEntities.push_back(rootEntity);
+
+    // Query Parent+Name so disabled MeshRenderer children remain discoverable when re-enabling.
+    world.Query<ECS::Read<Components::Parent>, ECS::Read<Components::Name>>().Each(
+        [&](ECS::EntityHandle childEntity, const Components::Parent&, const Components::Name&)
+        {
+            if (world.HasComponent<Components::MeshRenderer>(childEntity) &&
+                IsDescendantOf(world, childEntity, rootEntity))
+            {
+                meshEntities.push_back(childEntity);
+            }
+        });
+
+    for (ECS::EntityHandle target : meshEntities)
+    {
+        ECS::Entity ent(&world, target);
+        if (ent.IsEnabled<Components::MeshRenderer>() != visible)
+            ent.SetEnabled<Components::MeshRenderer>(visible);
+    }
+}
+
 } // namespace
 
 bool KimodoMotionSystem::HasScheduledWork(ECS::World& world)
@@ -184,7 +176,13 @@ void KimodoMotionSystem::Update(ECS::World& world, float32 deltaTime)
         Animation::CanonicalHumanoidPose Pose;
         KimodoSkeletonKind Kind;
     };
+    struct PendingMeshVisibility
+    {
+        ECS::EntityHandle Entity;
+        bool Visible = true;
+    };
     std::vector<PendingChildDrive> childDrives;
+    std::vector<PendingMeshVisibility> meshVisibilityUpdates;
 
     world.Query<ECS::Write<Components::KimodoMotion>>().Each(
         [&](ECS::EntityHandle entity, Components::KimodoMotion& comp)
@@ -198,7 +196,23 @@ void KimodoMotionSystem::Update(ECS::World& world, float32 deltaTime)
 
             if (!entry.Initialized || entry.LastRevision != comp.DirtyRevision)
             {
-                entry.Clip = GenerateKimodoMotion(BuildRequestFromComponent(comp));
+                const KimodoMotionRequest req = BuildKimodoRequestFromComponent(comp);
+                if (comp.ModelVersion == KimodoModelVersion::RemotePyTorchServer && !comp.GetEndpointView().empty())
+                {
+                    KimodoRemoteEndpointConfig cfg;
+                    cfg.EndpointUrl = std::string(comp.GetEndpointView());
+                    cfg.Enabled = true;
+                    cfg.SkeletonKind = comp.SkeletonKind;
+                    cfg.Core30Only = comp.Core30Only;
+                    RemoteKimodoMotionProvider provider(cfg);
+                    provider.GenerateClip(req, entry.Clip, nullptr);
+                    entry.UsedRemoteLastBuild = provider.UsedRemoteLastCall();
+                }
+                else
+                {
+                    entry.Clip = GenerateKimodoMotion(req);
+                    entry.UsedRemoteLastBuild = false;
+                }
                 entry.LastRevision = comp.DirtyRevision;
                 entry.Initialized = true;
             }
@@ -227,13 +241,22 @@ void KimodoMotionSystem::Update(ECS::World& world, float32 deltaTime)
             entry.LastPose = pose;
             entry.LastRoot = rootSample;
 
+            const uint32 totalFrames = static_cast<uint32>(entry.Clip.Frames.size());
+            const float dur = std::max(1e-4f, entry.Clip.DurationSeconds);
+            const uint32 activeFrame = (totalFrames > 1u)
+                ? std::min(totalFrames - 1u, static_cast<uint32>(std::round((rootSample.TimeSeconds / dur) * static_cast<float>(totalFrames - 1u))))
+                : 0u;
+
             comp.ActiveRootX = rootSample.RootX;
             comp.ActiveRootY = rootSample.RootY;
             comp.ActiveRootZ = rootSample.RootZ;
             comp.ActiveHeadingDeg = rootSample.HeadingRadians * kRadToDeg;
+            comp.ActiveFrameIndex = activeFrame;
+            comp.TotalFrameCount = totalFrames;
             comp.ActiveIntent = static_cast<uint8>(entry.Clip.Intent);
             comp.LeftFootLocked = rootSample.LeftFootContact ? 1u : 0u;
             comp.RightFootLocked = rootSample.RightFootContact ? 1u : 0u;
+            comp.UsedRemoteInference = entry.UsedRemoteLastBuild ? 1u : 0u;
 
             // Live SkeletonStore skin-matrix palette update.
             if (const auto* skelRef = world.GetComponent<Components::SkeletonRef>(entity))
@@ -269,10 +292,20 @@ void KimodoMotionSystem::Update(ECS::World& world, float32 deltaTime)
 
             if (comp.DriveChildTransforms)
                 childDrives.push_back({entity, pose, comp.SkeletonKind});
+
+            if (!entry.MeshVisibilityInitialized || entry.LastShowSkinnedMesh != comp.ShowSkinnedMesh)
+            {
+                entry.MeshVisibilityInitialized = true;
+                entry.LastShowSkinnedMesh = comp.ShowSkinnedMesh;
+                meshVisibilityUpdates.push_back({entity, comp.ShowSkinnedMesh});
+            }
         });
 
     for (const PendingChildDrive& drive : childDrives)
         DriveChildBoneTransforms(world, drive.Entity, drive.Pose, drive.Kind);
+
+    for (const PendingMeshVisibility& vis : meshVisibilityUpdates)
+        ApplySkinnedMeshVisibility(world, vis.Entity, vis.Visible);
 
     for (auto it = g_Entries.begin(); it != g_Entries.end();)
     {
