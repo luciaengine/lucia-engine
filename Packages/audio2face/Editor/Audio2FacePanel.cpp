@@ -1,23 +1,31 @@
 #include "Audio2FacePanel.h"
 
+#include "Audio2FaceComponent.h"
 #include "Audio2FaceDemoSpawner.h"
 #include "Audio2FaceWavLoader.h"
 
 #include "Animation/Facial/FacialChannel.h"
 #include "Components/HierarchyQueries.h"
 #include "Core/Engine.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorUIHelpers.h"
 #include "Types/FormatNumber.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
-#include "UI/Controls/Slider.h"
+#include "UI/Controls/ScrollView.h"
 #include "UI/Controls/TextField.h"
-#include "UI/Controls/Toggle.h"
 #include "UndoRedo/History/EditChangeKind.h"
 #include "UndoRedo/IEditorCommand.h"
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
+#include <memory>
 #include <type_traits>
 #include <vector>
 
@@ -25,6 +33,8 @@ namespace GameEngine::Audio2Face
 {
 namespace
 {
+
+using Comp = Components::Audio2Face;
 
 static_assert(std::is_trivially_copyable_v<Audio2FacePanelState>,
               "Audio2FacePanelState must be trivially copyable for snapshot undo/redo.");
@@ -35,6 +45,18 @@ void CopyFixed(char* dst, size_t cap, std::string_view src)
     const size_t n = std::min(src.size(), cap - 1u);
     if (n > 0u)
         std::memcpy(dst, src.data(), n);
+}
+
+void MountScrollContent(ScrollView* scroll, UIElement* content)
+{
+    if (!scroll)
+        return;
+    scroll->AddClass("inspector-scrollview");
+    if (content && content->GetParent() == scroll)
+    {
+        if (auto owned = scroll->TakeChild(content))
+            scroll->AddContent(std::move(owned));
+    }
 }
 
 void DestroySubtree(ECS::World* world, ECS::EntityHandle root)
@@ -57,7 +79,8 @@ struct Audio2FacePanel::StateSnapshotTarget
                         Editor::UndoRedoService::SnapshotTarget::Snapshot& outBytes)
     {
         const auto ptr = st.Target.lock();
-        if (!ptr) return false;
+        if (!ptr)
+            return false;
         outBytes.resize(sizeof(Audio2FacePanelState));
         std::memcpy(outBytes.data(), ptr.get(), sizeof(Audio2FacePanelState));
         return true;
@@ -67,7 +90,8 @@ struct Audio2FacePanel::StateSnapshotTarget
                       const Editor::UndoRedoService::SnapshotTarget::Snapshot& bytes)
     {
         const auto ptr = st.Target.lock();
-        if (!ptr || bytes.size() != sizeof(Audio2FacePanelState)) return false;
+        if (!ptr || bytes.size() != sizeof(Audio2FacePanelState))
+            return false;
         std::memcpy(ptr.get(), bytes.data(), sizeof(Audio2FacePanelState));
         return true;
     }
@@ -79,7 +103,8 @@ struct Audio2FacePanel::StateSnapshotTarget
         st.Panel->PostSafeAction([alive = st.Alive, panel = st.Panel] {
             if (alive.lock())
             {
-                panel->RefreshControlsFromState();
+                panel->SyncToTargetEntity();
+                panel->RebuildControls();
                 panel->EvaluatePreviewFrame();
             }
         });
@@ -98,11 +123,16 @@ struct Audio2FacePanel::SpawnFaceCommand final : public Editor::IEditorCommand
     void Do() override
     {
         ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
-        if (!world) return;
+        if (!world)
+            return;
         const Audio2FaceSpawnReport report = SpawnTalkingFaceDemo(*world, Mathematics::Vector3(0.0f, 0.0f, 0.0f));
         SpawnedRoot = report.RootEntity;
         if (Alive.lock() && Panel)
+        {
+            Panel->m_SpawnedRoot = SpawnedRoot;
+            Panel->SyncToTargetEntity();
             Panel->SetStatus(report.Summary);
+        }
     }
 
     void Undo() override
@@ -111,7 +141,10 @@ struct Audio2FacePanel::SpawnFaceCommand final : public Editor::IEditorCommand
         DestroySubtree(world, SpawnedRoot);
         SpawnedRoot = {};
         if (Alive.lock() && Panel)
+        {
+            Panel->m_SpawnedRoot = {};
             Panel->SetStatus("Removed talking face demo.");
+        }
     }
 };
 
@@ -130,78 +163,8 @@ Audio2FacePanel::~Audio2FacePanel()
 
 void Audio2FacePanel::OnLayoutBound()
 {
-    if (auto* wav = FindById<TextField>("A2fWavPathField"_sid).Get())
-    {
-        wav->SetPlaceholder("Path to PCM/float WAV file (resampled to 16 kHz mono)");
-        wav->SetOnValueChanged([this](const std::string& val) {
-            Audio2FacePanelState next = *m_State;
-            CopyFixed(next.WavPath, sizeof(next.WavPath), val);
-            ApplyStateEdit("Change WAV Path", next);
-            EvaluatePreviewFrame();
-        });
-    }
-
-    if (auto* ep = FindById<TextField>("A2fEndpointField"_sid).Get())
-    {
-        ep->SetPlaceholder("Optional external microservice URL (empty = local formant solver)");
-        ep->SetOnValueChanged([this](const std::string& val) {
-            Audio2FacePanelState next = *m_State;
-            CopyFixed(next.EndpointUrl, sizeof(next.EndpointUrl), val);
-            ApplyStateEdit("Change Audio2Face Endpoint", next);
-        });
-    }
-
-    if (auto* ts = FindById<Toggle>("A2fTestSpeechToggle"_sid).Get())
-    {
-        ts->SetOnValueChanged([this](bool v) {
-            Audio2FacePanelState next = *m_State;
-            next.UseSyntheticSpeech = v;
-            ApplyStateEdit("Toggle Test Speech", next);
-            EvaluatePreviewFrame();
-        });
-    }
-
-    auto bindSlider = [this](StringId id, float minV, float maxV, const char* label, auto setter) {
-        if (auto* slider = FindById<Slider>(id).Get())
-        {
-            slider->SetMin(minV);
-            slider->SetMax(maxV);
-            slider->SetOnValueChanged([this, label, setter](const float& v) {
-                Audio2FacePanelState next = *m_State;
-                setter(next, v);
-                ApplyStateEdit(label, next);
-                EvaluatePreviewFrame();
-            });
-        }
-    };
-
-    bindSlider("A2fEmoBlendSlider"_sid, 0.0f, 1.0f, "Change Emotion Blend",
-               [](Audio2FacePanelState& s, float v) { s.EmotionBlend = v; });
-    bindSlider("A2fEmoNeutralSlider"_sid, 0.0f, 1.0f, "Change Neutral Emotion",
-               [](Audio2FacePanelState& s, float v) { s.EmotionNeutral = v; });
-    bindSlider("A2fEmoJoySlider"_sid, 0.0f, 1.0f, "Change Joy Emotion",
-               [](Audio2FacePanelState& s, float v) { s.EmotionJoy = v; });
-    bindSlider("A2fEmoAngerSlider"_sid, 0.0f, 1.0f, "Change Anger Emotion",
-               [](Audio2FacePanelState& s, float v) { s.EmotionAnger = v; });
-    bindSlider("A2fEmoSadnessSlider"_sid, 0.0f, 1.0f, "Change Sadness Emotion",
-               [](Audio2FacePanelState& s, float v) { s.EmotionSadness = v; });
-    bindSlider("A2fEmoFearSlider"_sid, 0.0f, 1.0f, "Change Fear Emotion",
-               [](Audio2FacePanelState& s, float v) { s.EmotionFear = v; });
-    bindSlider("A2fEmoSurpriseSlider"_sid, 0.0f, 1.0f, "Change Surprise Emotion",
-               [](Audio2FacePanelState& s, float v) { s.EmotionSurprise = v; });
-
-    bindSlider("A2fGainSlider"_sid, 0.2f, 8.0f, "Change Audio Gain",
-               [](Audio2FacePanelState& s, float v) { s.Gain = v; });
-    bindSlider("A2fAttackSlider"_sid, 0.0f, 0.95f, "Change Attack Smoothing",
-               [](Audio2FacePanelState& s, float v) { s.AttackSmoothing = v; });
-    bindSlider("A2fReleaseSlider"_sid, 0.0f, 0.95f, "Change Release Smoothing",
-               [](Audio2FacePanelState& s, float v) { s.ReleaseSmoothing = v; });
-    bindSlider("A2fRegSlider"_sid, 0.0f, 0.8f, "Change L2 Regularization",
-               [](Audio2FacePanelState& s, float v) { s.RegularizationL2 = v; });
-    bindSlider("A2fSymSlider"_sid, 0.0f, 1.0f, "Change Symmetry Coupling",
-               [](Audio2FacePanelState& s, float v) { s.SymmetryCoupling = v; });
-    bindSlider("A2fBlinkSlider"_sid, 0.0f, 40.0f, "Change Blink Rate",
-               [](Audio2FacePanelState& s, float v) { s.BlinkRatePerMin = v; });
+    MountScrollContent(FindById<ScrollView>("A2fScroll"_sid).Get(),
+                       FindById<UIElement>("A2fControlsHost"_sid).Get());
 
     if (auto* sampleBtn = FindById<Button>("A2fSampleButton"_sid).Get())
     {
@@ -212,18 +175,30 @@ void Audio2FacePanel::OnLayoutBound()
         });
     }
 
+    if (auto* resetBtn = FindById<Button>("A2fResetButton"_sid).Get())
+    {
+        resetBtn->SetOnClick([this](UIEvent&) {
+            ApplyStateEdit("Reset Audio2Face Defaults", Audio2FacePanelState{}, true);
+            RebuildControls();
+            EvaluatePreviewFrame();
+            SetStatus("Restored default Audio2Face parameters.");
+        });
+    }
+
     if (auto* spawnBtn = FindById<Button>("A2fSpawnDemoButton"_sid).Get())
     {
         spawnBtn->SetOnClick([this](UIEvent&) {
             auto cmd = std::make_unique<SpawnFaceCommand>();
             cmd->Alive = m_Alive;
             cmd->Panel = this;
-            if (m_Undo) m_Undo->Execute(std::move(cmd));
-            else cmd->Do();
+            if (m_Undo)
+                m_Undo->Execute(std::move(cmd));
+            else
+                cmd->Do();
         });
     }
 
-    RefreshControlsFromState();
+    RebuildControls();
     EvaluatePreviewFrame();
 }
 
@@ -232,25 +207,250 @@ void Audio2FacePanel::OnLayoutReconciled()
     OnLayoutBound();
 }
 
-void Audio2FacePanel::ApplyStateEdit(const char* label, const Audio2FacePanelState& next)
+ECS::EntityHandle Audio2FacePanel::ResolveTargetEntity(ECS::World* world) const
 {
-    if (std::memcmp(m_State.get(), &next, sizeof(Audio2FacePanelState)) == 0)
+    if (!world)
+        return {};
+    if (m_SpawnedRoot.IsValid() && world->IsValid(m_SpawnedRoot) && world->HasComponent<Comp>(m_SpawnedRoot))
+        return m_SpawnedRoot;
+    ECS::EntityHandle found{};
+    world->Query<ECS::Read<Comp>>().Each([&](ECS::EntityHandle e, const Comp&) {
+        if (!found.IsValid())
+            found = e;
+    });
+    return found;
+}
+
+void Audio2FacePanel::SyncToTargetEntity()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    const ECS::EntityHandle entity = ResolveTargetEntity(world);
+    if (!world || !entity.IsValid())
+        return;
+    const Comp* existing = world->GetComponent<Comp>(entity);
+    if (!existing)
         return;
 
-    if (m_Undo)
+    Comp next = *existing;
+    next.Enabled = m_State->Enabled;
+    next.UseSyntheticSpeech = m_State->UseSyntheticSpeech;
+    next.DriveChildFaceRig = m_State->DriveChildFaceRig;
+    next.EnableMicroSaccades = m_State->EnableMicroSaccades;
+    next.Gain = m_State->Gain;
+    next.AttackSmoothing = m_State->AttackSmoothing;
+    next.ReleaseSmoothing = m_State->ReleaseSmoothing;
+    next.RegularizationL2 = m_State->RegularizationL2;
+    next.SymmetryCoupling = m_State->SymmetryCoupling;
+    next.BlinkRatePerMin = m_State->BlinkRatePerMin;
+    next.EmotionBlend = m_State->EmotionBlend;
+    next.EmotionNeutral = m_State->EmotionNeutral;
+    next.EmotionJoy = m_State->EmotionJoy;
+    next.EmotionAnger = m_State->EmotionAnger;
+    next.EmotionSadness = m_State->EmotionSadness;
+    next.EmotionFear = m_State->EmotionFear;
+    next.EmotionSurprise = m_State->EmotionSurprise;
+    next.SetWavPath(m_State->WavPath);
+    next.SetEndpoint(m_State->EndpointUrl);
+    world->AddComponentImmediate(entity, next);
+}
+
+void Audio2FacePanel::ApplyStateEdit(const char* label, const Audio2FacePanelState& next, bool commit)
+{
+    if (!m_ActiveEdit && std::memcmp(m_State.get(), &next, sizeof(Audio2FacePanelState)) == 0)
+        return;
+
+    auto write = [this, next]() {
+        *m_State = next;
+        SyncToTargetEntity();
+    };
+
+    if (!m_Undo)
     {
-        StateSnapshotTarget target{m_State, m_Alive, this};
-        auto edit = m_Undo->BeginInteractiveEdit(
+        write();
+        return;
+    }
+
+    StateSnapshotTarget target{m_State, m_Alive, this};
+    if (!m_ActiveEdit)
+    {
+        m_ActiveEdit = m_Undo->BeginInteractiveEdit(
             label,
             Editor::UndoRedoService::SnapshotTarget(
                 target, &StateSnapshotTarget::Capture,
                 &StateSnapshotTarget::Apply, &StateSnapshotTarget::Notify));
-        edit.Preview([this, &next] { *m_State = next; });
-        edit.Commit();
+    }
+    if (!m_ActiveEdit)
+    {
+        write();
+        return;
+    }
+    if (commit)
+    {
+        write();
+        m_ActiveEdit.Commit();
+        m_ActiveEdit = Editor::UndoRedoService::InteractiveEdit{};
     }
     else
     {
-        *m_State = next;
+        m_ActiveEdit.Preview(write);
+    }
+}
+
+void Audio2FacePanel::RebuildControls()
+{
+    auto* host = FindById<UIElement>("A2fControlsHost"_sid).Get();
+    if (!host)
+        return;
+    InspectorDrag::FinalizeAndClearLabelDragState();
+    m_OutJaw = nullptr;
+    m_OutFunnel = nullptr;
+    m_OutPucker = nullptr;
+    m_OutSmile = nullptr;
+    m_OutBrow = nullptr;
+    m_OutBlink = nullptr;
+    m_OutEnergy = nullptr;
+    host->RemoveAllChildren();
+
+    auto makeFoldout = [&](const char* title) -> UIElement* {
+        auto fold = std::make_unique<Foldout>();
+        fold->SetTitle(title);
+        fold->AddClass("rp-foldout");
+        fold->AddClass("inspector-component-section");
+        if (UIElement* titleEl = InspectorDrag::FindChildByClass(fold->GetHeader(), "foldout-title"))
+            titleEl->AddClass("inspector-component-section-title");
+        fold->SetExpanded(true);
+        UIElement* body = fold->GetContentContainer();
+        host->AddChild(std::move(fold));
+        return body;
+    };
+
+    auto addSlider = [&](UIElement* parent, const char* label, float initial, float minV, float maxV, float defV,
+                         const char* unit, const char* tip,
+                         std::function<void(Audio2FacePanelState&, float)> setter) {
+        const auto row = InspectorDrag::AddFloatSliderRow(
+            parent, label, initial, minV, maxV,
+            [this, label, setter](float v) {
+                Audio2FacePanelState next = *m_State;
+                setter(next, v);
+                ApplyStateEdit(label, next, false);
+                EvaluatePreviewFrame();
+            },
+            [this, label, setter](float v) {
+                Audio2FacePanelState next = *m_State;
+                setter(next, v);
+                ApplyStateEdit(label, next, true);
+                EvaluatePreviewFrame();
+            },
+            tip, unit);
+        InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, defV);
+    };
+
+    if (UIElement* body = makeFoldout("Audio Input & Bridge"))
+    {
+        InspectorDrag::AddToggleRow(
+            body, "Enabled", m_State->Enabled,
+            [this](bool v) {
+                Audio2FacePanelState next = *m_State;
+                next.Enabled = v;
+                ApplyStateEdit("Toggle Audio2Face", next, true);
+            },
+            "Enable or disable live Audio2Face solving on the active entity.");
+        InspectorDrag::AddToggleRow(
+            body, "Test Speech", m_State->UseSyntheticSpeech,
+            [this](bool v) {
+                Audio2FacePanelState next = *m_State;
+                next.UseSyntheticSpeech = v;
+                ApplyStateEdit("Toggle Test Speech", next, true);
+                EvaluatePreviewFrame();
+            },
+            "Use the built-in synthetic speech cadence generator for live preview without a WAV file.");
+        InspectorDrag::AddToggleRow(
+            body, "Drive Face Rig", m_State->DriveChildFaceRig,
+            [this](bool v) {
+                Audio2FacePanelState next = *m_State;
+                next.DriveChildFaceRig = v;
+                ApplyStateEdit("Toggle Child Face Rig", next, true);
+            },
+            "Animate procedural child jaw/eye/brow entities in addition to MorphTargetWeights.");
+
+        if (TextField* wav = InspectorUI::AddTextRow(
+                body, "WAV File Path", m_State->WavPath,
+                "Path to a PCM/float WAV file (resampled to 16 kHz mono)."))
+        {
+            wav->SetPlaceholder("Path to PCM/float WAV file (16 kHz mono)");
+            wav->SetOnValueChanged([this](const std::string& val) {
+                Audio2FacePanelState next = *m_State;
+                CopyFixed(next.WavPath, sizeof(next.WavPath), val);
+                ApplyStateEdit("Change WAV Path", next, true);
+                EvaluatePreviewFrame();
+            });
+        }
+
+        if (TextField* ep = InspectorUI::AddTextRow(
+                body, "External Endpoint", m_State->EndpointUrl,
+                "Optional external microservice URL. Leave empty for local clean-room formant solving."))
+        {
+            ep->SetPlaceholder("Optional external URL (empty = local solver)");
+            ep->SetOnValueChanged([this](const std::string& val) {
+                Audio2FacePanelState next = *m_State;
+                CopyFixed(next.EndpointUrl, sizeof(next.EndpointUrl), val);
+                ApplyStateEdit("Change Audio2Face Endpoint", next, true);
+            });
+        }
+    }
+
+    if (UIElement* body = makeFoldout("6-Axis Emotion Modulator"))
+    {
+        addSlider(body, "Emotion Blend", m_State->EmotionBlend, 0.0f, 1.0f, 0.75f, "", "Overall emotion blend weight.",
+                  [](Audio2FacePanelState& s, float v) { s.EmotionBlend = v; });
+        addSlider(body, "Neutral", m_State->EmotionNeutral, 0.0f, 1.0f, 0.60f, "", "Neutral baseline weight.",
+                  [](Audio2FacePanelState& s, float v) { s.EmotionNeutral = v; });
+        addSlider(body, "Joy", m_State->EmotionJoy, 0.0f, 1.0f, 0.25f, "", "Joy emotion weight.",
+                  [](Audio2FacePanelState& s, float v) { s.EmotionJoy = v; });
+        addSlider(body, "Anger", m_State->EmotionAnger, 0.0f, 1.0f, 0.0f, "", "Anger emotion weight.",
+                  [](Audio2FacePanelState& s, float v) { s.EmotionAnger = v; });
+        addSlider(body, "Sadness", m_State->EmotionSadness, 0.0f, 1.0f, 0.0f, "", "Sadness emotion weight.",
+                  [](Audio2FacePanelState& s, float v) { s.EmotionSadness = v; });
+        addSlider(body, "Fear", m_State->EmotionFear, 0.0f, 1.0f, 0.0f, "", "Fear emotion weight.",
+                  [](Audio2FacePanelState& s, float v) { s.EmotionFear = v; });
+        addSlider(body, "Surprise", m_State->EmotionSurprise, 0.0f, 1.0f, 0.15f, "", "Surprise emotion weight.",
+                  [](Audio2FacePanelState& s, float v) { s.EmotionSurprise = v; });
+    }
+
+    if (UIElement* body = makeFoldout("PGD Blendshape Solver"))
+    {
+        addSlider(body, "Gain", m_State->Gain, 0.2f, 8.0f, 3.2f, "", "Input audio gain multiplier.",
+                  [](Audio2FacePanelState& s, float v) { s.Gain = v; });
+        addSlider(body, "Attack Smooth", m_State->AttackSmoothing, 0.0f, 0.95f, 0.25f, "", "Temporal smoothing on channel rise.",
+                  [](Audio2FacePanelState& s, float v) { s.AttackSmoothing = v; });
+        addSlider(body, "Release Smooth", m_State->ReleaseSmoothing, 0.0f, 0.95f, 0.55f, "", "Temporal smoothing on channel decay.",
+                  [](Audio2FacePanelState& s, float v) { s.ReleaseSmoothing = v; });
+        addSlider(body, "L2 Regularization", m_State->RegularizationL2, 0.0f, 0.8f, 0.08f, "", "Ridge shrinkage preventing saturated weights.",
+                  [](Audio2FacePanelState& s, float v) { s.RegularizationL2 = v; });
+        addSlider(body, "Symmetry", m_State->SymmetryCoupling, 0.0f, 1.0f, 0.65f, "", "Left/right bilateral coupling.",
+                  [](Audio2FacePanelState& s, float v) { s.SymmetryCoupling = v; });
+        addSlider(body, "Blink Rate", m_State->BlinkRatePerMin, 0.0f, 40.0f, 16.0f, "/min", "Periodic natural blink rate.",
+                  [](Audio2FacePanelState& s, float v) { s.BlinkRatePerMin = v; });
+        InspectorDrag::AddToggleRow(
+            body, "Micro-Saccades", m_State->EnableMicroSaccades,
+            [this](bool v) {
+                Audio2FacePanelState next = *m_State;
+                next.EnableMicroSaccades = v;
+                ApplyStateEdit("Toggle Micro-Saccades", next, true);
+                EvaluatePreviewFrame();
+            },
+            "Add subtle involuntary eye gaze motion.");
+    }
+
+    if (UIElement* body = makeFoldout("Live Channel Readouts"))
+    {
+        m_OutJaw = InspectorUI::AddReadoutRow(body, "JawOpen", nullptr, "0.00", nullptr);
+        m_OutFunnel = InspectorUI::AddReadoutRow(body, "MouthFunnel", nullptr, "0.00", nullptr);
+        m_OutPucker = InspectorUI::AddReadoutRow(body, "MouthPucker", nullptr, "0.00", nullptr);
+        m_OutSmile = InspectorUI::AddReadoutRow(body, "Smile (Avg)", nullptr, "0.00", nullptr);
+        m_OutBrow = InspectorUI::AddReadoutRow(body, "BrowInnerUp", nullptr, "0.00", nullptr);
+        m_OutBlink = InspectorUI::AddReadoutRow(body, "EyeBlink (Avg)", nullptr, "0.00", nullptr);
+        m_OutEnergy = InspectorUI::AddReadoutRow(body, "RMS Energy", nullptr, "0.000", nullptr);
     }
 }
 
@@ -281,6 +481,7 @@ void Audio2FacePanel::EvaluatePreviewFrame()
     cfg.SymmetryCoupling = m_State->SymmetryCoupling;
     cfg.BlinkRatePerMin = m_State->BlinkRatePerMin;
     cfg.EmotionBlend = m_State->EmotionBlend;
+    cfg.EnableMicroSaccades = m_State->EnableMicroSaccades;
     m_PreviewSolver.SetConfig(cfg);
 
     Audio2EmotionWeights emo;
@@ -300,61 +501,30 @@ void Audio2FacePanel::EvaluatePreviewFrame()
 
     Animation::FacialPose pose;
     m_PreviewSolver.Evaluate(frame, pose);
+    const auto& feat = m_PreviewSolver.GetLastFeatures();
 
-    if (auto* l = FindById<Label>("A2fOutJaw"_sid).Get())
-        l->SetText(FormatFixed(pose.GetWeight(Animation::FacialChannel::JawOpen), 2));
-    if (auto* l = FindById<Label>("A2fOutFunnel"_sid).Get())
-        l->SetText(FormatFixed(pose.GetWeight(Animation::FacialChannel::MouthFunnel), 2));
-    if (auto* l = FindById<Label>("A2fOutPucker"_sid).Get())
-        l->SetText(FormatFixed(pose.GetWeight(Animation::FacialChannel::MouthPucker), 2));
-    if (auto* l = FindById<Label>("A2fOutSmile"_sid).Get())
+    if (m_OutJaw)
+        m_OutJaw->SetText(FormatFixed(pose.GetWeight(Animation::FacialChannel::JawOpen), 2));
+    if (m_OutFunnel)
+        m_OutFunnel->SetText(FormatFixed(pose.GetWeight(Animation::FacialChannel::MouthFunnel), 2));
+    if (m_OutPucker)
+        m_OutPucker->SetText(FormatFixed(pose.GetWeight(Animation::FacialChannel::MouthPucker), 2));
+    if (m_OutSmile)
     {
         const float smile = 0.5f * (pose.GetWeight(Animation::FacialChannel::MouthSmileLeft) +
                                     pose.GetWeight(Animation::FacialChannel::MouthSmileRight));
-        l->SetText(FormatFixed(smile, 2));
+        m_OutSmile->SetText(FormatFixed(smile, 2));
     }
-    if (auto* l = FindById<Label>("A2fOutBrow"_sid).Get())
-        l->SetText(FormatFixed(pose.GetWeight(Animation::FacialChannel::BrowInnerUp), 2));
-    if (auto* l = FindById<Label>("A2fOutBlink"_sid).Get())
+    if (m_OutBrow)
+        m_OutBrow->SetText(FormatFixed(pose.GetWeight(Animation::FacialChannel::BrowInnerUp), 2));
+    if (m_OutBlink)
     {
         const float blink = 0.5f * (pose.GetWeight(Animation::FacialChannel::EyeBlinkLeft) +
                                     pose.GetWeight(Animation::FacialChannel::EyeBlinkRight));
-        l->SetText(FormatFixed(blink, 2));
+        m_OutBlink->SetText(FormatFixed(blink, 2));
     }
-
-    RefreshControlsFromState();
-}
-
-void Audio2FacePanel::RefreshControlsFromState()
-{
-    if (auto* f = FindById<TextField>("A2fWavPathField"_sid).Get())
-        f->SetValueWithoutNotify(m_State->WavPath);
-    if (auto* f = FindById<TextField>("A2fEndpointField"_sid).Get())
-        f->SetValueWithoutNotify(m_State->EndpointUrl);
-    if (auto* t = FindById<Toggle>("A2fTestSpeechToggle"_sid).Get())
-        t->SetValueWithoutNotify(m_State->UseSyntheticSpeech);
-
-    auto setSlider = [this](StringId sId, StringId lId, float val, int decimals) {
-        if (auto* s = FindById<Slider>(sId).Get())
-            s->SetValueWithoutNotify(val);
-        if (auto* l = FindById<Label>(lId).Get())
-            l->SetText(FormatFixed(val, decimals));
-    };
-
-    setSlider("A2fEmoBlendSlider"_sid, "A2fEmoBlendValue"_sid, m_State->EmotionBlend, 2);
-    setSlider("A2fEmoNeutralSlider"_sid, "A2fEmoNeutralValue"_sid, m_State->EmotionNeutral, 2);
-    setSlider("A2fEmoJoySlider"_sid, "A2fEmoJoyValue"_sid, m_State->EmotionJoy, 2);
-    setSlider("A2fEmoAngerSlider"_sid, "A2fEmoAngerValue"_sid, m_State->EmotionAnger, 2);
-    setSlider("A2fEmoSadnessSlider"_sid, "A2fEmoSadnessValue"_sid, m_State->EmotionSadness, 2);
-    setSlider("A2fEmoFearSlider"_sid, "A2fEmoFearValue"_sid, m_State->EmotionFear, 2);
-    setSlider("A2fEmoSurpriseSlider"_sid, "A2fEmoSurpriseValue"_sid, m_State->EmotionSurprise, 2);
-
-    setSlider("A2fGainSlider"_sid, "A2fGainValue"_sid, m_State->Gain, 2);
-    setSlider("A2fAttackSlider"_sid, "A2fAttackValue"_sid, m_State->AttackSmoothing, 2);
-    setSlider("A2fReleaseSlider"_sid, "A2fReleaseValue"_sid, m_State->ReleaseSmoothing, 2);
-    setSlider("A2fRegSlider"_sid, "A2fRegValue"_sid, m_State->RegularizationL2, 2);
-    setSlider("A2fSymSlider"_sid, "A2fSymValue"_sid, m_State->SymmetryCoupling, 2);
-    setSlider("A2fBlinkSlider"_sid, "A2fBlinkValue"_sid, m_State->BlinkRatePerMin, 1);
+    if (m_OutEnergy)
+        m_OutEnergy->SetText(FormatFixed(feat.RmsEnergy, 3));
 }
 
 void Audio2FacePanel::SetStatus(const std::string& message)

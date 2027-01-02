@@ -5,102 +5,21 @@
       <Label id="KmTitle" class="km-title" text="Kimodo Motion" />
     </UIElement>
     <UIElement class="km-header-actions">
-      <Button id="KmSpawnHumanoidButton" class="small km-action-btn" text="Spawn Demo Humanoid" tooltip="Spawn an articulated humanoid driven by the live Kimodo Motion solver and SkeletonStore." />
-      <Button id="KmSpawnAllFiveButton" class="small km-action-btn" text="Spawn All 5 Animation Demos" tooltip="Spawn a showcase stage with five articulated humanoids running AjianMotion, NekoAnimator, CrayonHumans, KimodoMotion, and Audio2Face side by side." />
+      <Button id="KmSpawnHumanoidButton" class="small primary km-action-btn" text="Spawn Demo Humanoid" tooltip="Spawn an articulated humanoid driven by the live Kimodo Motion solver and SkeletonStore." />
+      <Button id="KmSpawnAllFiveButton" class="small secondary km-action-btn" text="Spawn All 5 Animation Demos" tooltip="Spawn a showcase stage with five articulated humanoids running AjianMotion, NekoAnimator, CrayonHumans, KimodoMotion, and Audio2Face side by side." />
     </UIElement>
   </UIElement>
   <Label id="KmSubtitle" class="km-subtitle" text="Two-stage clean-room kinematic motion synthesis: root trajectory planning followed by constraint-conditioned full-body articulation for SOMA (77/30-joint) and G1 (34-joint) rigs." />
   <Label id="KmStatusLabel" class="km-status" text="Ready. Edit parameters or click Generate to synthesize a clip." />
-  <ScrollView id="KmScroll" class="km-scroll">
-    <UIElement id="KmContent" class="km-content">
-      <UIElement class="km-card">
-        <Label class="km-section-title" text="Rig &amp; Prompt" />
-        <UIElement class="km-row">
-          <Label class="km-label" text="Skeleton" />
-          <Dropdown id="KmSkeletonDropdown" class="km-field" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="SOMA Core 30" />
-          <Toggle id="KmCore30Toggle" class="km-toggle" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="Motion Prompt" />
-          <TextField id="KmPromptField" class="km-field" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="External Endpoint" />
-          <TextField id="KmEndpointField" class="km-field" />
-        </UIElement>
-      </UIElement>
-      <UIElement class="km-card">
-        <Label class="km-section-title" text="Trajectory &amp; Constraints" />
-        <UIElement class="km-row">
-          <Label class="km-label" text="Duration (s)" />
-          <Slider id="KmDurationSlider" class="km-slider" />
-          <Label id="KmDurationValue" class="km-value" text="4.0" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="Speed (m/s)" />
-          <Slider id="KmSpeedSlider" class="km-slider" />
-          <Label id="KmSpeedValue" class="km-value" text="1.35" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="Waypoint End X" />
-          <Slider id="KmWaypointXSlider" class="km-slider" />
-          <Label id="KmWaypointXValue" class="km-value" text="0.00" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="Waypoint End Z" />
-          <Slider id="KmWaypointZSlider" class="km-slider" />
-          <Label id="KmWaypointZValue" class="km-value" text="2.40" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="Foot Contact Lock" />
-          <Toggle id="KmFootLockToggle" class="km-toggle" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="Hand IK Target" />
-          <Toggle id="KmHandTargetToggle" class="km-toggle" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="Target X / Y / Z" />
-          <Slider id="KmHandXSlider" class="km-slider-compact" />
-          <Slider id="KmHandYSlider" class="km-slider-compact" />
-          <Slider id="KmHandZSlider" class="km-slider-compact" />
-        </UIElement>
-      </UIElement>
-      <UIElement class="km-card">
-        <Label class="km-section-title" text="Timeline &amp; Export" />
-        <UIElement class="km-row">
-          <Label class="km-label" text="Scrub Time" />
-          <Slider id="KmTimelineSlider" class="km-slider" />
-          <Label id="KmTimelineValue" class="km-value" text="0.00 s" />
-        </UIElement>
-        <UIElement class="km-toolbar-row">
-          <Button id="KmGenerateButton" class="small km-action-btn" text="Generate" tooltip="Synthesize Stage 1 trajectory and Stage 2 body motion." />
-          <Button id="KmPlayButton" class="small km-action-btn" text="Play / Pause" tooltip="Toggle live preview playback on the selected Kimodo entity." />
-          <Button id="KmExportBvhButton" class="small km-action-btn" text="Export BVH" tooltip="Export the synthesized motion clip as a BVH file under Generated/KimodoMotion/." />
-        </UIElement>
-      </UIElement>
-      <UIElement class="km-card">
-        <Label class="km-section-title" text="Synthesized Diagnostics" />
-        <UIElement class="km-row">
-          <Label class="km-label" text="Parsed Intent" />
-          <Label id="KmIntentReadout" class="km-readout" text="Walk" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="Frame Count" />
-          <Label id="KmFramesReadout" class="km-readout" text="0" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="Root Position" />
-          <Label id="KmRootReadout" class="km-readout" text="0.00, 0.00, 0.00" />
-        </UIElement>
-        <UIElement class="km-row">
-          <Label class="km-label" text="Contacts (L / R)" />
-          <Label id="KmContactReadout" class="km-readout" text="Locked / Locked" />
-        </UIElement>
-      </UIElement>
-    </UIElement>
-  </ScrollView>
+  <UIElement class="km-toolbar-row">
+    <Button id="KmGenerateButton" class="small secondary km-action-btn" text="Generate" tooltip="Synthesize Stage 1 trajectory and Stage 2 body motion." />
+    <Button id="KmPlayButton" class="small secondary km-action-btn" text="Play / Pause" tooltip="Toggle live preview playback on the active Kimodo entity." />
+    <Button id="KmExportBvhButton" class="small secondary km-action-btn" text="Export BVH" tooltip="Export the synthesized motion clip as a BVH file under Assets/Exports/KimodoMotion/." />
+    <Button id="KmResetButton" class="small secondary km-action-btn" text="Reset Defaults" tooltip="Restore default Kimodo Motion parameters." />
+  </UIElement>
+  <UIElement class="km-scroll-host">
+    <ScrollView id="KmScroll" class="inspector-scrollview">
+      <UIElement id="KmControlsHost" class="km-controls-host inspector-panel" />
+    </ScrollView>
+  </UIElement>
 </UIElement>

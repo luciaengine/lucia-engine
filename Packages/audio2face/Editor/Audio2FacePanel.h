@@ -2,6 +2,7 @@
 
 #include "Audio2FaceFormantSolver.h"
 
+#include "ECS/ECS.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "UI/AssetBoundDockPanel.h"
 #include "UndoRedo/UndoRedoService.h"
@@ -9,12 +10,24 @@
 #include <memory>
 #include <string>
 
+namespace GameEngine
+{
+class Label;
+namespace ECS
+{
+class World;
+}
+}
+
 namespace GameEngine::Audio2Face
 {
 
 struct Audio2FacePanelState
 {
+    bool Enabled = true;
     bool UseSyntheticSpeech = true;
+    bool DriveChildFaceRig = true;
+    bool EnableMicroSaccades = true;
     float Gain = 3.2f;
     float AttackSmoothing = 0.25f;
     float ReleaseSmoothing = 0.55f;
@@ -54,15 +67,27 @@ class Audio2FacePanel final : public Editor::AssetBoundDockPanel, public Editor:
 
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
-    void ApplyStateEdit(const char* label, const Audio2FacePanelState& next);
+    void RebuildControls();
+    void ApplyStateEdit(const char* label, const Audio2FacePanelState& next, bool commit);
+    void SyncToTargetEntity();
+    ECS::EntityHandle ResolveTargetEntity(ECS::World* world) const;
     void EvaluatePreviewFrame();
-    void RefreshControlsFromState();
     void SetStatus(const std::string& message);
 
     std::shared_ptr<Audio2FacePanelState> m_State;
     std::shared_ptr<bool> m_Alive;
+    ECS::EntityHandle m_SpawnedRoot{};
     FormantAudio2FaceProvider m_PreviewSolver;
     Editor::UndoRedoService* m_Undo = nullptr;
+    Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
+
+    Label* m_OutJaw = nullptr;
+    Label* m_OutFunnel = nullptr;
+    Label* m_OutPucker = nullptr;
+    Label* m_OutSmile = nullptr;
+    Label* m_OutBrow = nullptr;
+    Label* m_OutBlink = nullptr;
+    Label* m_OutEnergy = nullptr;
 };
 
 } // namespace GameEngine::Audio2Face
