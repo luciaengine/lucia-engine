@@ -92,6 +92,7 @@ public:
     void ClearMaximizedLayout() { m_SavedRoot.reset(); }
     bool ToggleMaximizeLeaf(const std::string& panelId);
     bool IsMaximized() const { return m_SavedRoot != nullptr; }
+    std::string FindPanelIdForElement(const UIElement* element) const;
 
     void ShowDockDragGhost(const std::string& title, float mouseX, float mouseY, float tabW = 0.f, float tabH = 0.f);
     void UpdateDockDragGhostPosition(float mouseX, float mouseY);

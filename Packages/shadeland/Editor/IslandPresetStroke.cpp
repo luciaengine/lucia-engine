@@ -31,20 +31,29 @@ std::vector<BrushPreset> LibraryPresets()
     const auto library = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById("preset_library");
     if (!library)
         return presets;
-    for (const auto& root : library->GetFolders())
-    {
-        if (root.Path != "stylized")
-            continue;
-        for (const auto& group : root.Children)
+    auto collectStylized = [&](auto&& self, const std::vector<Editor::VirtualLibraryFolder>& folders) -> void {
+        for (const auto& node : folders)
         {
-            // The aggregate folders repeat items in the habitat folders.
-            if (group.Path == "stylized/all" || group.Path == "stylized/rocks")
-                continue;
-            for (const auto& item : library->ListItems(group.Path, {}))
-                if (!item.IsFolder)
-                    presets.push_back({item.VirtualUri, item.Label, group.Label});
+            if (node.Path == "stylized")
+            {
+                for (const auto& group : node.Children)
+                {
+                    // The aggregate and output-variant folders repeat items from the habitat folders.
+                    if (group.Path == "stylized/all" || group.Path == "stylized/rocks" ||
+                        group.Path == "stylized/painted" || group.Path == "stylized/pixel" ||
+                        group.Path == "stylized/saved")
+                        continue;
+                    for (const auto& item : library->ListItems(group.Path, {}))
+                        if (!item.IsFolder)
+                            presets.push_back({item.VirtualUri, item.Label, group.Label});
+                }
+                return;
+            }
+            if (!node.Children.empty())
+                self(self, node.Children);
         }
-    }
+    };
+    collectStylized(collectStylized, library->GetFolders());
     return presets;
 }
 

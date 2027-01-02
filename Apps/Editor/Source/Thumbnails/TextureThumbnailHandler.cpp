@@ -211,7 +211,7 @@ std::string TextureThumbnailHandler::MakeCacheFileName(const std::filesystem::pa
 bool TextureThumbnailHandler::IsDecodableSourceExtension(const std::filesystem::path& assetPath)
 {
     const auto ext = LowerCaseExtension(assetPath);
-    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".gif" ||
            ext == ".tga" || ext == ".hdr" || ext == ".exr" || ext == ".webp" || IsTextureContainerExtension(ext);
 }
 

@@ -1117,7 +1117,22 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                                 if (previewGen != m_VirtualPreviewGeneration || m_ActiveVirtualPreviewUri != vUri)
                                     return;
                                 m_ActiveVirtualPreviewPath = previewPath;
-                                Editor::EditorSceneCommands::Get().RegisterImportedAssets({previewPath});
+                                std::vector<std::filesystem::path> toRegister{previewPath};
+                                // Register companion procedural PBR maps alongside ephemeral .material previews
+                                // so TextureService resolves every texture GUID on the first render.
+                                if (LowerCaseExtension(previewPath) == ".material")
+                                {
+                                    const std::filesystem::path dir = previewPath.parent_path();
+                                    const std::string stem = previewPath.stem().string();
+                                    std::error_code ec;
+                                    for (const char* suffix : {"_albedo.tga", "_normal.tga", "_orm.tga", "_height.tga"})
+                                    {
+                                        const std::filesystem::path texPath = dir / (stem + suffix);
+                                        if (std::filesystem::exists(texPath, ec) && !ec)
+                                            toRegister.push_back(texPath);
+                                    }
+                                }
+                                Editor::EditorSceneCommands::Get().RegisterImportedAssets(toRegister);
                                 Editor::EditorSceneCommands::Get().SetAssetPreview(previewPath, true);
                             });
                         });
@@ -1627,7 +1642,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             {
                 if (m_TreeProvider->IsSmartFoldersSection(id) || m_TreeProvider->IsAssetsRoot(id) ||
                     m_TreeProvider->IsPresetsSection(id) || m_TreeProvider->IsOnlineAssetsSection(id) ||
-                    m_TreeProvider->IsVirtualLibraryRoot(id))
+                    m_TreeProvider->IsTopLevelVirtualLibraryRoot(id))
                     folderIconElement->AddClass("hidden");
                 else
                     folderIconElement->RemoveClass("hidden");
@@ -6075,6 +6090,11 @@ void AssetsBrowserController::SelectVirtualLibraryFolder(const std::string& libr
         const std::string parentRel = (slash == std::string::npos) ? std::string{} : folderPath.substr(0, slash);
         parentVirtual = std::filesystem::path(scheme + parentRel);
     }
+    else if (const std::string parentLibId = lib->GetParentLibraryId(); !parentLibId.empty())
+    {
+        if (auto parentLib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(parentLibId))
+            parentVirtual = std::filesystem::path(parentLib->GetScheme());
+    }
 
     const auto listed = lib->ListItems(folderPath, m_SearchQuery);
     std::vector<AssetsGridDataProvider::VirtualGridItem> gridItems;
@@ -6093,6 +6113,22 @@ void AssetsBrowserController::SelectVirtualLibraryFolder(const std::string& libr
         gridItems.push_back(std::move(gi));
     }
 
+    if (folderPath.empty() && m_SearchQuery.empty())
+    {
+        for (const auto& child : Editor::EditorAssetsVirtualLibraryRegistry::Get().GetLibraries())
+        {
+            if (child && child->GetParentLibraryId() == libraryId)
+            {
+                AssetsGridDataProvider::VirtualGridItem gi{};
+                gi.VirtualUri = child->GetScheme();
+                gi.Label = child->GetLabel();
+                gi.TypeKey = "Folder";
+                gi.IsDir = true;
+                gridItems.push_back(std::move(gi));
+            }
+        }
+    }
+
     m_GridProvider->LoadVirtualItems(gridItems, parentVirtual);
     if (m_Grid)
         m_Grid->RefreshFromProvider();
@@ -6108,6 +6144,17 @@ void AssetsBrowserController::SyncTreeToVirtualLibraryFolder(const std::string& 
     if (!m_Tree || !m_TreeProvider || !m_TreeSelection)
         return;
 
+    if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(libraryId))
+    {
+        std::string ancestorId = lib->GetParentLibraryId();
+        while (!ancestorId.empty())
+        {
+            if (const TreeId ancRoot = m_TreeProvider->FindVirtualLibraryNodeId(ancestorId, ""); ancRoot != 0)
+                m_Tree->SetExpanded(ancRoot, true);
+            auto parentLib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(ancestorId);
+            ancestorId = parentLib ? parentLib->GetParentLibraryId() : std::string{};
+        }
+    }
     if (const TreeId rootId = m_TreeProvider->FindVirtualLibraryNodeId(libraryId, ""); rootId != 0)
         m_Tree->SetExpanded(rootId, true);
 

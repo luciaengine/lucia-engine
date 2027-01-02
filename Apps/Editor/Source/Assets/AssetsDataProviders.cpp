@@ -884,12 +884,18 @@ void AssetsTreeDataProvider::RefreshVirtualLibraries()
         return;
     }
 
-    // Match the file list's ascending name order, independent of registration order.
+    // Pin "All" strictly first, then ascending name order independent of registration order.
     auto sortChildren = [this](std::vector<TreeId>& ids)
     {
         std::stable_sort(ids.begin(), ids.end(), [this](TreeId left, TreeId right)
         {
-            return std::string_view(GetLabel(left)) < std::string_view(GetLabel(right));
+            const std::string_view leftLabel(GetLabel(left));
+            const std::string_view rightLabel(GetLabel(right));
+            const bool leftIsAll = (leftLabel == "All");
+            const bool rightIsAll = (rightLabel == "All");
+            if (leftIsAll != rightIsAll)
+                return leftIsAll;
+            return leftLabel < rightLabel;
         });
     };
 
@@ -932,6 +938,11 @@ void AssetsTreeDataProvider::RefreshVirtualLibraries()
         }
     }
 
+    // Two-pass assembly so child virtual libraries can nest directly under their parent library root.
+    FastHashMap<std::string, size_t> rootNodeIdxByLibId;
+    std::vector<std::pair<std::string, TreeId>> createdRoots;
+    createdRoots.reserve(libs.size());
+
     for (const auto& lib : libs)
     {
         if (!lib)
@@ -953,6 +964,7 @@ void AssetsTreeDataProvider::RefreshVirtualLibraries()
         m_Nodes.push_back(std::move(root));
         m_IndexById[rootId] = rootIdx;
         m_Populated.insert(rootId);
+        rootNodeIdxByLibId[libId] = rootIdx;
 
         std::vector<TreeId> childIds;
         childIds.reserve(folders.size());
@@ -961,9 +973,29 @@ void AssetsTreeDataProvider::RefreshVirtualLibraries()
         sortChildren(childIds);
         m_Nodes[rootIdx].children = std::move(childIds);
 
+        createdRoots.emplace_back(lib->GetParentLibraryId(), rootId);
+    }
+
+    std::vector<size_t> parentRootIndicesToSort;
+    for (const auto& [parentLibId, rootId] : createdRoots)
+    {
+        if (!parentLibId.empty())
+        {
+            if (auto pit = rootNodeIdxByLibId.find(parentLibId); pit != rootNodeIdxByLibId.end())
+            {
+                auto& parentNode = m_Nodes[pit->second];
+                parentNode.children.push_back(rootId);
+                parentNode.expandable = true;
+                parentRootIndicesToSort.push_back(pit->second);
+                continue;
+            }
+        }
         m_Roots.insert(m_Roots.begin() + static_cast<std::ptrdiff_t>(insertPos), rootId);
         ++insertPos;
     }
+
+    for (size_t parentIdx : parentRootIndicesToSort)
+        sortChildren(m_Nodes[parentIdx].children);
 
     MarkAllChanged();
 }
@@ -979,6 +1011,12 @@ bool AssetsTreeDataProvider::IsVirtualLibraryRoot(TreeId id) const
     auto it = m_IndexById.find(id);
     return it != m_IndexById.end() && m_Nodes[it->second].isVirtualLibrary &&
            m_Nodes[it->second].virtualFolderPath.empty();
+}
+
+bool AssetsTreeDataProvider::IsTopLevelVirtualLibraryRoot(TreeId id) const
+{
+    return IsVirtualLibraryRoot(id) &&
+           std::find(m_Roots.begin(), m_Roots.end(), id) != m_Roots.end();
 }
 
 bool AssetsTreeDataProvider::GetVirtualLibraryNodeInfo(TreeId id,
@@ -1252,9 +1290,17 @@ void AssetsGridDataProvider::ApplySort(const SortDescriptor& desc) {
     }
 
     // Re-sort remaining items by selected field, optionally keeping folders before files.
+    // Inside virtual libraries, keep any "All" folder pinned strictly before sibling folders.
     std::stable_sort(firstNonUp, m_Items.end(), [&](const Item& a, const Item& b){
         if (m_FoldersFirst && a.isDir != b.isDir)
             return a.isDir && !b.isDir;
+        if (a.isDir && b.isDir && (!a.virtualUri.empty() || !b.virtualUri.empty()))
+        {
+            const bool aIsAll = (a.label == "All");
+            const bool bIsAll = (b.label == "All");
+            if (aIsAll != bIsAll)
+                return aIsAll;
+        }
 
         const bool asc = m_Sort.ascending;
 

@@ -935,6 +935,42 @@ bool DockspaceElement::ToggleMaximizeLeaf(const std::string& panelId)
     return true;
 }
 
+std::string DockspaceElement::FindPanelIdForElement(const UIElement* element) const
+{
+    if (!m_Model || !element)
+        return {};
+
+    auto isSameOrAncestor = [](const UIElement* candidate, const UIElement* target) -> bool {
+        if (!candidate)
+            return false;
+        for (const UIElement* p = target; p != nullptr; p = p->GetParent())
+        {
+            if (p == candidate)
+                return true;
+        }
+        return false;
+    };
+
+    auto search = [&](auto&& self, const DockNode* node) -> std::string {
+        if (!node)
+            return {};
+        if (node->IsLeaf())
+        {
+            for (const std::string& tabId : node->GetTabs())
+            {
+                if (isSameOrAncestor(m_Model->GetPanel(tabId), element))
+                    return tabId;
+            }
+            return {};
+        }
+        if (std::string found = self(self, node->First()); !found.empty())
+            return found;
+        return self(self, node->Second());
+    };
+
+    return search(search, m_Model->GetRoot());
+}
+
 void DockspaceElement::SetDropPreview(const DockDropTarget& target, float containerW, float containerH) {
     if (!m_Model) return;
     // Ensure overlay exists as a child

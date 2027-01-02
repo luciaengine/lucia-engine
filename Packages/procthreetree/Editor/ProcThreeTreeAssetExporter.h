@@ -94,6 +94,10 @@ public:
                                               std::filesystem::path& outMaterialPath,
                                               std::string* outError = nullptr);
 
+    /// Returns existing sibling PBR texture maps (`_albedo`, `_normal`, `_orm`, `_height`) for a Matsynth material.
+    static std::vector<std::filesystem::path> CollectMatsynthPreviewCompanionTextures(
+        const std::filesystem::path& materialPath);
+
     /// Generates and caches a single PBR channel preview TGA ("albedo", "normal", "roughness", "ao", "height").
     static bool EnsureMatsynthChannelPreview(const std::string& presetName,
                                              uint32_t size,

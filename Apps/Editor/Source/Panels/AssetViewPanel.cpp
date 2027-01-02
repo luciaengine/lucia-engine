@@ -1,5 +1,6 @@
 #include "Panels/AssetViewPanel.h"
 
+#include "Assets/ExtendedImageDecoders.h"
 #include "FileSystem/SharedFileRead.h"
 #include "Editor/EditorPaths.h"
 #include "EditorContext.h"
@@ -12,6 +13,7 @@
 #include "Platform/SystemMetrics.h"
 #include "Thumbnails/IThumbnailProvider.h"
 #include "Thumbnails/ModelThumbnail/ModelThumbnailHandler.h"
+#include "UI/Controls/DockspaceElement.h"
 #include "UI/Controls/StagingViewport.h"
 #include "Editor/Shortcuts/EditorShortcuts.h"
 #include "UI/UIElement.h"
@@ -112,7 +114,7 @@ bool VideoPreviewPathsEqual(const std::filesystem::path& a, const std::filesyste
 bool IsHdrImageExtension(const std::filesystem::path& p)
 {
     const auto ext = LowerCaseExtension(p);
-    return ext == ".hdr";
+    return ext == ".hdr" || ext == ".exr";
 }
 
 std::string FormatExposureEV(float exposureEV)
@@ -167,16 +169,48 @@ bool GenerateHdriExposurePreview(const std::filesystem::path& assetPath,
 
     ByteBuffer fileBytes;
     const bool read = ReadFileBytesShared(assetPath, fileBytes);
-    const Image::ImageFloat decoded =
-        read ? Image::DecodeFloat(fileBytes, assetPath.string(), Image::DecodeChannels::Rgb) : Image::ImageFloat{};
-    if (!decoded.Valid)
+    if (!read || fileBytes.Size() == 0)
     {
         Logger::Log::Warning("AssetViewPanel: failed to load HDRI preview '{}'", assetPath.string());
         return false;
     }
-    const int srcW = static_cast<int>(decoded.Width);
-    const int srcH = static_cast<int>(decoded.Height);
-    const float* src = decoded.Pixels.data();
+
+    int srcW = 0;
+    int srcH = 0;
+    int srcChannels = 3;
+    std::vector<float> exrStorage;
+    Image::ImageFloat decoded;
+    const float* src = nullptr;
+    if (LowerCaseExtension(assetPath) == ".exr")
+    {
+        const DecodedHdrImage exr =
+            DecodeExrImage(std::span<const uint8>(fileBytes.Data(), fileBytes.Size()));
+        if (!exr.Valid || exr.Width == 0 || exr.Height == 0 || exr.Channels != 4 ||
+            exr.Pixels.size() < static_cast<size_t>(exr.Width) * exr.Height * 4u)
+        {
+            Logger::Log::Warning("AssetViewPanel: failed to decode EXR preview '{}': {}",
+                                 assetPath.string(), exr.Error.empty() ? "invalid pixels" : exr.Error);
+            return false;
+        }
+        srcW = static_cast<int>(exr.Width);
+        srcH = static_cast<int>(exr.Height);
+        srcChannels = 4;
+        exrStorage = exr.Pixels;
+        src = exrStorage.data();
+    }
+    else
+    {
+        decoded = Image::DecodeFloat(fileBytes, assetPath.string(), Image::DecodeChannels::Rgb);
+        if (!decoded.Valid)
+        {
+            Logger::Log::Warning("AssetViewPanel: failed to load HDRI preview '{}'", assetPath.string());
+            return false;
+        }
+        srcW = static_cast<int>(decoded.Width);
+        srcH = static_cast<int>(decoded.Height);
+        srcChannels = 3;
+        src = decoded.Pixels.data();
+    }
 
     const int maxDim = std::max(srcW, srcH);
     const int targetMax = std::clamp(desiredSize, 128, 2048);
@@ -191,7 +225,9 @@ bool GenerateHdriExposurePreview(const std::filesystem::path& assetPath,
     {
         x = std::clamp(x, 0, srcW - 1);
         y = std::clamp(y, 0, srcH - 1);
-        return src[(static_cast<size_t>(y) * static_cast<size_t>(srcW) + static_cast<size_t>(x)) * 3u + static_cast<size_t>(c)];
+        return src[(static_cast<size_t>(y) * static_cast<size_t>(srcW) + static_cast<size_t>(x)) *
+                       static_cast<size_t>(srcChannels) +
+                   static_cast<size_t>(c)];
     };
 
     for (int y = 0; y < outH; ++y)
@@ -347,24 +383,54 @@ void AssetViewPanel::EnsureUi()
     {
         if (e.Button != 0) return;
 
+        // Double-clicking inside the Asset View image toggles the same leaf maximize/restore
+        // action as double-clicking the Asset View dock tab.
+        if (m_IsDragging && !m_DidDrag)
+        {
+            constexpr float kDoubleClickTolerancePx = 8.0f;
+            const auto now = std::chrono::steady_clock::now();
+            const bool isDoubleClick =
+                m_LastPreviewClickTime != std::chrono::steady_clock::time_point{} &&
+                (now - m_LastPreviewClickTime) < GameEngine::Platform::GetDoubleClickInterval() &&
+                std::fabs(e.X - m_LastPreviewClickX) <= kDoubleClickTolerancePx &&
+                std::fabs(e.Y - m_LastPreviewClickY) <= kDoubleClickTolerancePx;
+            if (isDoubleClick)
+            {
+                m_LastPreviewClickTime = {};
+                if (m_LastClickToggledFilter)
+                {
+                    m_UsePointFilter = m_PointFilterBeforeLastClick;
+                    UpdateFilterModeClass();
+                    if (m_FilterBadgeRow)
+                    {
+                        m_FilterPillSecondsRemaining = 0.0f;
+                        m_FilterBadgeRow->Style().Set(Style::Display, DisplayMode::None).Set(Style::Opacity, 0.0f);
+                    }
+                    m_LastClickToggledFilter = false;
+                }
+                m_IsDragging = false;
+                (void)ToggleMaximizeInDockspace();
+                e.Stop();
+                return;
+            }
+            m_LastPreviewClickTime = now;
+            m_LastPreviewClickX = e.X;
+            m_LastPreviewClickY = e.Y;
+            m_LastClickToggledFilter = false;
+        }
+
         if (m_IsVideoPreview)
         {
             if (m_IsDragging && !m_DidDrag && m_VideoPlayer.IsLoaded())
             {
-                const auto now = std::chrono::steady_clock::now();
-                const bool rewind = now - m_VideoLastClickTime < GameEngine::Platform::GetDoubleClickInterval();
-                m_VideoLastClickTime = rewind ? std::chrono::steady_clock::time_point{} : now;
-                if (rewind)
-                    m_VideoPlayer.Seek(0.0f);
-
                 const bool canEnableAudio = m_VideoPlayer.HasAudio() && m_VideoPlayer.IsMuted();
-                if (!rewind && m_VideoPlayer.IsPlaying() && !canEnableAudio)
+                if (m_VideoPlayer.IsPlaying() && !canEnableAudio)
                     m_VideoPlayer.Pause();
                 else
                 {
                     if (canEnableAudio)
                         m_VideoPlayer.SetMuted(false);
-                    if (rewind || !m_VideoPlayer.IsPlaying())
+                    if (!m_VideoPlayer.IsPlaying())
                         m_VideoPlayer.Play();
                 }
             }
@@ -376,7 +442,11 @@ void AssetViewPanel::EnsureUi()
         if (!m_PreviewIsModel && !m_PreviewIsMaterial && !m_PreviewIsLensFlare)
         {
             if (!m_DidDrag && !IsHdriExposurePreviewPath(m_PreviewPath))
+            {
+                m_PointFilterBeforeLastClick = m_UsePointFilter;
+                m_LastClickToggledFilter = true;
                 ToggleImageFilterMode();
+            }
             m_IsDragging = false;
             e.Stop();
             return;
@@ -935,7 +1005,8 @@ void AssetViewPanel::EnsureUi()
 /*static*/ bool AssetViewPanel::IsVideoPath(const std::filesystem::path& p)
 {
     auto ext = LowerCaseExtension(p);
-    return ext == ".mp4" || ext == ".mov" || ext == ".avi" || ext == ".mkv" || ext == ".m4v";
+    return ext == ".mp4" || ext == ".mov" || ext == ".avi" || ext == ".mkv" || ext == ".m4v" ||
+           ext == ".webm" || ext == ".wmv";
 }
 
 void AssetViewPanel::SetVideoPreviewActive(bool active)
@@ -1021,7 +1092,8 @@ void AssetViewPanel::StopVideoDecoder()
 {
     m_IsDragging = false;
     m_DidDrag = false;
-    m_VideoLastClickTime = {};
+    m_LastPreviewClickTime = {};
+    m_LastClickToggledFilter = false;
     if (m_IsVideoPreview && m_Image)
         m_Image->SetTooltip({});
     if (m_VideoPlayer.IsLoaded())
@@ -1778,6 +1850,21 @@ void AssetViewPanel::ToggleImageFilterMode()
     m_UsePointFilter = !m_UsePointFilter;
     UpdateFilterModeClass();
     ShowFilterModePill();
+}
+
+bool AssetViewPanel::ToggleMaximizeInDockspace()
+{
+    for (UIElement* p = GetParent(); p != nullptr; p = p->GetParent())
+    {
+        if (auto* dockspace = dynamic_cast<DockspaceElement*>(p))
+        {
+            const std::string panelId = dockspace->FindPanelIdForElement(this);
+            if (!panelId.empty())
+                return dockspace->ToggleMaximizeLeaf(panelId);
+            return false;
+        }
+    }
+    return false;
 }
 
 void AssetViewPanel::UpdateFilterModeClass()

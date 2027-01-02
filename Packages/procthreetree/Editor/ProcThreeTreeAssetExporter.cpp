@@ -489,6 +489,25 @@ bool WriteHeightU16AsGrayTga(const std::filesystem::path& path,
     return WriteRgba8Tga(path, width, height, rgba.data());
 }
 
+void EnsurePreviewAssetSourceRegistered()
+{
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    constexpr const char* kPreviewSourceAlias = "procthreetree_preview";
+    if (assets.GetSourceRoot(kPreviewSourceAlias).empty())
+    {
+        AssetSourceDesc source{};
+        source.Alias = kPreviewSourceAlias;
+        source.Root = ProcThreeTreeAssetExporter::ResolvePreviewCacheDir();
+        source.DerivedIdentity = true;
+        source.RequiresScan = false;
+        source.RegisterFileWatcher = false;
+        source.TracksTombstones = false;
+        source.CooksDerivedArtifactsOnMiss = false;
+        source.AutoGenerateModelLods = false;
+        (void)assets.RegisterSource(source);
+    }
+}
+
 std::string MakeRelativeTexturePath(const std::filesystem::path& filePath,
                                     const std::filesystem::path& projectAssetsDir)
 {
@@ -496,6 +515,13 @@ std::string MakeRelativeTexturePath(const std::filesystem::path& filePath,
     if (!projectAssetsDir.empty())
     {
         const auto rel = std::filesystem::relative(filePath, projectAssetsDir.parent_path(), ec);
+        if (!ec && !rel.empty() && rel.generic_string().rfind("..", 0) != 0)
+            return rel.generic_string();
+    }
+    const auto previewRoot = ProcThreeTreeAssetExporter::ResolvePreviewCacheDir();
+    if (!previewRoot.empty())
+    {
+        const auto rel = std::filesystem::relative(filePath, previewRoot, ec);
         if (!ec && !rel.empty() && rel.generic_string().rfind("..", 0) != 0)
             return rel.generic_string();
     }
@@ -510,7 +536,8 @@ void BindTextureSlot(MaterialDocument& doc,
     const std::string relPath = MakeRelativeTexturePath(filePath, projectAssetsDir);
     doc.texturePaths[slot] = relPath;
 
-    if (auto guid = EngineCore::GetInstance().GetAssetManager().GetRegistry().GetAssetGUID(filePath); !guid.IsNull())
+    if (auto guid = EngineCore::GetInstance().GetAssetManager().GetRegistry().GetOrCreateAssetGUID(filePath);
+        !guid.IsNull())
     {
         doc.textures[slot] = guid.ToString();
         return;
@@ -657,21 +684,46 @@ bool ProcThreeTreeAssetExporter::EnsureMatsynthThumbnail(const std::string& pres
     return true;
 }
 
+std::vector<std::filesystem::path> ProcThreeTreeAssetExporter::CollectMatsynthPreviewCompanionTextures(
+    const std::filesystem::path& materialPath)
+{
+    std::vector<std::filesystem::path> out;
+    if (materialPath.empty())
+        return out;
+    const std::filesystem::path dir = materialPath.parent_path();
+    const std::string stem = materialPath.stem().string();
+    std::error_code ec;
+    for (const char* suffix : {"_albedo.tga", "_normal.tga", "_orm.tga", "_height.tga"})
+    {
+        const std::filesystem::path candidate = dir / (stem + suffix);
+        if (std::filesystem::exists(candidate, ec) && !ec && std::filesystem::file_size(candidate, ec) > 0 && !ec)
+            out.push_back(candidate);
+    }
+    return out;
+}
+
 bool ProcThreeTreeAssetExporter::EnsureMatsynthPreviewMaterial(const std::string& presetName,
                                                                uint32_t size,
                                                                uint64_t seed,
                                                                std::filesystem::path& outMaterialPath,
                                                                std::string* outError)
 {
+    EnsurePreviewAssetSourceRegistered();
     const std::string slug = SlugifyName(presetName);
     const uint32_t clampedSize = ProcThreeTree::ClampMatsynthSize(size);
     const std::filesystem::path dir =
-        ResolvePreviewCacheDir() / "matsynth_preview" /
+        ResolvePreviewCacheDir() / "matsynth_preview_v2" /
         (slug + "_" + std::to_string(clampedSize) + "_" + std::to_string(seed));
     outMaterialPath = dir / (slug + ".material");
     std::error_code ec;
     if (std::filesystem::exists(outMaterialPath, ec) && !ec && std::filesystem::file_size(outMaterialPath, ec) > 0 && !ec)
+    {
+        const auto companions = CollectMatsynthPreviewCompanionTextures(outMaterialPath);
+        auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+        for (const auto& tex : companions)
+            (void)registry.GetOrCreateAssetGUID(tex);
         return true;
+    }
 
     const ExportOutputSummary baked = BakeMatsynthMaterial({}, presetName, clampedSize, seed, dir);
     if (!baked.Success)

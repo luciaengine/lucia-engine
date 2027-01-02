@@ -140,6 +140,12 @@ static std::string ComputeFallbackThumbnail(const std::filesystem::path& assetPa
             {
                 relStr = RelativePathUnderRoot(assetAbs, rootAbs).generic_string();
             }
+            if (relStr.empty())
+            {
+                std::error_code ecExists;
+                if (std::filesystem::exists(assetAbs, ecExists) && !ecExists)
+                    relStr = assetAbs.generic_string();
+            }
         }
 
         // As a last resort, if the asset path is already relative, use it
@@ -176,6 +182,12 @@ static std::string ComputeFallbackThumbnail(const std::filesystem::path& assetPa
     if (!isImage && isVideo && relStr.empty())
     {
         relStr = "Icons/videocam.svg";
+    }
+
+    // Animation assets: use film icon.
+    if (!isImage && assetType == AssetType::Animation && relStr.empty())
+    {
+        relStr = "Icons/film.svg";
     }
 
     return relStr;

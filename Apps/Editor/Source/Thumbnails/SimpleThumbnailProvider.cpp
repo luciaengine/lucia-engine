@@ -9,7 +9,9 @@ namespace GameEngine {
 
 bool SimpleThumbnailProvider::IsImageExtension(const std::filesystem::path& p) {
     auto ext = LowerCaseExtension(p);
-    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga" || ext == ".gif" || ext == ".webp" || ext == ".svg" || ext == ".hdr";
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga" ||
+           ext == ".gif" || ext == ".webp" || ext == ".svg" || ext == ".hdr" || ext == ".exr" ||
+           ext == ".dds" || ext == ".ktx" || ext == ".ktx2";
 }
 
 // Treat common 3D formats as "model" assets so we can provide a dedicated
@@ -18,13 +20,16 @@ bool SimpleThumbnailProvider::IsImageExtension(const std::filesystem::path& p) {
 static bool IsModelExtension(const std::filesystem::path& p)
 {
     auto ext = LowerCaseExtension(p);
-    return ext == ".fbx" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".dae" || ext == ".3ds";
+    return ext == ".fbx" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".dae" ||
+           ext == ".3ds" || ext == ".stl" || ext == ".ply" || ext == ".usd" || ext == ".usda" ||
+           ext == ".usdc" || ext == ".usdz" || ext == ".blend";
 }
 
 static bool IsVideoExtension(const std::filesystem::path& p)
 {
     auto ext = LowerCaseExtension(p);
-    return ext == ".mp4" || ext == ".mov" || ext == ".avi" || ext == ".mkv" || ext == ".m4v";
+    return ext == ".mp4" || ext == ".mov" || ext == ".avi" || ext == ".mkv" || ext == ".m4v" ||
+           ext == ".webm" || ext == ".wmv";
 }
 
 void SimpleThumbnailProvider::RegisterHandler(AssetType /*type*/, std::unique_ptr<AssetThumbnailHandler> /*handler*/)

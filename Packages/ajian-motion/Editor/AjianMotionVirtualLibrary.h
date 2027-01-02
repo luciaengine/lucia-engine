@@ -33,7 +33,8 @@ class AjianMotionVirtualLibrary final : public Editor::IEditorAssetsVirtualLibra
     void Shutdown();
 
     std::string GetId() const override { return kLibraryId; }
-    std::string GetLabel() const override { return "Motion Library"; }
+    std::string GetLabel() const override { return "Motion"; }
+    std::string GetParentLibraryId() const override { return "preset_library"; }
     std::string GetScheme() const override { return kScheme; }
 
     std::vector<Editor::VirtualLibraryFolder> GetFolders() const override;

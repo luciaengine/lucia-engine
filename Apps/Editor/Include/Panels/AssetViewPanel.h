@@ -88,6 +88,7 @@ private:
     void ToggleImageFilterMode();
     void UpdateFilterModeClass();
     void ShowFilterModePill();
+    bool ToggleMaximizeInDockspace();
     bool IsHdriExposurePreviewPath(const std::filesystem::path& path) const;
     float GetHdriExposureEVForPath(const std::filesystem::path& path) const;
     void SetHdriExposureEVForPath(const std::filesystem::path& path, float exposureEV);
@@ -182,7 +183,12 @@ private:
     // Video interaction
     float m_VideoScrubStartX = 0.0f;
     float m_VideoScrubStartTime = 0.0f;
-    std::chrono::steady_clock::time_point m_VideoLastClickTime{};
+    // Preview double-click maximize toggle
+    std::chrono::steady_clock::time_point m_LastPreviewClickTime{};
+    float m_LastPreviewClickX = 0.0f;
+    float m_LastPreviewClickY = 0.0f;
+    bool m_LastClickToggledFilter = false;
+    bool m_PointFilterBeforeLastClick = false;
 
     static bool IsVideoPath(const std::filesystem::path& p);
     void SetVideoPreviewActive(bool active);

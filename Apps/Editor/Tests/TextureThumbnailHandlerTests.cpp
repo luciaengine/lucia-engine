@@ -428,10 +428,10 @@ TEST(TextureThumbnailHandler, UndecodableExtensionsAreDeclined)
     EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.fbx"));
     EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("noext"));
 
-    // stb can decode these, but nothing routes them here: they are absent from
-    // the asset-type extension map, so claiming them would be dead surface.
+    // stb can decode .psd, but nothing routes it here: it is absent from
+    // the asset-type extension map, so claiming it would be dead surface.
     EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.psd"));
-    EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.gif"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.gif"));
 }
 
 TEST(TextureThumbnailHandler, UnsupportedFormatWritesNothingAndReturnsEmpty)
@@ -1556,4 +1556,17 @@ TEST_F(ContainerThumbnailTest, Ktx2FileGetsAThumbnail)
     EXPECT_EQ(image.Height, static_cast<uint32_t>(TextureThumbnailHandler::kThumbLongEdge));
     EXPECT_EQ(Texel(image, 300, 100), (std::array<uint8_t, 4>{40, 120, 200, 255}));
 #endif
+}
+
+TEST(TextureThumbnailHandler, DecodableExtensionsIncludeGifAndExtendedFormats)
+{
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("anim.gif"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("env.exr"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("photo.webp"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("albedo.dds"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("albedo.ktx2"));
+    EXPECT_EQ(GameEngine::GetAssetTypeFromExtension(".gif"), GameEngine::AssetType::Texture);
+    EXPECT_EQ(GameEngine::GetAssetTypeFromExtension(".usdz"), GameEngine::AssetType::Model);
+    EXPECT_EQ(GameEngine::GetAssetTypeFromExtension(".usd"), GameEngine::AssetType::Model);
+    EXPECT_EQ(GameEngine::GetAssetTypeFromExtension(".bvh"), GameEngine::AssetType::Animation);
 }

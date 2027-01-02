@@ -74,6 +74,9 @@ public:
     /// Display label shown in the Assets folder tree (e.g. "Preset Library").
     virtual std::string GetLabel() const = 0;
 
+    /// Optional parent virtual library id to nest this library under (e.g. "preset_library").
+    virtual std::string GetParentLibraryId() const { return {}; }
+
     /// URI scheme prefix including "://" (e.g. "presetlib://").
     virtual std::string GetScheme() const = 0;
 

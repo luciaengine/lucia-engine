@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -101,7 +102,7 @@ bool MatchesObjectsFolder(const ProcThreeTree::CatalogEntry& item,
                           std::string_view folderPath,
                           const std::unordered_set<std::string>& mineralNames)
 {
-    if (folderPath == "objects" || folderPath == "objects/all" || folderPath.empty())
+    if (folderPath == "objects" || folderPath == "objects/all" || folderPath == "all" || folderPath.empty())
         return true;
 
     const std::string& k = item.Kind;
@@ -118,13 +119,14 @@ bool MatchesObjectsFolder(const ProcThreeTree::CatalogEntry& item,
     const bool isPlant = isTree || isShrub || isFlower || isFern || isFungi;
     const bool isNature = !isPlant && !isRock && !isMineralItem && !isLandformItem && !isProduceItem;
 
-    if (folderPath == "objects/plants") return isPlant;
+    if (folderPath == "objects/plants" || folderPath == "objects/plants/all") return isPlant;
     if (folderPath == "objects/plants/tree") return isTree;
     if (folderPath == "objects/plants/shrub") return isShrub;
     if (folderPath == "objects/plants/flower") return isFlower;
     if (folderPath == "objects/plants/fern") return isFern;
     if (folderPath == "objects/plants/fungi") return isFungi;
-    if (folderPath == "objects/rocks-nature") return isRock || isLandformItem || isMineralItem || isProduceItem || isNature;
+    if (folderPath == "objects/rocks-nature" || folderPath == "objects/rocks-nature/all")
+        return isRock || isLandformItem || isMineralItem || isProduceItem || isNature;
     if (folderPath == "objects/rocks-nature/rock") return isRock;
     if (folderPath == "objects/rocks-nature/landforms") return isLandformItem;
     if (folderPath == "objects/rocks-nature/minerals") return isMineralItem;
@@ -541,7 +543,9 @@ void ProcThreeTreeVirtualLibrary::EnqueueWork(WorkItem item) const
 
 std::vector<Editor::VirtualLibraryFolder> ProcThreeTreeVirtualLibrary::GetFolders() const
 {
+    Editor::VirtualLibraryFolder all{"all", "All", {}};
     Editor::VirtualLibraryFolder materials{"materials", "Materials", {
+        {"materials/all", "All", {}},
         {"materials/core", "Core", {}},
         {"materials/bark", "Bark", {}},
         {"materials/rock", "Rock & Cliff", {}},
@@ -550,6 +554,7 @@ std::vector<Editor::VirtualLibraryFolder> ProcThreeTreeVirtualLibrary::GetFolder
         {"materials/snow", "Snow & Ice", {}},
     }};
     Editor::VirtualLibraryFolder plants{"objects/plants", "Trees & Plants", {
+        {"objects/plants/all", "All", {}},
         {"objects/plants/tree", "Trees", {}},
         {"objects/plants/shrub", "Shrubs", {}},
         {"objects/plants/flower", "Flowers & Herbs", {}},
@@ -557,6 +562,7 @@ std::vector<Editor::VirtualLibraryFolder> ProcThreeTreeVirtualLibrary::GetFolder
         {"objects/plants/fungi", "Fungi", {}},
     }};
     Editor::VirtualLibraryFolder rocksNature{"objects/rocks-nature", "Rocks & Nature", {
+        {"objects/rocks-nature/all", "All", {}},
         {"objects/rocks-nature/rock", "Rocks", {}},
         {"objects/rocks-nature/landforms", "Landforms", {}},
         {"objects/rocks-nature/minerals", "Minerals", {}},
@@ -567,8 +573,9 @@ std::vector<Editor::VirtualLibraryFolder> ProcThreeTreeVirtualLibrary::GetFolder
         {"objects/all", "All", {}},
         std::move(plants),
         std::move(rocksNature),
+        VegetationPreset::Root(),
     }};
-    std::vector<Editor::VirtualLibraryFolder> folders{std::move(materials), std::move(objects), VegetationPreset::Root()};
+    std::vector<Editor::VirtualLibraryFolder> folders{std::move(all), std::move(materials), std::move(objects)};
     for (const auto& folder : Editor::EditorAssetsVirtualLibraryRegistry::Get().GetPresetFolders())
         folders.push_back({folder->Path, folder->Label, {}});
     return folders;
@@ -585,11 +592,12 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
     if (folderPath == "stylized" || folderPath.starts_with("stylized/"))
         return out;
 
+    const bool isRootAll = (folderPath == "all");
     for (const auto& folder : Editor::EditorAssetsVirtualLibraryRegistry::Get().GetPresetFolders())
     {
         if (folderPath.empty() && needle.empty())
             out.push_back({"presetlib://" + folder->Path, folder->Label, "Folder", {}, {}, {}, std::nullopt, true});
-        else if (folderPath.empty() || folderPath == folder->Path)
+        else if (folderPath.empty() || isRootAll || folderPath == folder->Path)
         {
             for (const auto& item : folder->Items)
                 if (MatchesSearch(item.Label, needle) || MatchesSearch(item.Description, needle) ||
@@ -602,12 +610,14 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
     {
         if (folderPath.empty())
         {
+            out.push_back({"presetlib://all", "All", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://materials", "Materials", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects", "Procedural Objects", "Folder", {}, {}, {}, std::nullopt, true});
             return out;
         }
         if (folderPath == "materials")
         {
+            out.push_back({"presetlib://materials/all", "All", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://materials/core", "Core", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://materials/bark", "Bark", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://materials/rock", "Rock & Cliff", "Folder", {}, {}, {}, std::nullopt, true});
@@ -621,10 +631,12 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
             out.push_back({"presetlib://objects/all", "All", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects/plants", "Trees & Plants", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects/rocks-nature", "Rocks & Nature", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://stylized", "Stylized", "Folder", {}, {}, {}, std::nullopt, true});
             return out;
         }
         if (folderPath == "objects/plants")
         {
+            out.push_back({"presetlib://objects/plants/all", "All", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects/plants/tree", "Trees", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects/plants/shrub", "Shrubs", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects/plants/flower", "Flowers & Herbs", "Folder", {}, {}, {}, std::nullopt, true});
@@ -634,6 +646,7 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
         }
         if (folderPath == "objects/rocks-nature")
         {
+            out.push_back({"presetlib://objects/rocks-nature/all", "All", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects/rocks-nature/rock", "Rocks", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects/rocks-nature/landforms", "Landforms", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects/rocks-nature/minerals", "Minerals", "Folder", {}, {}, {}, std::nullopt, true});
@@ -643,14 +656,16 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
         }
     }
 
-    const bool wantMaterials = folderPath.empty() || StartsWith(folderPath, "materials");
-    const bool wantObjects = folderPath.empty() || StartsWith(folderPath, "objects");
+    const bool wantMaterials = folderPath.empty() || isRootAll || StartsWith(folderPath, "materials");
+    const bool wantObjects = folderPath.empty() || isRootAll || StartsWith(folderPath, "objects");
 
     if (wantMaterials)
     {
         std::string catFilter;
         if (StartsWith(folderPath, "materials/"))
             catFilter = std::string(folderPath.substr(std::string_view("materials/").size()));
+        if (catFilter == "all")
+            catFilter.clear();
         for (const auto& preset : ProcThreeTree::ListMatsynthPresets())
         {
             if (!catFilter.empty() && preset.Category != catFilter)
@@ -708,6 +723,19 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
                 TryGetFileMtime(bakedPath),
                 false,
             });
+        }
+    }
+
+    if (isRootAll || (folderPath.empty() && !needle.empty()))
+    {
+        for (const auto& child : Editor::EditorAssetsVirtualLibraryRegistry::Get().GetLibraries())
+        {
+            if (child && child->GetParentLibraryId() == kLibraryId)
+            {
+                auto childItems = child->ListItems("all", searchQuery);
+                out.insert(out.end(), std::make_move_iterator(childItems.begin()),
+                           std::make_move_iterator(childItems.end()));
+            }
         }
     }
 

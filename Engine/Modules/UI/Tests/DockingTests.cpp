@@ -512,3 +512,36 @@ TEST(DockLayoutController, ApplyPrunedLayoutRejectsAnEntirelyUnavailablePreset) 
     ASSERT_NE(dm.GetRoot(), nullptr);
     EXPECT_EQ(dm.GetRoot()->GetActivePanelId(), "Current");
 }
+
+TEST(Docking, FindPanelIdForElementAndMaximizeToggleRoundTrip)
+{
+    UIRegistration::RegisterBuiltInControls();
+    DockingManager docking;
+    UIElement assetView;
+    auto child = std::make_unique<UIElement>();
+    UIElement* childPtr = child.get();
+    assetView.AddChild(std::move(child));
+    UIElement other;
+
+    docking.RegisterPanel("AssetView", &assetView);
+    docking.RegisterPanel("Inspector", &other);
+
+    auto root = DockNode::MakeSplit(DockPosition::Left, 0.5f);
+    root->First()->AddTab("AssetView");
+    root->Second()->AddTab("Inspector");
+    docking.SetRoot(std::move(root));
+
+    DockspaceElement dock;
+    dock.BindModel(&docking);
+
+    EXPECT_EQ(dock.FindPanelIdForElement(childPtr), "AssetView");
+    EXPECT_EQ(dock.FindPanelIdForElement(&assetView), "AssetView");
+    EXPECT_EQ(dock.FindPanelIdForElement(&other), "Inspector");
+
+    ASSERT_TRUE(dock.ToggleMaximizeLeaf("AssetView"));
+    EXPECT_TRUE(dock.IsMaximized());
+    EXPECT_TRUE(docking.GetRoot()->IsLeaf());
+    ASSERT_TRUE(dock.ToggleMaximizeLeaf("AssetView"));
+    EXPECT_FALSE(dock.IsMaximized());
+    EXPECT_FALSE(docking.GetRoot()->IsLeaf());
+}

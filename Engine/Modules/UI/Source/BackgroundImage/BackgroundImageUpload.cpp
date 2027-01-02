@@ -87,9 +87,36 @@ Rendering::TextureHandle UploadBackgroundImageFromAsset(Rendering::IDevice* devi
     {
         const uint64 level0Size = held.Level0Bytes;
         const std::filesystem::path& assetPath = texA->GetPath();
-        const bool decoded =
-            DecodeBlockPayloadRGBA8(fmt, width, height, pixelsTyped, level0Size, converted) ||
-            DecodeSourceImageToRgba8(assetPath, converted, width, height);
+        bool decoded = DecodeBlockPayloadRGBA8(fmt, width, height, pixelsTyped, level0Size, converted);
+        if (!decoded)
+        {
+            std::vector<float> hdrFloats;
+            if (DecodeBlockPayloadRGBA32F(fmt, width, height, pixelsTyped, level0Size, hdrFloats) &&
+                hdrFloats.size() >= static_cast<size_t>(pixelCount * 4u))
+            {
+                auto toByte = [](float v) -> unsigned char
+                {
+                    if (!std::isfinite(v))
+                        v = 0.0f;
+                    v = std::max(0.0f, v);
+                    v = v / (1.0f + v);
+                    v = std::pow(v, 1.0f / 2.2f);
+                    return static_cast<unsigned char>(Math::Clamp01(v) * 255.0f + 0.5f);
+                };
+                converted.resize(static_cast<size_t>(pixelCount * 4u));
+                for (uint64 i = 0; i < pixelCount; ++i)
+                {
+                    const size_t idx = static_cast<size_t>(i * 4u);
+                    converted[idx + 0] = toByte(hdrFloats[idx + 0]);
+                    converted[idx + 1] = toByte(hdrFloats[idx + 1]);
+                    converted[idx + 2] = toByte(hdrFloats[idx + 2]);
+                    converted[idx + 3] = 255u;
+                }
+                decoded = true;
+            }
+        }
+        if (!decoded)
+            decoded = DecodeSourceImageToRgba8(assetPath, converted, width, height);
         if (!decoded)
         {
             static bool sWarnedBlockCompressedOnce = false;

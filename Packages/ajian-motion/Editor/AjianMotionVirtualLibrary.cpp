@@ -315,6 +315,7 @@ std::vector<Editor::VirtualLibraryFolder> AjianMotionVirtualLibrary::GetFolders(
             categories.insert(item.Category);
     }
 
+    folders.push_back({"all", "All", {}});
     folders.push_back({
         "featured",
         featuredCount > 0 ? ("Featured (" + std::to_string(featuredCount) + ")") : "Featured",

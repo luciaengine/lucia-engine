@@ -27,6 +27,8 @@ namespace
 constexpr int kTotal = ProcThreeTree::kHabitatCount * ProcThreeTree::kSpecimensPerHabitat;
 constexpr int kRockSlot = ProcThreeTree::kSpecimensPerHabitat - 1;
 constexpr std::string_view kBuiltin = "presetlib://stylized/item/";
+constexpr std::string_view kPainted = "presetlib://stylized/painted/";
+constexpr std::string_view kPixel = "presetlib://stylized/pixel/";
 constexpr std::string_view kSaved = "presetlib://stylized/saved/";
 constexpr std::string_view kExtension = ".recipe.json";
 constexpr size_t kMaxRecipeSize = 64 * 1024;
@@ -75,22 +77,42 @@ std::string SearchTags(int index)
     return tags;
 }
 
-VegetationPreset MakePreset(int index, std::string recipe, const std::string& key = {})
+VegetationPreset MakePreset(int index, std::string recipe, const std::string& key = {},
+                            std::string_view outputOverride = {})
 {
     VegetationPreset preset;
     preset.Species = ProcThreeTree::SpecimenName(index);
     preset.Recipe = std::move(recipe);
     auto& item = preset.Item;
     item.Label = preset.Species;
-    item.TypeKey = ProcThreeTree::SpecimenSlot(index) == kRockSlot ? "Stylized rock" : "Stylized vegetation";
+    const bool isRock = ProcThreeTree::SpecimenSlot(index) == kRockSlot;
+    if (outputOverride == "painted")
+        item.TypeKey = isRock ? "Stylized rock (Painted 2D)" : "Stylized painted 2D";
+    else if (outputOverride == "pixel")
+        item.TypeKey = isRock ? "Stylized rock (Pixel art)" : "Stylized pixel art";
+    else
+        item.TypeKey = isRock ? "Stylized rock" : "Stylized vegetation";
     item.SearchTags = SearchTags(index);
     const auto thumb = Thumbnail(preset.Recipe);
     if (Cached(thumb))
         item.ThumbnailPath = thumb;
     if (key.empty())
     {
-        item.VirtualUri = std::string(kBuiltin) + std::to_string(index);
-        item.SearchTags += " 3D model";
+        if (outputOverride == "painted")
+        {
+            item.VirtualUri = std::string(kPainted) + std::to_string(index);
+            item.SearchTags += " painted 2d illustration";
+        }
+        else if (outputOverride == "pixel")
+        {
+            item.VirtualUri = std::string(kPixel) + std::to_string(index);
+            item.SearchTags += " pixel art 2d sprite";
+        }
+        else
+        {
+            item.VirtualUri = std::string(kBuiltin) + std::to_string(index);
+            item.SearchTags += " 3D model";
+        }
     }
     else
     {
@@ -167,10 +189,22 @@ void AddMatching(Editor::VirtualLibraryItem item, const std::vector<std::string_
 }
 } // namespace
 
+std::string RecipeWithOutput(int index, std::string_view output)
+{
+    auto json = nlohmann::json::parse(ProcThreeTree::VegetationRecipe(index));
+    json["output"] = std::string(output);
+    return json.dump();
+}
+
 Editor::VirtualLibraryFolder VegetationPreset::Root()
 {
-    Editor::VirtualLibraryFolder root{"stylized", "Stylized vegetation", {
-        {"stylized/all", "All", {}}, {"stylized/saved", "Saved", {}}, {"stylized/rocks", "Rocks", {}}}};
+    Editor::VirtualLibraryFolder root{"stylized", "Stylized", {
+        {"stylized/all", "All", {}},
+        {"stylized/painted", "Painted 2D", {}},
+        {"stylized/pixel", "Pixel Art 2D", {}},
+        {"stylized/rocks", "Rocks", {}},
+        {"stylized/saved", "Saved", {}},
+    }};
     for (int habitat = 0; habitat < ProcThreeTree::kHabitatCount; ++habitat)
         root.Children.push_back({HabitatFolder(habitat), std::string(ProcThreeTree::HabitatName(habitat)), {}});
     return root;
@@ -178,29 +212,34 @@ Editor::VirtualLibraryFolder VegetationPreset::Root()
 
 void VegetationPreset::List(std::string_view folder, std::string_view query, std::vector<Editor::VirtualLibraryItem>& items)
 {
-    if (query.empty() && (folder.empty() || folder == "stylized"))
+    if (query.empty() && folder == "stylized")
     {
         const auto root = Root();
-        if (folder.empty())
-            items.push_back({"presetlib://" + root.Path, root.Label, "Folder", {}, {}, {}, {}, true});
-        else
-            for (const auto& child : root.Children)
-                items.push_back({"presetlib://" + child.Path, child.Label, "Folder", {}, {}, {}, {}, true});
+        for (const auto& child : root.Children)
+            items.push_back({"presetlib://" + child.Path, child.Label, "Folder", {}, {}, {}, {}, true});
         return;
     }
-    const bool all = folder.empty() || folder == "stylized" || folder == "stylized/all" || folder == "objects/all";
-    const bool rocks = folder == "stylized/rocks" || folder == "objects/rocks-nature/rock";
+    const bool all = folder.empty() || folder == "all" || folder == "stylized" || folder == "stylized/all" ||
+                     folder == "objects/all";
+    const bool painted = folder == "stylized/painted";
+    const bool pixel = folder == "stylized/pixel";
+    const bool rocks = folder == "stylized/rocks";
     const auto words = SplitAtAnyOf(query, " \t");
-    if (all || rocks || (folder.starts_with("stylized/") && folder != "stylized/saved"))
+    if (all || painted || pixel || rocks || (folder.starts_with("stylized/") && folder != "stylized/saved"))
     {
         for (int habitat = 0; habitat < ProcThreeTree::kHabitatCount; ++habitat)
         {
-            if (!all && !rocks && folder != HabitatFolder(habitat))
+            if (!all && !painted && !pixel && !rocks && folder != HabitatFolder(habitat))
                 continue;
             for (int slot = rocks ? kRockSlot : 0; slot < ProcThreeTree::kSpecimensPerHabitat; ++slot)
             {
                 const int index = ProcThreeTree::SpecimenIndex(habitat, slot);
-                AddMatching(MakePreset(index, ProcThreeTree::VegetationRecipe(index)).Item, words, items);
+                if (painted)
+                    AddMatching(MakePreset(index, RecipeWithOutput(index, "painted"), {}, "painted").Item, words, items);
+                else if (pixel)
+                    AddMatching(MakePreset(index, RecipeWithOutput(index, "pixel"), {}, "pixel").Item, words, items);
+                else
+                    AddMatching(MakePreset(index, ProcThreeTree::VegetationRecipe(index)).Item, words, items);
             }
         }
     }
@@ -225,13 +264,34 @@ std::optional<VegetationPreset> VegetationPreset::Find(std::string_view uri)
 {
     if (uri.starts_with(kSaved))
         return ReadSaved(uri.substr(kSaved.size()));
-    if (!uri.starts_with(kBuiltin))
+    std::string_view outputOverride;
+    std::string_view tail;
+    if (uri.starts_with(kPainted))
+    {
+        outputOverride = "painted";
+        tail = uri.substr(kPainted.size());
+    }
+    else if (uri.starts_with(kPixel))
+    {
+        outputOverride = "pixel";
+        tail = uri.substr(kPixel.size());
+    }
+    else if (uri.starts_with(kBuiltin))
+    {
+        tail = uri.substr(kBuiltin.size());
+    }
+    else
+    {
         return std::nullopt;
-    const auto index = ParseUnsigned(uri.substr(kBuiltin.size()));
+    }
+    const auto index = ParseUnsigned(tail);
     if (!index || *index >= kTotal)
         return std::nullopt;
     const int specimen = static_cast<int>(*index);
-    return MakePreset(specimen, ProcThreeTree::VegetationRecipe(specimen));
+    std::string recipe = outputOverride.empty()
+                             ? ProcThreeTree::VegetationRecipe(specimen)
+                             : RecipeWithOutput(specimen, outputOverride);
+    return MakePreset(specimen, std::move(recipe), {}, outputOverride);
 }
 
 bool VegetationPreset::EnsureThumbnail(std::string_view recipe, std::filesystem::path& path)
