@@ -190,7 +190,7 @@ public:
     /** Host calls once per frame, outside dispatch. */
     void FlushDeferredModelMutation();
 
-    void SetPanZoom(float panX, float panY, float zoom);
+    void SetPanZoom(float panX, float panY, float zoom, bool deferCullRebuild = false);
     void GetPanZoom(float& panX, float& panY, float& zoom) const;
     Mathematics::Vector2 WindowToGraphPosition(Mathematics::Vector2 position) const;
     /** Set pan/zoom so all nodes fit in the visible canvas (e.g. after opening a graph). */
@@ -358,11 +358,11 @@ private:
     void UnregisterEventHandlers();
     void EnsureNodeChrome();
     void MaybeArmSpikeDummyNodes();
-    void SyncNodeLayerTransform();
+    void SyncNodeLayerTransform(bool deferCullRebuild = false);
     void ComputeVisibleGraphRect(float& outMinX, float& outMinY, float& outMaxX, float& outMaxY,
                                  float overscanFactor) const;
     bool IsNodePinnedForMount(const std::string& id) const;
-    void MaybeRebuildCulledNodes();
+    bool MaybeRebuildCulledNodes();
     /* Rounds the pan to the device-pixel grid; see the definition for why.
        Canvas-internal bookkeeping: callers set pan through SetPanZoom. */
     void SnapPanToDevicePixels();
@@ -620,6 +620,7 @@ private:
     float m_CulledMaxY = 0.f;
     float m_CulledViewportW = 0.f;
     float m_CulledViewportH = 0.f;
+    bool m_PendingCulledRebuild = false;
     /** Re-entrancy guard: binding widgets can fire callbacks that call back
         into RebuildNodeWidgets mid-loop. */
     bool m_SyncingModelNodes = false;

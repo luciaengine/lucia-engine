@@ -961,11 +961,12 @@ bool GraphCanvas::IsNodePinnedForMount(const std::string& id) const
         || m_RuntimeActiveNodeIds.count(id) != 0;
 }
 
-void GraphCanvas::MaybeRebuildCulledNodes()
+bool GraphCanvas::MaybeRebuildCulledNodes()
 {
+    m_PendingCulledRebuild = false;
     constexpr size_t kVirtualizeNodeThreshold = 64;
     if (!m_Model || m_Model->Nodes.size() <= kVirtualizeNodeThreshold)
-        return;
+        return false;
     const float vw = GetLayoutWidth() > 1.0f ? GetLayoutWidth() : 1920.0f;
     const float vh = GetLayoutHeight() > 1.0f ? GetLayoutHeight() : 1080.0f;
     const float safeZoom = std::max(0.01f, m_Zoom);
@@ -981,10 +982,12 @@ void GraphCanvas::MaybeRebuildCulledNodes()
         visMinY < m_CulledMinY + pad || visMaxY > m_CulledMaxY - pad)
     {
         RebuildNodeWidgets(/*rebindExisting=*/false);
+        return true;
     }
+    return false;
 }
 
-void GraphCanvas::SyncNodeLayerTransform()
+void GraphCanvas::SyncNodeLayerTransform(bool deferCullRebuild)
 {
     if (!m_NodeLayer)
         return;
@@ -999,14 +1002,21 @@ void GraphCanvas::SyncNodeLayerTransform()
     ApplyNodeLayerZoomClass();
     if (m_LaidOutZoom != m_Zoom)
     {
+        m_PendingCulledRebuild = false;
         m_LaidOutZoom = m_Zoom;
         LayoutSpikeDummyNodes();
         RebuildNodeWidgets();
     }
+    else if (deferCullRebuild)
+    {
+        m_PendingCulledRebuild = true;
+        if (m_OnGeometryChanged)
+            m_OnGeometryChanged();
+    }
     else
     {
-        MaybeRebuildCulledNodes();
-        if (m_OnGeometryChanged)
+        const bool rebuilt = MaybeRebuildCulledNodes();
+        if (!rebuilt && m_OnGeometryChanged)
             m_OnGeometryChanged();
     }
     m_NodeLayer->MarkDirty(VisualDirty);
@@ -1876,6 +1886,8 @@ void GraphCanvas::DeferModelMutation(std::function<void()> action)
 
 void GraphCanvas::FlushDeferredModelMutation()
 {
+    if (m_PendingCulledRebuild)
+        MaybeRebuildCulledNodes();
     if (m_DeferredModelMutations.empty())
         return;
     if (m_DeferredModelMutationSkipOnce)
@@ -2190,12 +2202,13 @@ void GraphCanvas::SnapPanToDevicePixels()
     m_PanX = std::round(m_PanX * cs) / cs;
     m_PanY = std::round(m_PanY * cs) / cs;
 }
-void GraphCanvas::SetPanZoom(float panX, float panY, float zoom)
+void GraphCanvas::SetPanZoom(float panX, float panY, float zoom, bool deferCullRebuild)
 {
     const float clampedZoom = std::max(GraphCanvas::kOverviewZoom, std::min(GraphCanvas::kMaxZoom, zoom));
     if (panX == m_PanX && panY == m_PanY && clampedZoom == m_Zoom)
         return;
-    HideTooltip(this);
+    if (!deferCullRebuild)
+        HideTooltip(this);
     m_PanX = panX;
     m_PanY = panY;
     m_Zoom = clampedZoom;
@@ -2206,7 +2219,7 @@ void GraphCanvas::SetPanZoom(float panX, float panY, float zoom)
         m_Model->Viewport.PanY = m_PanY;
         m_Model->Viewport.Zoom = m_Zoom;
     }
-    SyncNodeLayerTransform();
+    SyncNodeLayerTransform(deferCullRebuild);
     MarkDirty(VisualDirty);
 }
 

@@ -3202,6 +3202,165 @@ TEST(LucAiCanvasTests, AudioWaveformBarScrubReportsMoveOnlyOnPointerMotionAndEnd
               std::string::npos);
 }
 
+TEST(LucAiCanvasTests, MinimapDragSupportsSubPixelPanAndToolbarAnchorsInspectorToggle)
+{
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("lucai-minimap-toolbar"));
+    std::filesystem::create_directories(workspace.Path() / "Assets");
+    std::filesystem::create_directories(workspace.Path() / ".Editor");
+
+    Graph::Model graph;
+    graph.KindId = kGraphKind;
+    auto a = Node("p-0", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    a.PositionX = 0.0f;
+    a.PositionY = 0.0f;
+    graph.Nodes.push_back(std::move(a));
+    auto b = Node("p-1", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    b.PositionX = 10000.0f;
+    b.PositionY = 6000.0f;
+    graph.Nodes.push_back(std::move(b));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workspace.Path() / ".Editor/LucAiCanvas.graph", Graph::ToJson(graph)));
+
+    UIRegistration::RegisterBuiltInControls();
+    EngineCore& engine = EngineCore::GetInstance();
+    const bool initializedHere = !engine.IsInitialized();
+    if (initializedHere)
+    {
+        ApplicationConfig config{};
+        config.AssetDirectory = (workspace.Path() / "Assets").string();
+        config.WorkspaceDirectory = workspace.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+    const auto editorRoot = GetCurrentEditorProjectPaths().projectEditorRoot;
+    std::filesystem::create_directories(editorRoot);
+    const auto workflowPath = editorRoot / "LucAiCanvas.graph";
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workflowPath, Graph::ToJson(graph)));
+    struct WorkflowCleanup
+    {
+        std::filesystem::path Path;
+        bool Active;
+        ~WorkflowCleanup()
+        {
+            if (Active)
+            {
+                std::error_code ec;
+                std::filesystem::remove(Path, ec);
+            }
+        }
+    } cleanup{workflowPath, !initializedHere};
+
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no headless graphics device";
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    assets.RegisterSource(editorSource);
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{device, &assets};
+    auto ownedPanel = std::make_unique<LucAiCanvasPanel>();
+    auto* panel = ownedPanel.get();
+    manager.SetRoot(std::move(ownedPanel));
+    manager.SetLayoutSizeOverride(640, 720);
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 640.0f, 720.0f);
+    panel->OnPostLayout();
+    for (int i = 0; i < 200 && !panel->FindById("LucAiToggleInspector"_sid); ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    for (int i = 0; i < 8; ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    }
+
+    UIElement* toggle = panel->FindById("LucAiToggleInspector"_sid);
+    ASSERT_NE(toggle, nullptr);
+    UIElement* toolbarEnd = toggle->GetParent();
+    ASSERT_NE(toolbarEnd, nullptr);
+    UIElement* toolbar = toolbarEnd->GetParent();
+    ASSERT_NE(toolbar, nullptr);
+    EXPECT_TRUE(toolbarEnd->HasClass("lucai-toolbar-end"));
+    EXPECT_TRUE(toolbar->HasClass("lucai-toolbar"));
+    const float toolbarRight = toolbar->GetLayoutX() + toolbar->GetLayoutWidth();
+    const float toggleRight = toggle->GetLayoutX() + toggle->GetLayoutWidth();
+    EXPECT_GE(toggleRight, toolbarRight - 16.0f);
+    EXPECT_LE(toggle->GetLayoutY(), toolbar->GetLayoutY() + 12.0f);
+
+    // Widen so the minimap overlay is well-sized and test sub-pixel viewport dragging.
+    manager.SetLayoutSizeOverride(1280, 720);
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    for (int i = 0; i < 8; ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    }
+
+    GraphCanvas* canvas = nullptr;
+    if (auto* host = panel->FindById("LucAiGraphHost"_sid))
+        for (const auto& child : host->GetChildren())
+            if ((canvas = dynamic_cast<GraphCanvas*>(child.get())))
+                break;
+    ASSERT_NE(canvas, nullptr);
+    UIElement* mapHost = panel->FindById("LucAiMinimapHost"_sid);
+    ASSERT_NE(mapHost, nullptr);
+    ASSERT_FALSE(mapHost->GetChildren().empty());
+    UIElement* minimap = mapHost->GetChildren().front().get();
+    ASSERT_NE(minimap, nullptr);
+
+    const float cw = canvas->GetLayoutWidth();
+    const float ch = canvas->GetLayoutHeight();
+    ASSERT_GT(cw, 1.0f);
+    ASSERT_GT(ch, 1.0f);
+    const float mw = minimap->GetLayoutWidth();
+    const float mh = minimap->GetLayoutHeight();
+    ASSERT_GT(mw, 16.0f);
+    ASSERT_GT(mh, 16.0f);
+
+    constexpr float kPad = 8.0f;
+    const float bw = 10000.0f + GraphCanvas::GetNodeWidth(graph.Nodes.back());
+    const float bh = 6000.0f + 240.0f;
+    const float scale = std::min((mw - kPad * 2.0f) / bw, (mh - kPad * 2.0f) / bh);
+    ASSERT_GT(scale, 0.0f);
+    const float ox = minimap->GetLayoutX() + (mw - bw * scale) * 0.5f;
+    const float oy = minimap->GetLayoutY() + (mh - bh * scale) * 0.5f;
+
+    // Center the viewport on (5000, 3000) so the viewport box is squarely inside the minimap.
+    const float startPanX = cw * 0.5f - 5000.0f;
+    const float startPanY = ch * 0.5f - 3000.0f;
+    canvas->SetPanZoom(startPanX, startPanY, 1.0f);
+    float panX0 = 0.0f, panY0 = 0.0f, zoom0 = 1.0f;
+    canvas->GetPanZoom(panX0, panY0, zoom0);
+
+    const float pressX = ox + 5000.0f * scale;
+    const float pressY = oy + 3000.0f * scale;
+    manager.OnMouseMove(pressX, pressY);
+    manager.OnMouseButton(0, true);
+    manager.Update(1.0f / 60.0f, /*interactive=*/true);
+
+    // Pressing inside the viewport rect preserves grab offset and does not snap.
+    float panXAfterPress = 0.0f, panYAfterPress = 0.0f, zoomAfterPress = 1.0f;
+    canvas->GetPanZoom(panXAfterPress, panYAfterPress, zoomAfterPress);
+    EXPECT_NEAR(panXAfterPress, panX0, 1e-2f);
+    EXPECT_NEAR(panYAfterPress, panY0, 1e-2f);
+
+    // A 0.5px move (previously dropped by the 0.75px deadzone) must pan smoothly.
+    manager.OnMouseMove(pressX + 0.5f, pressY);
+    manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    float panXAfterMove = 0.0f, panYAfterMove = 0.0f, zoomAfterMove = 1.0f;
+    canvas->GetPanZoom(panXAfterMove, panYAfterMove, zoomAfterMove);
+    EXPECT_LT(panXAfterMove, panX0 - 1.0f);
+
+    manager.OnMouseButton(0, false);
+    manager.Update(1.0f / 60.0f, /*interactive=*/true);
+}
+
 } // namespace GameEngine::Editor::LucAi
 
 namespace GameEngine::Editor

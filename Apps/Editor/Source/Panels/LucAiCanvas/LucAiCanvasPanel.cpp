@@ -141,52 +141,67 @@ struct WireStyleOption
 class MinimapOverlay final : public UIElement
 {
 public:
-    using JumpCallback = std::function<void(float graphX, float graphY)>;
+    using JumpCallback = std::function<void(float graphX, float graphY, bool dragging)>;
     explicit MinimapOverlay(WeakRef<GraphCanvas> canvas, JumpCallback onJump)
         : m_Canvas(std::move(canvas)), m_OnJump(std::move(onJump))
     {
         Style().Set(Style::Width, StyleLength::Percent(100.f));
         Style().Set(Style::Height, StyleLength::Percent(100.f));
         SetFocusable(false);
-        auto jumpAt = [this](float screenX, float screenY) {
+        auto jumpAt = [this](float screenX, float screenY, bool dragging) {
             if (!m_HasBounds || !m_OnJump)
+                return;
+            if (dragging && m_HasLastJump && screenX == m_LastJumpX && screenY == m_LastJumpY)
                 return;
             const float w = GetLayoutWidth();
             const float h = GetLayoutHeight();
-            if (w <= 4.f || h <= 4.f)
+            float scale = 1.f, drawW = 0.f, drawH = 0.f, ox = 0.f, oy = 0.f;
+            if (!ComputeMapping(GetLayoutX(), GetLayoutY(), w, h, scale, drawW, drawH, ox, oy))
                 return;
-            constexpr float kPad = 8.f;
-            const float bw = std::max(1.f, m_MaxX - m_MinX);
-            const float bh = std::max(1.f, m_MaxY - m_MinY);
-            const float scale = std::min((w - kPad * 2.f) / bw, (h - kPad * 2.f) / bh);
-            const float ox = (w - bw * scale) * 0.5f;
-            const float oy = (h - bh * scale) * 0.5f;
-            const float gx = m_MinX + (screenX - GetLayoutX() - ox) / scale;
-            const float gy = m_MinY + (screenY - GetLayoutY() - oy) / scale;
-            if (m_HasLastJump &&
-                std::abs(screenX - m_LastJumpX) < 0.75f &&
-                std::abs(screenY - m_LastJumpY) < 0.75f)
-            {
-                return;
-            }
+            const float gx = m_MinX + (screenX - ox) / scale;
+            const float gy = m_MinY + (screenY - oy) / scale;
             m_HasLastJump = true;
             m_LastJumpX = screenX;
             m_LastJumpY = screenY;
-            m_OnJump(gx, gy);
+            m_OnJump(gx - m_GrabOffsetGx, gy - m_GrabOffsetGy, dragging);
         };
         RegisterEventHandler(kEventMouseDown, [this, jumpAt](UIEvent& e) {
             if (e.Button != 0)
                 return;
+            const float x = GetLayoutX();
+            const float y = GetLayoutY();
+            const float w = GetLayoutWidth();
+            const float h = GetLayoutHeight();
+            float scale = 1.f, drawW = 0.f, drawH = 0.f, ox = 0.f, oy = 0.f;
+            if (!m_HasBounds || !ComputeMapping(x, y, w, h, scale, drawW, drawH, ox, oy))
+                return;
             m_Dragging = true;
-            m_HasLastJump = false;
+            m_GrabOffsetGx = 0.f;
+            m_GrabOffsetGy = 0.f;
             e.Capture(this);
-            jumpAt(e.X, e.Y);
+
+            float vx0 = 0.f, vy0 = 0.f, vw = 0.f, vh = 0.f, viewCenterGx = 0.f, viewCenterGy = 0.f;
+            if (ComputeViewportRect(x, y, w, h, scale, ox, oy, vx0, vy0, vw, vh, viewCenterGx, viewCenterGy) &&
+                e.X >= vx0 && e.X <= vx0 + vw && e.Y >= vy0 && e.Y <= vy0 + vh)
+            {
+                const float gx = m_MinX + (e.X - ox) / scale;
+                const float gy = m_MinY + (e.Y - oy) / scale;
+                m_GrabOffsetGx = gx - viewCenterGx;
+                m_GrabOffsetGy = gy - viewCenterGy;
+                m_HasLastJump = true;
+                m_LastJumpX = e.X;
+                m_LastJumpY = e.Y;
+                e.Stop();
+                return;
+            }
+            m_HasLastJump = false;
+            jumpAt(e.X, e.Y, /*dragging=*/false);
             e.Stop();
         });
         RegisterEventHandler(kEventMouseMove, [this, jumpAt](UIEvent& e) {
             if (!m_Dragging)
                 return;
-            jumpAt(e.X, e.Y);
+            jumpAt(e.X, e.Y, /*dragging=*/true);
             e.Stop();
         });
         RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
@@ -194,6 +209,10 @@ public:
                 return;
             m_Dragging = false;
             m_HasLastJump = false;
+            m_GrabOffsetGx = 0.f;
+            m_GrabOffsetGy = 0.f;
+            if (auto* canvas = m_Canvas.Get())
+                canvas->FlushDeferredModelMutation();
             e.Stop();
         });
     }
@@ -265,17 +284,10 @@ public:
     void OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx, const ResolvedStyle& style,
                               float x, float y, float w, float h) override
     {
-        if (!m_HasBounds || w <= 4.f || h <= 4.f)
+        float scale = 1.f, drawW = 0.f, drawH = 0.f, ox = 0.f, oy = 0.f;
+        if (!m_HasBounds || !ComputeMapping(x, y, w, h, scale, drawW, drawH, ox, oy))
             return;
         const float cs = ctx.ContentScale;
-        constexpr float kPad = 8.f;
-        const float bw = std::max(1.f, m_MaxX - m_MinX);
-        const float bh = std::max(1.f, m_MaxY - m_MinY);
-        const float scale = std::min((w - kPad * 2.f) / bw, (h - kPad * 2.f) / bh);
-        const float drawW = bw * scale;
-        const float drawH = bh * scale;
-        const float ox = x + (w - drawW) * 0.5f;
-        const float oy = y + (h - drawH) * 0.5f;
         const uint32_t nodeFill = UI::PackFromARGB(0x88AEB6C4u);
         const uint32_t accent = UI::PackFromARGB(UI::ResolveAccentArgb(style));
         const uint32_t viewFill = UI::PackFromARGB(0x22FFFFFFu);
@@ -307,37 +319,73 @@ public:
             ctx.Emit(UI::MakeRect(sx * cs, sy * cs, 6.f * cs, 6.f * cs, accent, 3.f * cs, 3.f * cs, 3.f * cs, 3.f * cs));
         }
 
-        if (auto* canvas = m_Canvas.Get())
+        float vx0 = 0.f, vy0 = 0.f, vw = 0.f, vh = 0.f, viewCenterGx = 0.f, viewCenterGy = 0.f;
+        if (ComputeViewportRect(x, y, w, h, scale, ox, oy, vx0, vy0, vw, vh, viewCenterGx, viewCenterGy))
         {
-            float panX = 0.f, panY = 0.f, zoom = 1.f;
-            canvas->GetPanZoom(panX, panY, zoom);
-            const float cw = canvas->GetLayoutWidth();
-            const float ch = canvas->GetLayoutHeight();
-            if (zoom > 0.001f && cw > 1.f && ch > 1.f)
-            {
-                const float gx0 = -panX / zoom;
-                const float gy0 = -panY / zoom;
-                const float gx1 = (cw - panX) / zoom;
-                const float gy1 = (ch - panY) / zoom;
-                constexpr float kMinViewW = 12.f;
-                constexpr float kMinViewH = 8.f;
-                float vw = std::max(kMinViewW, (gx1 - gx0) * scale);
-                float vh = std::max(kMinViewH, (gy1 - gy0) * scale);
-                vw = std::min(vw, w - 4.f);
-                vh = std::min(vh, h - 4.f);
-                const float vcx = ox + ((gx0 + gx1) * 0.5f - m_MinX) * scale;
-                const float vcy = oy + ((gy0 + gy1) * 0.5f - m_MinY) * scale;
-                const float vx0 = std::clamp(vcx - vw * 0.5f, x + 2.f, x + w - 2.f - vw);
-                const float vy0 = std::clamp(vcy - vh * 0.5f, y + 2.f, y + h - 2.f - vh);
-                // Distinct hollow white rectangle (sharp corners) so zoom-in never mimics the blue selected-node dot.
-                auto vp = UI::MakeRect(vx0 * cs, vy0 * cs, vw * cs, vh * cs, viewFill);
-                UI::AddBorder(vp, 1.5f * cs, viewBorder);
-                ctx.Emit(vp);
-            }
+            // Distinct hollow white rectangle (sharp corners) so zoom-in never mimics the blue selected-node dot.
+            auto vp = UI::MakeRect(vx0 * cs, vy0 * cs, vw * cs, vh * cs, viewFill);
+            UI::AddBorder(vp, 1.5f * cs, viewBorder);
+            ctx.Emit(vp);
         }
     }
 
 private:
+    bool ComputeMapping(float x, float y, float w, float h,
+                        float& outScale, float& outDrawW, float& outDrawH,
+                        float& outOx, float& outOy) const
+    {
+        if (w <= 4.f || h <= 4.f)
+            return false;
+        constexpr float kPad = 8.f;
+        const float bw = std::max(1.f, m_MaxX - m_MinX);
+        const float bh = std::max(1.f, m_MaxY - m_MinY);
+        const float scale = std::min((w - kPad * 2.f) / bw, (h - kPad * 2.f) / bh);
+        if (scale <= 0.f)
+            return false;
+        outScale = scale;
+        outDrawW = bw * scale;
+        outDrawH = bh * scale;
+        outOx = x + (w - outDrawW) * 0.5f;
+        outOy = y + (h - outDrawH) * 0.5f;
+        return true;
+    }
+
+    bool ComputeViewportRect(float x, float y, float w, float h, float scale, float ox, float oy,
+                             float& outVx0, float& outVy0, float& outVw, float& outVh,
+                             float& outCenterGx, float& outCenterGy) const
+    {
+        auto* canvas = m_Canvas.Get();
+        if (!canvas)
+            return false;
+        float panX = 0.f, panY = 0.f, zoom = 1.f;
+        canvas->GetPanZoom(panX, panY, zoom);
+        const float cw = canvas->GetLayoutWidth();
+        const float ch = canvas->GetLayoutHeight();
+        if (zoom <= 0.001f || cw <= 1.f || ch <= 1.f)
+            return false;
+        const float gx0 = -panX / zoom;
+        const float gy0 = -panY / zoom;
+        const float gx1 = (cw - panX) / zoom;
+        const float gy1 = (ch - panY) / zoom;
+        constexpr float kMinViewW = 12.f;
+        constexpr float kMinViewH = 8.f;
+        float vw = std::max(kMinViewW, (gx1 - gx0) * scale);
+        float vh = std::max(kMinViewH, (gy1 - gy0) * scale);
+        vw = std::min(vw, w - 4.f);
+        vh = std::min(vh, h - 4.f);
+        const float centerGx = (gx0 + gx1) * 0.5f;
+        const float centerGy = (gy0 + gy1) * 0.5f;
+        const float vcx = ox + (centerGx - m_MinX) * scale;
+        const float vcy = oy + (centerGy - m_MinY) * scale;
+        outVx0 = std::clamp(vcx - vw * 0.5f, x + 2.f, x + w - 2.f - vw);
+        outVy0 = std::clamp(vcy - vh * 0.5f, y + 2.f, y + h - 2.f - vh);
+        outVw = vw;
+        outVh = vh;
+        outCenterGx = centerGx;
+        outCenterGy = centerGy;
+        return true;
+    }
+
     WeakRef<GraphCanvas> m_Canvas;
     JumpCallback m_OnJump;
     std::vector<MinimapFrameEntry> m_Frames;
@@ -350,6 +398,8 @@ private:
     bool m_HasLastJump = false;
     float m_LastJumpX = 0.f;
     float m_LastJumpY = 0.f;
+    float m_GrabOffsetGx = 0.f;
+    float m_GrabOffsetGy = 0.f;
 };
 
 constexpr WireStyleOption kWireStyles[] = {
@@ -989,7 +1039,7 @@ void LucAiCanvasPanel::BindLayout()
         if (auto* mapHost = FindById("LucAiMinimapHost"_sid))
         {
             mapHost->RemoveAllChildren();
-            auto map = std::make_unique<MinimapOverlay>(m_Canvas, [this](float gx, float gy) {
+            auto map = std::make_unique<MinimapOverlay>(m_Canvas, [this](float gx, float gy, bool dragging) {
                 auto* active = m_Canvas.Get();
                 if (!active)
                     return;
@@ -997,7 +1047,7 @@ void LucAiCanvasPanel::BindLayout()
                 active->GetPanZoom(panX, panY, zoom);
                 const float cw = active->GetLayoutWidth();
                 const float ch = active->GetLayoutHeight();
-                active->SetPanZoom(cw * 0.5f - gx * zoom, ch * 0.5f - gy * zoom, zoom);
+                active->SetPanZoom(cw * 0.5f - gx * zoom, ch * 0.5f - gy * zoom, zoom, dragging);
             });
             m_Minimap = MakeWeakRef(static_cast<UIElement*>(map.get()));
             BoardLayout::Mount(*mapHost, std::move(map));

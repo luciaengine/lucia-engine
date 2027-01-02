@@ -18,16 +18,33 @@
     min-height: 36px;
     flex-shrink: 0;
     flex-direction: row;
-    flex-wrap: wrap;
-    align-content: center;
-    align-items: center;
+    flex-wrap: nowrap;
+    align-items: flex-start;
     column-gap: 6px;
-    row-gap: 4px;
     padding: 4px 6px 3px 6px;
     overflow: hidden;
     border-bottom-width: 1px;
     border-color: var(--lucai-divider);
     background-color: var(--lucai-background);
+}
+
+.lucai-toolbar-main {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    align-content: center;
+    align-items: center;
+    column-gap: 6px;
+    row-gap: 4px;
+}
+
+.lucai-toolbar-end {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    align-items: center;
 }
 
 .lucai-view-group,
