@@ -683,6 +683,18 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
+## Glowing Plankton (`Aureliengmz/Glowing-plankton`)
+
+`Packages/glowing-plankton/` ports the shaders, simulation logic, and assets from
+[Aureliengmz/Glowing-plankton](https://github.com/Aureliengmz/Glowing-plankton)
+(commit `c324005acc6c01a8ce7f3bfbf085be79a236331f`) under the MIT License
+(`Copyright (c) 2027 Lumaris`), bundled verbatim in
+`Packages/glowing-plankton/Licenses/LICENSE.txt`. The shader hash helpers
+(`hash12`, `hash32`) are from David Hoskins's *Hash without Sine* (MIT License,
+`Copyright (c) 2014 David Hoskins`). Bundled scanned rock, pebble, and night-sky
+assets (`coast_rocks_05`, `coast_land_rocks_02`, `boulder_01`, `peb`, `milky`)
+are from [Poly Haven](https://polyhaven.com) under CC0 1.0 Universal.
+
 ## Trademarks
 
 All third-party product names, trademarks, and registered trademarks referenced in notices or

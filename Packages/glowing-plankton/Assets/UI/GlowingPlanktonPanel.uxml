@@ -1,0 +1,26 @@
+<UIElement class="gp-root">
+  <UIElement class="gp-header">
+    <Label id="GpTitle" class="gp-title" text="Glowing Plankton" />
+    <UIElement class="gp-header-actions">
+      <Button id="GpSpawnButton" class="small secondary gp-action-btn" text="Spawn Cove" tooltip="Create a Glowing Plankton Cove entity in the active scene" />
+      <Button id="GpFocusButton" class="small secondary gp-action-btn" text="Focus Camera" tooltip="Position Scene View camera at the upstream cove vantage" />
+      <Button id="GpSplashButton" class="small secondary gp-action-btn" text="Splash" tooltip="Trigger a splash drop impact and expanding bioluminescent ring" />
+      <Button id="GpSwirlButton" class="small secondary gp-action-btn" text="Demo Swirl" tooltip="Trace an S-curve stroke through the cove to wake the plankton" />
+    </UIElement>
+  </UIElement>
+  <CollapsibleInfoCard id="GpInfoCard" text="256x256 FFT ocean swell, 60 Hz dispersive ripples, 2D incompressible current with vorticity confinement, dinoflagellate flash/afterglow/reserve fields, GPU sparks, fleeing dark fish, scanned coastal rocks lit from below via blurred mip area lights, and night sky." />
+  <Label id="GpStatusLabel" class="gp-status" text="Spawn a cove or select an entity with GlowingPlankton to stir and tune." />
+  <UIElement id="GpStirPadHost" class="gp-pad-host" tooltip="Click or drag inside the cove map to stir the live water and trigger splashes" />
+  <UIElement class="gp-preset-row">
+    <Button id="GpPresetUpstream" class="small secondary gp-action-btn" text="Upstream Cove" tooltip="Exact upstream default night sea and bioluminescent blue glow" />
+    <Button id="GpPresetElectric" class="small secondary gp-action-btn" text="Electric Bloom" tooltip="Higher glow intensity, slower fade, stronger bloom and sparks" />
+    <Button id="GpPresetMidnight" class="small secondary gp-action-btn" text="Calm Midnight" tooltip="Subtle glow, calm swells, bright Milky Way and stars" />
+    <Button id="GpPresetStormy" class="small secondary gp-action-btn" text="Stormy Glow" tooltip="Stronger swells, breaking rollers, active ambient splashes" />
+    <Button id="GpPresetCyan" class="small secondary gp-action-btn" text="Tropical Cyan" tooltip="Aqua-cyan bioluminescent tint with clearer shallow absorption" />
+  </UIElement>
+  <UIElement class="gp-scroll-host">
+    <ScrollView id="GpScroll" class="inspector-scrollview">
+      <UIElement id="GpControlsHost" class="gp-controls-host inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

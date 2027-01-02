@@ -1,0 +1,76 @@
+/* Editor-chrome classes contributed by the glowing-plankton package.
+   Single selector per rule per editor UI guidelines. */
+
+.glowing-plankton-inspector-icon {
+    background-image: url("glowing-plankton:Icons/glowing-plankton.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+
+.glowing-plankton-tab-icon {
+    background-image: url("glowing-plankton:Icons/glowing-plankton.svg");
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--menu-icon-teal);
+}
+
+.entity-icon.hierarchy-entity-glowing-plankton {
+    background-image: url("glowing-plankton:Icons/glowing-plankton.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+
+.gp-sec-icon-sim {
+    background-image: url("editor:Icons/play.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+
+.gp-sec-icon-glow {
+    background-image: url("editor:Icons/sparkles.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+
+.gp-sec-icon-water {
+    background-image: url("editor:Icons/ocean.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+
+.gp-sec-icon-sky {
+    background-image: url("editor:Icons/skyenvironment.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+
+.gp-sec-icon-audio {
+    background-image: url("editor:Icons/audio-on-speaker.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+
+.gp-transport-row {
+    flex-direction: row;
+    gap: 6px;
+    padding: 2px 0 6px 0;
+    align-items: center;
+}
+
+.gp-icon-action {
+    padding: 4px 7px;
+    min-width: 28px;
+    min-height: 26px;
+    justify-content: center;
+    gap: 0px;
+}
+
+.gp-action-splash {
+    background-image: url("editor:Icons/ocean.svg");
+}
+
+.gp-action-swirl {
+    background-image: url("editor:Icons/sparkles.svg");
+}
+
+.gp-action-camera {
+    background-image: url("editor:Icons/camera.svg");
+}
+
+.gp-action-reset {
+    background-image: url("editor:Icons/undo.svg");
+}

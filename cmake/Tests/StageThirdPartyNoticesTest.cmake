@@ -83,6 +83,7 @@ expect_copy("${SOURCE}/Licenses/WaterShaderLab-MIT.txt" "${_out}/WaterShaderLab/
 expect_copy("${SOURCE}/Packages/shadeland/Licenses/LICENSE.txt" "${_out}/Shadeland/LICENSE.txt")
 expect_copy("${SOURCE}/Packages/intertidal/Licenses/Intertidal-MIT.txt" "${_out}/Intertidal/LICENSE.txt")
 expect_copy("${SOURCE}/Packages/ravine/Licenses/Ravine-MIT.txt" "${_out}/Ravine/LICENSE.txt")
+expect_copy("${SOURCE}/Packages/glowing-plankton/Licenses/LICENSE.txt" "${_out}/GlowingPlankton/LICENSE.txt")
 expect_copy("${SOURCE}/Packages/film-stocks/Licenses/SPEKTRAFILM_LICENSE.txt"
             "${_out}/FilmStocks/SPEKTRAFILM_LICENSE.txt")
 expect_copy("${SOURCE}/Packages/film-stocks/Licenses/CHANGELOG.txt" "${_out}/FilmStocks/CHANGELOG.txt")

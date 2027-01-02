@@ -1,0 +1,33 @@
+{
+  "name": "glowing-plankton",
+  "version": "0.1.0",
+  "displayName": "Glowing Plankton",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "Glowing Plankton",
+    "url": "https://github.com/Aureliengmz/Glowing-plankton.git",
+    "ref": "HEAD",
+    "commit": "c324005acc6c01a8ce7f3bfbf085be79a236331f",
+    "track": "ref"
+  },
+  "description": "Real-time night sea bioluminescent plankton simulation with 256x256 FFT ocean swell, dispersive interactive ripples, 2D incompressible current with vorticity confinement, dinoflagellate flash/afterglow/reserve fields, GPU spark particles, fleeing dark fish, scanned coastal rocks lit from below via blurred mip area lights, night sky with Milky Way and catalog stars, coastal lamps with GGX reflections, bloom, and procedural water audio. Ported from MIT-licensed Aureliengmz/Glowing-plankton.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "GlowingPlankton",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "GlowingPlankton.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

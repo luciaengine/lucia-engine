@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#030a1d"/>
+      <stop offset="48%" stop-color="#081a38"/>
+      <stop offset="68%" stop-color="#2a2430"/>
+      <stop offset="100%" stop-color="#050b16"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="74%" r="36%">
+      <stop offset="0%" stop-color="#a6f7ff" stop-opacity="0.95"/>
+      <stop offset="30%" stop-color="#19b8ff" stop-opacity="0.72"/>
+      <stop offset="65%" stop-color="#0447d9" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#050b16" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#sky)"/>
+  <circle cx="120" cy="48" r="1.4" fill="#dbeafe" opacity="0.8"/>
+  <circle cx="260" cy="32" r="1.1" fill="#f8fafc" opacity="0.7"/>
+  <circle cx="420" cy="54" r="1.6" fill="#bfdbfe" opacity="0.85"/>
+  <circle cx="535" cy="40" r="1.2" fill="#e0f2fe" opacity="0.75"/>
+  <path d="M0 148 Q120 132 240 142 T480 140 T640 148 L640 162 L0 162 Z" fill="#060911"/>
+  <circle cx="155" cy="144" r="2.5" fill="#ffc46b"/>
+  <circle cx="310" cy="142" r="2.6" fill="#eef6ff"/>
+  <circle cx="490" cy="143" r="2.4" fill="#ffb85c"/>
+  <rect x="0" y="156" width="640" height="204" fill="#040c1a"/>
+  <rect x="152" y="156" width="6" height="90" fill="#ffb85c" opacity="0.22"/>
+  <rect x="307" y="156" width="6" height="105" fill="#d8eeff" opacity="0.22"/>
+  <rect x="487" y="156" width="6" height="90" fill="#ffb85c" opacity="0.22"/>
+  <ellipse cx="320" cy="272" rx="230" ry="74" fill="url(#glow)"/>
+  <path d="M160 264 C220 232, 300 302, 370 266 C420 242, 468 274, 495 292" fill="none" stroke="#8df6ff" stroke-width="10" stroke-linecap="round" opacity="0.65"/>
+  <path d="M160 264 C220 232, 300 302, 370 266 C420 242, 468 274, 495 292" fill="none" stroke="#e8fdff" stroke-width="3.5" stroke-linecap="round" opacity="0.9"/>
+  <circle cx="215" cy="252" r="2.2" fill="#ffffff"/>
+  <circle cx="268" cy="272" r="1.8" fill="#c4f9ff"/>
+  <circle cx="328" cy="282" r="2.5" fill="#e0fdff"/>
+  <circle cx="395" cy="258" r="2.0" fill="#b8f6ff"/>
+  <circle cx="445" cy="278" r="1.9" fill="#ffffff"/>
+  <text x="320" y="336" text-anchor="middle" fill="#a8d8f8" font-family="system-ui, sans-serif" font-size="16" font-weight="600">Glowing Plankton</text>
+</svg>

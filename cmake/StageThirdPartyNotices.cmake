@@ -318,6 +318,9 @@ _ge_notice_copy(
     "${GE_SOURCE_DIR}/Packages/ravine/Licenses/Ravine-MIT.txt"
     "${GE_NOTICES_DEST}/Ravine/LICENSE.txt")
 _ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/glowing-plankton/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/GlowingPlankton/LICENSE.txt")
+_ge_notice_copy(
     "${GE_SOURCE_DIR}/Packages/film-stocks/Licenses/SPEKTRAFILM_LICENSE.txt"
     "${GE_NOTICES_DEST}/FilmStocks/SPEKTRAFILM_LICENSE.txt")
 _ge_notice_copy(
