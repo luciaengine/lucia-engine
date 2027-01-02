@@ -3128,6 +3128,78 @@ TEST(LucAiCanvasTests, AudioNodeWaveformBarHasNonZeroHeight)
     std::string css;
     ASSERT_TRUE(ReadFileTextShared(cssPath, css));
     EXPECT_NE(css.find("height: calc(44px * var(--length-scale, 1));"), std::string::npos);
+    EXPECT_NE(css.find(".lucai-run-strip"), std::string::npos);
+}
+
+TEST(LucAiCanvasTests, AudioWaveformBarScrubReportsMoveOnlyOnPointerMotionAndEndsDrag)
+{
+    UIRegistration::RegisterBuiltInControls();
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no headless graphics device";
+    EngineCore& engine = EngineCore::GetInstance();
+    if (!engine.IsInitialized())
+    {
+        const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("lucai-wave-scrub"));
+        ApplicationConfig config{};
+        config.AssetDirectory = project.Path().string();
+        config.WorkspaceDirectory = project.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+
+    UIManager manager{device, &engine.GetAssetManager()};
+    std::vector<std::pair<float, bool>> events;
+    int dragEnds = 0;
+    auto bar = std::make_unique<AudioWaveformBar>([&events](float ratio, bool isMove) {
+        events.emplace_back(ratio, isMove);
+    });
+    bar->SetOnDragEnd([&dragEnds]() { ++dragEnds; });
+    auto* barPtr = bar.get();
+    barPtr->Style().Set(Style::Width, StyleLength::Px(200.0f));
+    barPtr->Style().Set(Style::Height, StyleLength::Px(40.0f));
+    manager.SetRoot(std::move(bar));
+    manager.SetLayoutSizeOverride(200, 40);
+    UILayoutAccess::SetLastLayoutRect(*barPtr, 0.0f, 0.0f, 200.0f, 40.0f);
+    for (int i = 0; i < 4; ++i)
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
+
+    manager.OnMouseMove(50.0f, 20.0f);
+    manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    manager.OnMouseButton(0, true);
+    manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_NEAR(events[0].first, 0.25f, 1e-3f);
+    EXPECT_FALSE(events[0].second);
+    EXPECT_EQ(dragEnds, 0);
+
+    // Holding stationary must not emit a move scrub event.
+    manager.OnMouseMove(50.0f, 20.0f);
+    manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    EXPECT_EQ(events.size(), 1u);
+
+    // Moving the pointer emits isMove = true.
+    manager.OnMouseMove(120.0f, 20.0f);
+    manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_NEAR(events[1].first, 0.6f, 1e-3f);
+    EXPECT_TRUE(events[1].second);
+
+    // Releasing ends the drag so scrub audio stops cleanly.
+    manager.OnMouseButton(0, false);
+    manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    EXPECT_EQ(dragEnds, 1);
+
+    // Bottom run strip matches top toolbar background.
+    const auto cssPath = ApplicationPaths::GetInstallAssetsRoot() / "UI/panels/LucAiCanvas/LucAiCanvas.css";
+    std::string css;
+    ASSERT_TRUE(ReadFileTextShared(cssPath, css));
+    const size_t stripPos = css.find(".lucai-run-strip");
+    ASSERT_NE(stripPos, std::string::npos);
+    const size_t blockEnd = css.find('}', stripPos);
+    ASSERT_NE(blockEnd, std::string::npos);
+    EXPECT_NE(css.substr(stripPos, blockEnd - stripPos).find("background-color: var(--lucai-background);"),
+              std::string::npos);
 }
 
 } // namespace GameEngine::Editor::LucAi

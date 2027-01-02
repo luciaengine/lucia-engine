@@ -500,7 +500,7 @@
     padding: 7px 10px;
     border-top-width: 1px;
     border-color: var(--lucai-divider);
-    background-color: var(--lucai-side);
+    background-color: var(--lucai-background);
 }
 
 .lucai-progress {

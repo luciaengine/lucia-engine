@@ -521,3 +521,33 @@ TEST_F(VideoPlayerTest, PausedBackwardScrubReusesDecodedFramesAndUpdatesLive)
     waitSeek(1.2f);
     waitSeek(0.0f);
 }
+
+TEST_F(VideoPlayerTest, PausedRapidForwardScrubUpdatesAndSettlesExact)
+{
+    LoadVideo(StagedPacingVideo());
+    if (IsSkipped() || HasFatalFailure()) return;
+
+    ASSERT_GE(m_Player.GetDuration(), 4.5f);
+    m_Player.Pause();
+
+    const uint64_t before = m_Player.GetPublishedFrameCount();
+    for (float target : {0.4f, 1.6f, 2.8f, 3.6f})
+    {
+        m_Player.Seek(target);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        m_Player.WaitForFrame(0.05f);
+        if (m_Player.GetPublishedFrameCount() > before &&
+            std::abs(m_Player.GetCurrentTime() - 3.6f) < 0.15f)
+        {
+            break;
+        }
+    }
+    EXPECT_GT(m_Player.GetPublishedFrameCount(), before);
+    EXPECT_NEAR(m_Player.GetCurrentTime(), 3.6f, 0.15f);
+    EXPECT_NE(m_Player.AcquireFramePointer(), nullptr);
+}

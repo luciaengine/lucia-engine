@@ -96,9 +96,12 @@ private:
 class AudioWaveformBar final : public UIElement
 {
 public:
-    using SeekCallback = std::function<void(float ratio)>;
+    using SeekCallback = std::function<void(float ratio, bool isMove)>;
+    using SimpleSeekCallback = std::function<void(float ratio)>;
+    using DragEndCallback = std::function<void()>;
 
     explicit AudioWaveformBar(SeekCallback onSeek = {});
+    explicit AudioWaveformBar(SimpleSeekCallback onSeek);
 
     void SetPeaks(std::vector<float> peaks);
     void SetProgress(float ratio); // [0, 1]
@@ -106,19 +109,29 @@ public:
     void SetDrawBackground(bool draw) { m_DrawBackground = draw; }
     void SetStatusText(std::string text);
     void SetOnSeek(SeekCallback onSeek) { m_OnSeek = std::move(onSeek); }
+    void SetOnSeek(SimpleSeekCallback onSeek)
+    {
+        if (onSeek)
+            m_OnSeek = [cb = std::move(onSeek)](float ratio, bool) { cb(ratio); };
+        else
+            m_OnSeek = {};
+    }
+    void SetOnDragEnd(DragEndCallback onDragEnd) { m_OnDragEnd = std::move(onDragEnd); }
 
     void OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx, const ResolvedStyle& style,
                               float x, float y, float w, float h) override;
 
 private:
-    void SeekAtScreenX(float screenX);
+    void SeekAtScreenX(float screenX, bool isMove);
 
     std::vector<float> m_Peaks;
     float m_Progress = 0.0f;
+    float m_LastDragRatio = -1.0f;
     uint32_t m_AccentArgb = 0xFF4A9EFFu;
     std::string m_StatusText;
     bool m_Dragging = false;
     bool m_DrawBackground = true;
     SeekCallback m_OnSeek;
+    DragEndCallback m_OnDragEnd;
 };
 } // namespace GameEngine::Editor::LucAi

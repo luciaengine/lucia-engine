@@ -163,13 +163,22 @@ public:
             const float oy = (h - bh * scale) * 0.5f;
             const float gx = m_MinX + (screenX - GetLayoutX() - ox) / scale;
             const float gy = m_MinY + (screenY - GetLayoutY() - oy) / scale;
+            if (m_HasLastJump &&
+                std::abs(screenX - m_LastJumpX) < 0.75f &&
+                std::abs(screenY - m_LastJumpY) < 0.75f)
+            {
+                return;
+            }
+            m_HasLastJump = true;
+            m_LastJumpX = screenX;
+            m_LastJumpY = screenY;
             m_OnJump(gx, gy);
-            MarkDirty(VisualDirty);
         };
         RegisterEventHandler(kEventMouseDown, [this, jumpAt](UIEvent& e) {
             if (e.Button != 0)
                 return;
             m_Dragging = true;
+            m_HasLastJump = false;
             e.Capture(this);
             jumpAt(e.X, e.Y);
             e.Stop();
@@ -184,6 +193,7 @@ public:
             if (!m_Dragging)
                 return;
             m_Dragging = false;
+            m_HasLastJump = false;
             e.Stop();
         });
     }
@@ -337,6 +347,9 @@ private:
     bool m_HasBounds = false;
     bool m_SelectedFound = false;
     bool m_Dragging = false;
+    bool m_HasLastJump = false;
+    float m_LastJumpX = 0.f;
+    float m_LastJumpY = 0.f;
 };
 
 constexpr WireStyleOption kWireStyles[] = {
@@ -985,7 +998,6 @@ void LucAiCanvasPanel::BindLayout()
                 const float cw = active->GetLayoutWidth();
                 const float ch = active->GetLayoutHeight();
                 active->SetPanZoom(cw * 0.5f - gx * zoom, ch * 0.5f - gy * zoom, zoom);
-                RefreshFrames(false);
             });
             m_Minimap = MakeWeakRef(static_cast<UIElement*>(map.get()));
             BoardLayout::Mount(*mapHost, std::move(map));

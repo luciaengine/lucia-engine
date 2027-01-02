@@ -223,6 +223,10 @@ struct VideoPlayer::Impl
     bool HasQueuedSeek = false;
     float QueuedSeekTime = 0.0f;
     float LastDispatchedSeekTime = -1.0f;
+    bool NeedsExactSettle = false;
+    float ExactSettleTime = 0.0f;
+    std::chrono::steady_clock::time_point LastPausedSeekInput{};
+    std::chrono::steady_clock::time_point LastPausedDispatch{};
     uint64_t SeekGeneration = 0;
     std::shared_ptr<SeekSync> SeekState;
     std::vector<ScrubCacheEntry> ScrubCache;
@@ -413,13 +417,27 @@ struct VideoPlayer::Impl
         return static_cast<float>(CMTimeGetSeconds(player.currentTime));
     }
 
-    void DispatchSeekLocked(float timeSeconds)
+    void DispatchSeekLocked(float timeSeconds, bool fastScrub = false)
     {
         if (!player)
             return;
         const float clamped = duration > 0.0f
             ? std::clamp(timeSeconds, 0.0f, duration)
             : std::max(0.0f, timeSeconds);
+        const float jumpDist = LastDispatchedSeekTime >= 0.0f
+            ? std::abs(clamped - LastDispatchedSeekTime)
+            : 0.0f;
+        CMTime tolerance = kCMTimeZero;
+        if (fastScrub && !Playing)
+        {
+            tolerance = jumpDist > 0.5f ? kCMTimePositiveInfinity : CMTimeMakeWithSeconds(0.25, 600);
+            NeedsExactSettle = true;
+            ExactSettleTime = clamped;
+        }
+        else
+        {
+            NeedsExactSettle = false;
+        }
         CMTime target = CMTimeMakeWithSeconds(static_cast<Float64>(clamped), 600);
         if (!SeekState)
         {
@@ -429,13 +447,15 @@ struct VideoPlayer::Impl
         std::shared_ptr<SeekSync> sync = SeekState;
         const uint64_t generation = ++SeekGeneration;
         LastDispatchedSeekTime = clamped;
+        if (!Playing)
+            LastPausedDispatch = std::chrono::steady_clock::now();
         SeekInFlight = true;
         // Pull the decoded frame right as each seek completes before launching a
         // queued seek, so continuous scrubbing updates live instead of waiting
         // until the mouse stops moving.
         [player seekToTime:target
-           toleranceBefore:kCMTimeZero
-            toleranceAfter:kCMTimeZero
+           toleranceBefore:tolerance
+            toleranceAfter:tolerance
          completionHandler:^(BOOL) {
              // Defer off AVFoundation's calling stack: canceling a prior seek from
              // inside SeekLocked() can fire its completion block synchronously while
@@ -476,9 +496,10 @@ struct VideoPlayer::Impl
                          owner->HasReadyFrame = true;
                          owner->Width = width;
                          owner->Height = height;
-                         owner->Position = owner->CurrentTimeLocked();
+                         const float actualPts = owner->CurrentTimeLocked();
+                         owner->Position = actualPts;
                          owner->StoreScrubCacheLocked(
-                             owner->FrameIndexForTimeLocked(owner->Position), owner->Position, owner->ReadyBuffer);
+                             owner->FrameIndexForTimeLocked(actualPts), actualPts, owner->ReadyBuffer);
                          ++owner->PublishedFrames;
                          owner->PausedPullsLeft = 0;
                      }
@@ -500,7 +521,13 @@ struct VideoPlayer::Impl
                          std::abs(nextClamped - owner->LastDispatchedSeekTime) <
                              static_cast<float>(owner->frameInterval * 0.45);
                      if (!sameFrame)
-                         owner->DispatchSeekLocked(nextTime);
+                     {
+                         const auto sinceInputMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - owner->LastPausedSeekInput).count();
+                         const bool fastNext = !owner->Playing && !nearBoundary &&
+                             (std::abs(nextClamped - owner->LastDispatchedSeekTime) > 0.12f || sinceInputMs < 100);
+                         owner->DispatchSeekLocked(nextTime, fastNext);
+                     }
                  }
              }
              owner->Cv.notify_all();
@@ -515,14 +542,20 @@ struct VideoPlayer::Impl
             : std::max(0.0f, timeSeconds);
         Position = clamped;
         Ended = false;
+        const auto now = std::chrono::steady_clock::now();
+        bool fastScrub = false;
         if (!Playing)
         {
+            const auto elapsedSinceDispatchMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                now - LastPausedDispatch).count();
+            LastPausedSeekInput = now;
             const int64_t frameIndex = FrameIndexForTimeLocked(clamped);
             if (ScrubCacheEntry* hit = FindScrubCacheLocked(frameIndex))
             {
                 ++SeekGeneration;
                 LastDispatchedSeekTime = clamped;
                 HasQueuedSeek = false;
+                NeedsExactSettle = false;
                 ReadyBuffer = hit->Pixels;
                 HasReadyFrame = true;
                 ++PublishedFrames;
@@ -537,15 +570,20 @@ struct VideoPlayer::Impl
             {
                 return;
             }
+            fastScrub = !nearBoundary && LastDispatchedSeekTime >= 0.0f &&
+                std::abs(clamped - LastDispatchedSeekTime) > 0.15f &&
+                elapsedSinceDispatchMs < 150;
         }
         if (SeekInFlight && !Playing)
         {
             HasQueuedSeek = true;
             QueuedSeekTime = clamped;
+            NeedsExactSettle = true;
+            ExactSettleTime = clamped;
             return;
         }
         HasQueuedSeek = false;
-        DispatchSeekLocked(clamped);
+        DispatchSeekLocked(clamped, fastScrub);
     }
 
     double PullIntervalLocked() const
@@ -715,6 +753,21 @@ struct VideoPlayer::Impl
             @autoreleasepool
             {
                 const bool owedPull = PausedPullsLeft > 0;
+                const bool pendingSettle = !Playing && !SeekInFlight && !HasQueuedSeek && NeedsExactSettle;
+                if (pendingSettle)
+                {
+                    const auto settleAt = LastPausedSeekInput + std::chrono::milliseconds(70);
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now >= settleAt)
+                    {
+                        const float settleTime = ExactSettleTime;
+                        NeedsExactSettle = false;
+                        DispatchSeekLocked(settleTime, /*fastScrub=*/false);
+                        continue;
+                    }
+                    Cv.wait_until(lock, settleAt);
+                    continue;
+                }
                 // A paused player, and a non-positive speed holding the current
                 // frame, cost nothing: this wait is what makes that true.
                 if (!owedPull && (!Playing || Speed <= 0.0f))

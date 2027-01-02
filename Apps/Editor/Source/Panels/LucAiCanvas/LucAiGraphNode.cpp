@@ -555,14 +555,12 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         if (auto* waveHost = card->FindById("WaveformHost"_sid))
         {
             waveHost->SetId({});
-            auto wave = std::make_unique<AudioWaveformBar>([resolved](float ratio) {
+            auto wave = std::make_unique<AudioWaveformBar>([resolved](float ratio, bool isMove) {
                 auto& player = BoardAudioPreviewPlayer::Get();
-                if (player.IsPlaying(resolved))
+                if (!isMove && player.IsPlaying(resolved))
                 {
-                    const float dur = player.GetDuration();
-                    if (dur > 0.0f)
-                        player.Seek(ratio * dur);
-                    return;
+                    player.Pause();
+                    player.StopScrubAudio();
                 }
                 const float dur = player.IsLoaded(resolved)
                     ? player.GetDuration()
@@ -572,8 +570,12 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
                     const float target = ratio * dur;
                     if (player.IsLoaded(resolved))
                         player.Seek(target);
-                    player.ScrubAudio(resolved, target);
+                    if (isMove)
+                        player.ScrubAudio(resolved, target);
                 }
+            });
+            wave->SetOnDragEnd([] {
+                BoardAudioPreviewPlayer::Get().StopScrubAudio();
             });
             wave->Style().Set(Style::FlexGrow, 1.0f);
             wave->Style().Set(Style::Width, StyleLength::Percent(100.0f));
@@ -759,7 +761,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
                 m_AudioBarHost = MakeWeakRef(videoAudioHost);
                 auto wave = std::make_unique<AudioWaveformBar>(
                     [this, resolved, pictureRef = MakeWeakRef(pictureEl), playRef = MakeWeakRef(playBtn),
-                     subRef = MakeWeakRef(subtitleLabel), controlsRef = MakeWeakRef(controlsRow)](float ratio) {
+                     subRef = MakeWeakRef(subtitleLabel), controlsRef = MakeWeakRef(controlsRow)](float ratio, bool isMove) {
                         if (auto* bar = m_AudioWaveform.Get())
                             bar->SetProgress(ratio);
                         auto* manager = GetOwnerManager();
@@ -768,15 +770,20 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
                         if (modal)
                         {
                             if (auto* target = pictureRef.Get())
-                                modal->ScrubPreview(PathToUtf8(resolved), target, playRef.Get(), ratio, subRef.Get(), m_SubtitleLang);
+                                modal->ScrubPreview(PathToUtf8(resolved), target, playRef.Get(), ratio, subRef.Get(), m_SubtitleLang, isMove);
                             else if (modal->IsLoadedPath(PathToUtf8(resolved)))
                                 modal->Seek(ratio * modal->GetDuration());
-                            if (BoardAudioPreviewPlayer::Get().IsPlaying(resolved) && modal->GetDuration() > 0.0f)
+                            if (!isMove && BoardAudioPreviewPlayer::Get().IsPlaying(resolved))
+                                BoardAudioPreviewPlayer::Get().Pause();
+                            else if (BoardAudioPreviewPlayer::Get().IsPlaying(resolved) && modal->GetDuration() > 0.0f)
                                 BoardAudioPreviewPlayer::Get().Seek(ratio * modal->GetDuration());
                         }
                         if (auto* row = controlsRef.Get())
                             row->RemoveClass("hidden");
                     });
+                wave->SetOnDragEnd([] {
+                    BoardAudioPreviewPlayer::Get().StopScrubAudio();
+                });
                 wave->SetDrawBackground(false);
                 wave->Style().Set(Style::Width, StyleLength::Percent(100.0f));
                 wave->Style().Set(Style::Height, StyleLength::Percent(100.0f));

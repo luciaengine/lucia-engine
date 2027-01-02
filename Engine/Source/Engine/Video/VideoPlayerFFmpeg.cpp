@@ -449,7 +449,7 @@ struct FfmpegVideoPlayer::Impl
                         if (pts + FrameDuration * 0.5 >= target)
                             break;
                         std::lock_guard<std::mutex> peek(Mutex);
-                        if (!Running)
+                        if (!Running || (gotFrame && SeekRequested))
                             break;
                     }
                     if (gotFrame)

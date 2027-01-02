@@ -460,6 +460,11 @@ struct BoardAudioPreviewPlayer::Impl
                 ? track->DurationSeconds
                 : static_cast<float>(track->Samples.size()) / static_cast<float>(kScrubSampleRate);
             const float clamped = dur > 0.0f ? std::clamp(timeSeconds, 0.0f, dur) : 0.0f;
+            if (allowThrottle && GrainActive && ActiveTrack == track &&
+                std::abs(clamped - GrainTimeSeconds) < 0.004f)
+            {
+                return;
+            }
             const size_t total = track->Samples.size();
             const size_t start = std::min(total - 1u,
                 static_cast<size_t>(static_cast<double>(clamped) * static_cast<double>(kScrubSampleRate)));
@@ -1018,32 +1023,46 @@ AudioWaveformBar::AudioWaveformBar(SeekCallback onSeek)
         if (e.Button != 0 || !m_OnSeek)
             return;
         m_Dragging = true;
+        m_LastDragRatio = -1.0f;
         e.Capture(this);
-        SeekAtScreenX(e.X);
+        SeekAtScreenX(e.X, false);
         e.Stop();
     });
     RegisterEventHandler(kEventMouseMove, [this](UIEvent& e) {
         if (!m_Dragging || !m_OnSeek)
             return;
-        SeekAtScreenX(e.X);
+        SeekAtScreenX(e.X, true);
         e.Stop();
     });
     RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
         if (!m_Dragging)
             return;
         m_Dragging = false;
+        m_LastDragRatio = -1.0f;
+        if (m_OnDragEnd)
+            m_OnDragEnd();
         e.Stop();
     });
 }
 
-void AudioWaveformBar::SeekAtScreenX(float screenX)
+AudioWaveformBar::AudioWaveformBar(SimpleSeekCallback onSeek)
+    : AudioWaveformBar(onSeek
+                           ? SeekCallback([cb = std::move(onSeek)](float ratio, bool) { cb(ratio); })
+                           : SeekCallback{})
+{
+}
+
+void AudioWaveformBar::SeekAtScreenX(float screenX, bool isMove)
 {
     const float w = GetLayoutWidth();
     if (w <= 1.0f || !m_OnSeek)
         return;
     const float ratio = Math::Clamp01((screenX - GetLayoutX()) / w);
+    if (isMove && m_LastDragRatio >= 0.0f && std::abs(ratio - m_LastDragRatio) < 0.001f)
+        return;
+    m_LastDragRatio = ratio;
     m_Progress = ratio;
-    m_OnSeek(ratio);
+    m_OnSeek(ratio, isMove);
     MarkDirty(VisualDirty);
 }
 

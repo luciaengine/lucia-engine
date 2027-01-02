@@ -57,7 +57,8 @@ public:
     void Preview(const std::string& path, UIElement* image, Button* play, bool fullscreen, bool restart,
                  Label* inlineSubtitle = nullptr, const std::string& subtitleLang = {});
     void ScrubPreview(const std::string& path, UIElement* image, Button* play, float ratio,
-                      Label* inlineSubtitle = nullptr, const std::string& subtitleLang = {});
+                      Label* inlineSubtitle = nullptr, const std::string& subtitleLang = {},
+                      bool triggerAudio = true);
     void SetSubtitleLanguage(const std::string& language);
     const std::string& GetSubtitleLanguage() const { return m_SubtitleLanguage; }
     void SetTakeRevisions(const std::vector<std::string>& paths);
@@ -248,6 +249,9 @@ private:
     int m_VideoScrubSide = -1;
     float m_VideoScrubStartX = 0.0f;
     float m_VideoScrubStartTime = 0.0f;
+    float m_LastSeekBarAudioTime = -1.0f;
+    float m_LastSeekBarBAudioTime = -1.0f;
+    float m_LastVideoScrubAudioTime = -1.0f;
     bool m_Fullscreen = false;
     bool m_SplitMode = false;
     bool m_AnnotateMode = false;
