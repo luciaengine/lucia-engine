@@ -1066,10 +1066,11 @@
 
 .lucai-frame-header {
     position: relative;
-    flex-direction: column;
-    justify-content: flex-start;
-    height: 40px;
-    min-height: 40px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 32px;
+    min-height: 32px;
     padding: 0;
     border-top-left-radius: 5px;
     border-top-right-radius: 5px;
@@ -1078,11 +1079,13 @@
 }
 
 .lucai-frame-header-row {
+    position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: row;
     align-items: center;
-    height: 28px;
-    flex-shrink: 0;
+    width: 100%;
+    height: 100%;
     gap: 4px;
     padding: 0 6px;
     min-width: 0;
@@ -1090,14 +1093,23 @@
 }
 
 .lucai-frame-header-spacer {
-    display: none;
+    display: flex;
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 28px;
+    pointer-events: none;
 }
 
 .lucai-frame-drag {
-    position: relative;
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
     width: 100%;
-    height: 12px;
-    flex-shrink: 0;
+    height: 100%;
+    z-index: 0;
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -1142,9 +1154,11 @@
 }
 
 .lucai-frame-title {
-    flex-grow: 1;
-    flex-basis: 0;
-    min-width: 0;
+    flex-grow: 0;
+    flex-shrink: 1;
+    width: auto;
+    min-width: 48px;
+    max-width: 44%;
     height: 22px;
     min-height: 22px;
     align-self: center;
@@ -1191,7 +1205,7 @@
 .lucai-frame-remove {
     font-size: 14px;
     line-height: 1;
-    padding-bottom: 1px;
+    padding: 0;
 }
 
 .lucai-frame-action:hover,

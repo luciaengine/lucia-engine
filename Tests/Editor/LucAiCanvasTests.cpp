@@ -1180,27 +1180,35 @@ TEST(LucAiCanvasTests, FrameHeaderDragCoversFullWidthAndCentersFourGripDots)
     UIElement* frame = header->GetParent();
     ASSERT_NE(frame, nullptr);
 
-    // Drag strip sits above the header row so it never clips or covers the title field.
+    // Drag handle spans the full header behind the vertically centered controls row.
     ASSERT_GE(header->GetChildren().size(), 2u);
     EXPECT_EQ(header->GetChildren().front().get(), dragHandle);
     UIElement* title = panel->FindById("LucAiFrameTitle:frame-1"_sid);
     ASSERT_NE(title, nullptr);
     EXPECT_TRUE(title->GetResolvedStyle().Visual.PointerEvents);
 
-    // Drag handle spans the entire frame header width above the title/button row.
     EXPECT_NEAR(dragHandle->GetLayoutX(), header->GetLayoutX(), 1.0f);
+    EXPECT_NEAR(dragHandle->GetLayoutY(), header->GetLayoutY(), 1.0f);
     EXPECT_NEAR(dragHandle->GetLayoutWidth(), header->GetLayoutWidth(), 1.0f);
+    EXPECT_NEAR(dragHandle->GetLayoutHeight(), header->GetLayoutHeight(), 1.0f);
     EXPECT_NEAR(dragHandle->GetLayoutWidth(), frame->GetLayoutWidth() - 2.0f, 2.0f);
-    EXPECT_GE(dragHandle->GetLayoutHeight(), 10.0f);
-    EXPECT_LE(dragHandle->GetLayoutHeight(), 16.0f);
-    EXPECT_LE(dragHandle->GetLayoutY() + dragHandle->GetLayoutHeight(), title->GetLayoutY() + 0.5f);
     EXPECT_TRUE(dragHandle->GetResolvedStyle().Visual.PointerEvents);
     EXPECT_EQ(dragHandle->GetResolvedStyle().Visual.Cursor, CursorStyle::Grab);
+
+    const float headerCenterY = header->GetLayoutY() + header->GetLayoutHeight() * 0.5f;
+    EXPECT_NEAR(title->GetLayoutY() + title->GetLayoutHeight() * 0.5f, headerCenterY, 2.0f);
+    for (const char* idPrefix : {"LucAiSelectFrame:frame-1", "LucAiColorFrame:frame-1",
+                                 "LucAiSendFrame:frame-1", "LucAiRenderFrame:frame-1",
+                                 "LucAiRemoveFrame:frame-1"})
+    {
+        if (UIElement* btn = panel->FindById(HashStringId(idPrefix)))
+            EXPECT_NEAR(btn->GetLayoutY() + btn->GetLayoutHeight() * 0.5f, headerCenterY, 2.0f) << idPrefix;
+    }
 
     const float leftX = dragHandle->GetLayoutX() + 4.0f;
     const float centerX = dragHandle->GetLayoutX() + dragHandle->GetLayoutWidth() * 0.5f;
     const float rightX = dragHandle->GetLayoutX() + dragHandle->GetLayoutWidth() - 4.0f;
-    const float probeY = dragHandle->GetLayoutY() + 4.0f;
+    const float probeY = headerCenterY;
     EXPECT_TRUE(dragHandle->ContainsPoint(leftX, probeY));
     EXPECT_TRUE(dragHandle->ContainsPoint(centerX, probeY));
     EXPECT_TRUE(dragHandle->ContainsPoint(rightX, probeY));

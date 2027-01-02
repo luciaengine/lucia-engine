@@ -323,10 +323,52 @@ struct FfmpegVideoPlayer::Impl
             if (SeekRequested)
             {
                 const double target = SeekTarget;
+                const bool publishWhilePaused = !Playing || Speed <= 0.0f;
                 SeekRequested = false;
                 PendingValid = false;
                 lock.unlock();
                 SeekToSeconds(target);
+                if (publishWhilePaused)
+                {
+                    // Pre-roll from the preceding keyframe to the target frame and
+                    // publish immediately so paused scrubbing renders in real time.
+                    double pts = 0.0;
+                    bool gotFrame = false;
+                    double bestPts = target;
+                    for (;;)
+                    {
+                        const DecodeStatus status = PullFrame(pts);
+                        if (status != DecodeStatus::Frame)
+                            break;
+                        gotFrame = true;
+                        bestPts = pts;
+                        if (pts + FrameDuration * 0.5 >= target)
+                            break;
+                        std::lock_guard<std::mutex> peek(Mutex);
+                        if (!Running || SeekRequested)
+                            break;
+                    }
+                    if (gotFrame)
+                    {
+                        bool superseded = false;
+                        {
+                            std::lock_guard<std::mutex> peek(Mutex);
+                            superseded = !Running || SeekRequested;
+                        }
+                        if (!superseded)
+                        {
+                            ScaleIntoDecodeBuffer();
+                            lock.lock();
+                            if (Running && !SeekRequested)
+                            {
+                                PendingPts = bestPts;
+                                PublishLocked();
+                                Cv.notify_all();
+                            }
+                            continue;
+                        }
+                    }
+                }
                 lock.lock();
                 continue;
             }

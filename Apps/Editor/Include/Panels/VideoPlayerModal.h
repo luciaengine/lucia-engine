@@ -26,6 +26,7 @@ namespace GameEngine
 class UIManager;
 class Button;
 class Dropdown;
+class INativeContextMenu;
 class Label;
 class TextField;
 
@@ -193,6 +194,7 @@ private:
     void StepFrame(int deltaFrames);
     void JumpToStart();
     void PollGamepadInput();
+    void RemoveRevision(const std::string& path);
     std::string m_Title;
     std::string m_VideoPath;
     std::string m_SplitVideoPath;
@@ -261,6 +263,7 @@ private:
     std::chrono::steady_clock::time_point m_LastGamepadPollTime{};
 
     std::function<void()> m_OnClose;
+    std::unique_ptr<INativeContextMenu> m_ContextMenu;
 };
 
 } // namespace GameEngine

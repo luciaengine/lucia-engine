@@ -3,6 +3,7 @@
 
 #include "Core/Engine.h"
 #include "Editor/Assets/EditorAssetActions.h"
+#include "EditorContextMenu/UIContextMenu.h"
 #include "FileSystem/FileSystem.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
@@ -295,6 +296,14 @@ void VideoPlayerModal::BuildUI()
             JumpToStart();
             e.Stop();
         }
+        else if (e.Key == Input::kKeyCode_Delete || e.Key == Input::kKeyCode_Backspace)
+        {
+            if (m_Revisions.size() > 1)
+            {
+                RemoveRevision(m_VideoPath);
+                e.Stop();
+            }
+        }
         else if (e.Key == Input::kKeyCode_Escape)
         {
             if (m_Fullscreen)
@@ -428,7 +437,7 @@ void VideoPlayerModal::BuildUI()
                     return;
                 }
 
-                constexpr float kDoubleClickTolerancePx = 8.0f;
+                constexpr float kDoubleClickTolerancePx = 12.0f;
                 const auto now = std::chrono::steady_clock::now();
                 const auto elapsed = now - m_LastVideoClickTime;
                 const bool isDoubleClick =
@@ -446,12 +455,14 @@ void VideoPlayerModal::BuildUI()
                     m_VideoScrubDown = false;
                     m_VideoScrubDragged = false;
                     m_VideoScrubSide = -1;
-                    TriggerFullscreenButton();
+                    ToggleFullscreen();
                     m_LastVideoClickTime = {};
                     e.Stop();
                     return;
                 }
 
+                if (m_UIManager)
+                    m_UIManager->FocusElement(this);
                 focusSplitAudio(side);
                 Video::VideoPlayer& target = playerForSide(side);
                 m_VideoScrubDown = true;
@@ -1005,6 +1016,44 @@ void VideoPlayerModal::CloseMarkerCommentEditor()
         m_MarkerCommentRow->AddClass("hidden");
 }
 
+void VideoPlayerModal::RemoveRevision(const std::string& path)
+{
+    if (m_Revisions.size() <= 1)
+        return;
+    const auto it = std::find(m_Revisions.begin(), m_Revisions.end(), path);
+    if (it == m_Revisions.end())
+        return;
+    const size_t removedIdx = static_cast<size_t>(std::distance(m_Revisions.begin(), it));
+    m_Revisions.erase(it);
+
+    if (m_SplitMode && m_SplitVideoPath == path)
+    {
+        m_SplitVideoPath.clear();
+        if (m_Revisions.size() < 2)
+        {
+            SetSplitMode(false);
+        }
+        else
+        {
+            for (const auto& rev : m_Revisions)
+            {
+                if (rev != m_VideoPath)
+                {
+                    OpenRevision(rev, true);
+                    break;
+                }
+            }
+        }
+    }
+    if (m_VideoPath == path && !m_Revisions.empty())
+    {
+        const size_t nextIdx = std::min(removedIdx, m_Revisions.size() - 1u);
+        OpenRevision(m_Revisions[nextIdx], false);
+    }
+    RefreshRevisionStrip();
+    RefreshReviewControls();
+}
+
 void VideoPlayerModal::RefreshRevisionStrip()
 {
     if (!m_RevisionsRow)
@@ -1025,18 +1074,65 @@ void VideoPlayerModal::RefreshRevisionStrip()
             btn->AddClass("active");
         else if (m_SplitMode && path == m_SplitVideoPath)
             btn->AddClass("active-b");
-        btn->SetTooltip(DisplayFileName(path) + " (Click: switch clip, Shift+Click: right split side)");
+        btn->SetTooltip(DisplayFileName(path) + " (Click: select, Shift+Click: toggle right split, Right-click or Delete: remove)");
         btn->RegisterEventHandler(kEventAttachedToPanel, [target = btn.get(), file = std::filesystem::path(path)](UIEvent&) {
             if (const auto& show = Editor::GetEditorAssetActions().ShowThumbnail)
                 show(*target, file, 128);
         });
         btn->RegisterEventHandler(kEventMouseDown, [this, path](UIEvent& e) {
+            if (e.Button == 1)
+            {
+                auto* platform = m_UIManager ? m_UIManager->GetPlatform() : nullptr;
+                auto* window = platform ? platform->GetNativeWindow() : nullptr;
+                if (window && !m_ContextMenu)
+                    m_ContextMenu = CreateContextMenu();
+                if (window && m_ContextMenu)
+                {
+                    m_ContextMenu->Clear();
+                    std::vector<std::function<void()>> actions;
+                    if (m_Revisions.size() > 1)
+                    {
+                        actions.push_back([this, path] { RemoveRevision(path); });
+                        m_ContextMenu->AddItem(0, "Remove from selection", static_cast<uint32_t>(actions.size()));
+                    }
+                    if (m_SplitMode && path == m_SplitVideoPath)
+                    {
+                        actions.push_back([this] { SetSplitMode(false); });
+                        m_ContextMenu->AddItem(0, "Clear right split", static_cast<uint32_t>(actions.size()));
+                    }
+                    if (!actions.empty())
+                    {
+                        m_ContextMenu->SetCommandHandler([this, actions = std::move(actions)](uint32_t selected) {
+                            if (selected > 0 && selected <= actions.size() && actions[selected - 1])
+                                PostSafeAction(actions[selected - 1]);
+                        });
+                        m_ContextMenu->Show(window, static_cast<int>(e.X), static_cast<int>(e.Y));
+                    }
+                }
+                e.Stop();
+                return;
+            }
             if (e.Button != 0)
                 return;
             const bool rightSide = (e.Mods & Input::kModShift) != 0;
             if (rightSide)
-                SetSplitMode(true);
-            OpenRevision(path, rightSide);
+            {
+                if (m_SplitMode && path == m_SplitVideoPath)
+                {
+                    SetSplitMode(false);
+                }
+                else
+                {
+                    SetSplitMode(true);
+                    OpenRevision(path, true);
+                }
+            }
+            else
+            {
+                OpenRevision(path, false);
+            }
+            if (m_UIManager)
+                m_UIManager->FocusElement(this);
             e.Stop();
         });
         Editor::LucAi::BoardLayout::Mount(*m_RevisionsRow, std::move(btn));

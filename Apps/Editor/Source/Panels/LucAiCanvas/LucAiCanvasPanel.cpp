@@ -111,7 +111,7 @@ struct MinimapFrameEntry
 };
 constexpr float kNodeGap = GraphCanvas::kNodeWidth + 4.0f * GraphCanvas::kGridSizeGraph;
 constexpr float kFramePadding = 12.0f;
-constexpr float kFrameHeaderHeight = 40.0f;
+constexpr float kFrameHeaderHeight = 32.0f;
 constexpr auto kAssetSource = "editor";
 const std::vector<std::string> kRatios{kDefaultRatio, "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"};
 const std::vector<std::string> kImageBackends{kCloudImageBackend, kLocalImageBackend, kOhMyGameImageBackend};

@@ -223,6 +223,12 @@ struct VideoPlayer::Impl
     std::thread Thread;
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
     std::unique_ptr<FfmpegVideoPlayer> FfmpegFallback;
+    // Audio-only AVPlayer companion used when video decoding falls back to
+    // FFmpeg (e.g. H.264 High 4:4:4 gbrp) so native audio tracks (ALAC/AAC)
+    // still play and stay synced across Play/Pause/Stop/Seek/SetMuted.
+    AVPlayer* FfmpegAudioPlayer = nil;
+    AVPlayerItem* FfmpegAudioItem = nil;
+    bool FfmpegHasAudio = false;
 #endif
 
     ~Impl() { Unload(); }
@@ -258,6 +264,19 @@ struct VideoPlayer::Impl
     {
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
         FfmpegFallback.reset();
+        if (FfmpegAudioPlayer)
+        {
+            [FfmpegAudioPlayer pause];
+            [FfmpegAudioPlayer replaceCurrentItemWithPlayerItem:nil];
+            [FfmpegAudioPlayer release];
+            FfmpegAudioPlayer = nil;
+        }
+        if (FfmpegAudioItem)
+        {
+            [FfmpegAudioItem release];
+            FfmpegAudioItem = nil;
+        }
+        FfmpegHasAudio = false;
 #endif
         // Join BEFORE releasing the AVFoundation objects: the pump dereferences
         // them, so tearing them down under a live thread is a use-after-free.
@@ -648,6 +667,28 @@ bool VideoPlayer::Load(const std::string& path)
             if (fallback->Load(path))
             {
                 m_Impl->FfmpegFallback = std::move(fallback);
+                for (AVAssetTrack* candidate in asset.tracks)
+                {
+                    if ([candidate.mediaType isEqualToString:AVMediaTypeAudio])
+                    {
+                        m_Impl->FfmpegHasAudio = true;
+                        break;
+                    }
+                }
+                if (m_Impl->FfmpegHasAudio)
+                {
+                    m_Impl->FfmpegAudioItem = [[AVPlayerItem alloc] initWithAsset:asset];
+                    for (AVPlayerItemTrack* itemTrack in m_Impl->FfmpegAudioItem.tracks)
+                    {
+                        if ([itemTrack.assetTrack.mediaType isEqualToString:AVMediaTypeVideo])
+                            itemTrack.enabled = NO;
+                    }
+                    m_Impl->FfmpegAudioPlayer = [[AVPlayer alloc] initWithPlayerItem:m_Impl->FfmpegAudioItem];
+                    m_Impl->FfmpegAudioPlayer.muted = m_Impl->Muted;
+                    if ([m_Impl->FfmpegAudioPlayer respondsToSelector:@selector(setAutomaticallyWaitsToMinimizeStalling:)])
+                        m_Impl->FfmpegAudioPlayer.automaticallyWaitsToMinimizeStalling = NO;
+                    [m_Impl->FfmpegAudioPlayer setRate:0.0f];
+                }
                 m_Impl->loaded = true;
                 return true;
             }
@@ -732,7 +773,19 @@ bool VideoPlayer::IsLoaded() const { return m_Impl->loaded; }
 void VideoPlayer::Play()
 {
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
-    if (m_Impl->FfmpegFallback) { m_Impl->FfmpegFallback->Play(); return; }
+    if (m_Impl->FfmpegFallback)
+    {
+        m_Impl->FfmpegFallback->Play();
+        if (m_Impl->FfmpegAudioPlayer)
+        {
+            const float cur = m_Impl->FfmpegFallback->GetCurrentTime();
+            const CMTime target = CMTimeMakeWithSeconds(static_cast<Float64>(cur), 600);
+            [m_Impl->FfmpegAudioPlayer seekToTime:target toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+            m_Impl->FfmpegAudioPlayer.muted = m_Impl->Muted;
+            [m_Impl->FfmpegAudioPlayer setRate:m_Impl->Speed];
+        }
+        return;
+    }
 #endif
     if (!m_Impl->loaded)
         return;
@@ -753,7 +806,13 @@ void VideoPlayer::Play()
 void VideoPlayer::Pause()
 {
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
-    if (m_Impl->FfmpegFallback) { m_Impl->FfmpegFallback->Pause(); return; }
+    if (m_Impl->FfmpegFallback)
+    {
+        m_Impl->FfmpegFallback->Pause();
+        if (m_Impl->FfmpegAudioPlayer)
+            [m_Impl->FfmpegAudioPlayer pause];
+        return;
+    }
 #endif
     if (!m_Impl->loaded)
         return;
@@ -768,7 +827,16 @@ void VideoPlayer::Pause()
 void VideoPlayer::Stop()
 {
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
-    if (m_Impl->FfmpegFallback) { m_Impl->FfmpegFallback->Stop(); return; }
+    if (m_Impl->FfmpegFallback)
+    {
+        m_Impl->FfmpegFallback->Stop();
+        if (m_Impl->FfmpegAudioPlayer)
+        {
+            [m_Impl->FfmpegAudioPlayer pause];
+            [m_Impl->FfmpegAudioPlayer seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+        }
+        return;
+    }
 #endif
     if (!m_Impl->loaded)
         return;
@@ -794,7 +862,14 @@ bool VideoPlayer::IsPlaying() const
 void VideoPlayer::SetMuted(bool muted)
 {
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
-    if (m_Impl->FfmpegFallback) { m_Impl->Muted = muted; m_Impl->FfmpegFallback->SetMuted(muted); return; }
+    if (m_Impl->FfmpegFallback)
+    {
+        m_Impl->Muted = muted;
+        m_Impl->FfmpegFallback->SetMuted(muted);
+        if (m_Impl->FfmpegAudioPlayer)
+            m_Impl->FfmpegAudioPlayer.muted = muted;
+        return;
+    }
 #endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     m_Impl->Muted = muted;
@@ -814,7 +889,7 @@ bool VideoPlayer::IsMuted() const
 bool VideoPlayer::HasAudio() const
 {
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
-    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->HasAudio();
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegHasAudio || m_Impl->FfmpegFallback->HasAudio();
 #endif
     return m_Impl->loaded && m_Impl->HasAudioTrack;
 }
@@ -840,7 +915,14 @@ bool VideoPlayer::IsLooping() const
 void VideoPlayer::SetPlaybackSpeed(float speed)
 {
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
-    if (m_Impl->FfmpegFallback) { m_Impl->Speed = speed; m_Impl->FfmpegFallback->SetPlaybackSpeed(speed); return; }
+    if (m_Impl->FfmpegFallback)
+    {
+        m_Impl->Speed = speed;
+        m_Impl->FfmpegFallback->SetPlaybackSpeed(speed);
+        if (m_Impl->FfmpegAudioPlayer && m_Impl->FfmpegFallback->IsPlaying())
+            [m_Impl->FfmpegAudioPlayer setRate:speed];
+        return;
+    }
 #endif
     {
         std::lock_guard<std::mutex> guard(m_Impl->Mutex);
@@ -884,7 +966,18 @@ float VideoPlayer::GetCurrentTime() const
 void VideoPlayer::Seek(float timeSeconds)
 {
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
-    if (m_Impl->FfmpegFallback) { m_Impl->FfmpegFallback->Seek(timeSeconds); return; }
+    if (m_Impl->FfmpegFallback)
+    {
+        m_Impl->FfmpegFallback->Seek(timeSeconds);
+        if (m_Impl->FfmpegAudioPlayer)
+        {
+            const float dur = m_Impl->FfmpegFallback->GetDuration();
+            const float clamped = dur > 0.0f ? std::clamp(timeSeconds, 0.0f, dur) : std::max(0.0f, timeSeconds);
+            const CMTime target = CMTimeMakeWithSeconds(static_cast<Float64>(clamped), 600);
+            [m_Impl->FfmpegAudioPlayer seekToTime:target toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+        }
+        return;
+    }
 #endif
     if (!m_Impl->loaded)
         return;
@@ -927,7 +1020,12 @@ VideoPixelFormat VideoPlayer::GetFramePixelFormat() const
 bool VideoPlayer::PollNewFrame()
 {
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
-    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->PollNewFrame();
+    if (m_Impl->FfmpegFallback)
+    {
+        if (m_Impl->FfmpegAudioPlayer && !m_Impl->FfmpegFallback->IsPlaying() && [m_Impl->FfmpegAudioPlayer rate] != 0.0f)
+            [m_Impl->FfmpegAudioPlayer pause];
+        return m_Impl->FfmpegFallback->PollNewFrame();
+    }
 #endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->HasReadyFrame;
