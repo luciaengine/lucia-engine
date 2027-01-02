@@ -16,8 +16,8 @@ This package uses a hybrid dual-backend architecture combining two MIT-licensed 
 - **English prompt model:** Fine-tuned Google BERT-Tiny, Apache 2.0 (`Licenses/BERT-Tiny-Apache-2.0.txt`, `Licenses/BERT-Tiny-NOTICE.md`)
 - **Field study reference data:** CC BY 4.0 (`Licenses/Studies-NOTICE.md`)
 - **Bundled Three.js math/geometry library:** MIT (`Licenses/ThreeJS-MIT.txt`)
-- **Matsynth procedural PBR materials repository:** `https://github.com/xirtus/Matsynth`
-- **Pinned Matsynth commit:** `43de6b6ff9ce85756360b4a750c2d28e41ec39f0` (2026-12-25)
+- **Matsynth procedural PBR materials repository:** `https://github.com/xirtus/Matsynth` (renamed `MapSynth` upstream)
+- **Pinned Matsynth commit:** `4b2b4022cc9e6c66f907776ca4c65d90fd8e9e4d` (2026-12-30); keeps crate name `matsynth` and empty `gpu`/`scans` features for offline static FFI builds (binaries, `wgpu`, `tiff`, `bmp`, and `webp` omitted), includes new upstream library modules (`distill`, `holo`, `crystal`, `grist_bridge`, `holo_fit`, `micro_stats`, `optics`, `pcb`, `terrain_micro`, `weave_micro`) plus `events`/`field`/`material`/`object`/`trace` optimizations, `calib`/`relief_proof` fixes, and `mapsynth 1` preset headers (backward-compatible with `matsynth 1`).
 - **Matsynth license:** MPL-2.0 file-scope copyleft isolated under `Rust/matsynth/` and `Rust/matsynth-ffi/` (`Licenses/Matsynth-MPL-2.0.txt`, `Licenses/Matsynth-NOTICE.txt`)
 
 ## Lucia integration

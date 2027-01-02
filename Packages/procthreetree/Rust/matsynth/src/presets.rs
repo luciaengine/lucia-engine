@@ -1,5 +1,5 @@
 //! The preset library: every material fitted to a Poly Haven scan, compiled in from
-//! `presets/*.preset`. Add one with `matsynth fit`; it appears here on the next build.
+//! `presets/*.preset`. Add one with `mapsynth fit`; it appears here on the next build.
 use crate::preset::Preset;
 
 include!(concat!(env!("OUT_DIR"), "/presets.rs"));

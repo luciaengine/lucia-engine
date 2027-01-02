@@ -146,8 +146,8 @@ fn median(v: &mut [f32]) -> f32 {
 
 /// Distance to the nearest texel where `inside` is false, wrapping.
 fn depth(inside: &[bool]) -> Vec<f32> {
-    // exact in columns, then the lower hull of parabolas along rows, over three copies
-    let n = N as i32;
+    // Exact in columns, then exact Felzenszwalb-Huttenlocher 1D squared-EDT lower
+    // envelope of parabolas along rows over three tiled copies (strict O(N^2)).
     let mut col = vec![1e6f32; N * N];
     for x in 0..N {
         for pass in 0..2 {
@@ -155,23 +155,72 @@ fn depth(inside: &[bool]) -> Vec<f32> {
             for i in 0..2 * N {
                 let y = if pass == 0 { i % N } else { (2 * N - 1 - i) % N };
                 d = if inside[y * N + x] { d + 1.0 } else { 0.0 };
-                col[y * N + x] = col[y * N + x].min(d);
+                let cell = &mut col[y * N + x];
+                if d < *cell {
+                    *cell = d;
+                }
             }
         }
     }
     let mut out = vec![0.0f32; N * N];
-    par_rows(&mut out, N, |y, row| {
-        for (x, o) in row.iter_mut().enumerate() {
-            let mut best = col[y * N + x].powi(2);
-            let mut k = 1i32;
-            while (k * k) as f32 <= best && k < n / 2 {
-                for s in [-k, k] {
-                    let c = col[y * N + (x as i32 + s).rem_euclid(n) as usize];
-                    best = best.min(c * c + (k * k) as f32);
+    let threads = std::thread::available_parallelism().map_or(1, |v| v.get()).min(N).max(1);
+    let band = N.div_ceil(threads);
+    let m = 3 * N;
+    std::thread::scope(|sc| {
+        for (bi, dst_band) in out.chunks_mut(band * N).enumerate() {
+            let y0 = bi * band;
+            let col = &col;
+            sc.spawn(move || {
+                let mut f = vec![0.0f32; m];
+                let mut v = vec![0usize; m];
+                let mut z = vec![0.0f32; m + 1];
+                for (dy, row) in dst_band.chunks_exact_mut(N).enumerate() {
+                    let src = &col[(y0 + dy) * N..(y0 + dy + 1) * N];
+                    for x in 0..N {
+                        let sq = src[x] * src[x];
+                        f[x] = sq;
+                        f[x + N] = sq;
+                        f[x + 2 * N] = sq;
+                    }
+                    let mut k: usize = 0;
+                    v[0] = 0;
+                    z[0] = f32::NEG_INFINITY;
+                    z[1] = f32::INFINITY;
+                    for q in 1..m {
+                        let fq = f[q];
+                        let q_sq = (q * q) as f32;
+                        let mut s;
+                        loop {
+                            let r = v[k];
+                            let r_sq = (r * r) as f32;
+                            s = ((fq + q_sq) - (f[r] + r_sq)) / (2 * (q - r)) as f32;
+                            if k == 0 || s > z[k] {
+                                break;
+                            }
+                            k -= 1;
+                        }
+                        if k == 0 && s <= z[0] {
+                            v[0] = q;
+                            z[1] = f32::INFINITY;
+                        } else {
+                            k += 1;
+                            v[k] = q;
+                            z[k] = s;
+                            z[k + 1] = f32::INFINITY;
+                        }
+                    }
+                    let mut ki = 0usize;
+                    for (x, o) in row.iter_mut().enumerate() {
+                        let q = (x + N) as f32;
+                        while z[ki + 1] < q {
+                            ki += 1;
+                        }
+                        let r = v[ki];
+                        let d = q - r as f32;
+                        *o = (d * d + f[r]).sqrt().min(1e3);
+                    }
                 }
-                k += 1;
-            }
-            *o = best.sqrt();
+            });
         }
     });
     out
@@ -180,21 +229,73 @@ fn depth(inside: &[bool]) -> Vec<f32> {
 /// Which texels are stone, going by height alone; and the height over what is round about.
 fn standing(h: &Field) -> Field {
     let h = h.blur(1, 2);
-    // halfway between what is low and what is high round about
+    // halfway between what is low and what is high round about (both quantiles from one
+    // reusable window buffer per thread using linear-time quickselect)
     let cell = 8;
     let g = N / cell;
-    let level = |share: f32| {
-        let coarse = Field::from_fn(g, |cx, cy| {
-            let r = 52i32;
-            let c = [(cx * cell + cell / 2) as i32, (cy * cell + cell / 2) as i32];
-            let mut v: Vec<f32> = (-r..=r).step_by(4).flat_map(|j| (-r..=r).step_by(4).map(move |i| (i, j))).map(|(i, j)| h.at(c[0] + i, c[1] + j)).collect();
-            v.sort_by(f32::total_cmp);
-            v[((v.len() - 1) as f32 * share) as usize]
-        });
-        Field::from_fn(N, |x, y| coarse.sample((x as f32 + 0.5) / cell as f32 - 0.5, (y as f32 + 0.5) / cell as f32 - 0.5))
+    let r = 52i32;
+    let side = (2 * r / 4 + 1) as usize;
+    let count = side * side;
+    let lo_i = ((count - 1) as f32 * 0.10) as usize;
+    let hi_i = ((count - 1) as f32 * 0.62) as usize;
+    let mut coarse = vec![(0.0f32, 0.0f32); g * g];
+    let threads = std::thread::available_parallelism().map_or(1, |v| v.get()).min(g).max(1);
+    let band = g.div_ceil(threads);
+    std::thread::scope(|sc| {
+        for (bi, dst_band) in coarse.chunks_mut(band * g).enumerate() {
+            let cy0 = bi * band;
+            let h = &h;
+            sc.spawn(move || {
+                let mut buf = Vec::with_capacity(count);
+                for (dy, row) in dst_band.chunks_exact_mut(g).enumerate() {
+                    let cy = ((cy0 + dy) * cell + cell / 2) as i32;
+                    for (cx, slot) in row.iter_mut().enumerate() {
+                        let cx = (cx * cell + cell / 2) as i32;
+                        buf.clear();
+                        for j in (-r..=r).step_by(4) {
+                            for i in (-r..=r).step_by(4) {
+                                buf.push(h.at(cx + i, cy + j));
+                            }
+                        }
+                        let (_, hi, _) = buf.select_nth_unstable_by(hi_i, f32::total_cmp);
+                        let high = *hi;
+                        let (_, lo, _) = buf[..hi_i].select_nth_unstable_by(lo_i, f32::total_cmp);
+                        *slot = (*lo, high);
+                    }
+                }
+            });
+        }
+    });
+    let sample_pair = |fx: f32, fy: f32| -> (f32, f32) {
+        let x0 = fx.floor();
+        let y0 = fy.floor();
+        let (tx, ty) = (fx - x0, fy - y0);
+        let ix = (x0 as i32).rem_euclid(g as i32) as usize;
+        let iy = (y0 as i32).rem_euclid(g as i32) as usize;
+        let ix1 = if ix + 1 == g { 0 } else { ix + 1 };
+        let iy1 = if iy + 1 == g { 0 } else { iy + 1 };
+        let a = coarse[iy * g + ix];
+        let b = coarse[iy * g + ix1];
+        let c = coarse[iy1 * g + ix];
+        let d = coarse[iy1 * g + ix1];
+        let bilerp = |p00: f32, p10: f32, p01: f32, p11: f32| {
+            let t = p00 + (p10 - p00) * tx;
+            let bot = p01 + (p11 - p01) * tx;
+            t + (bot - t) * ty
+        };
+        (bilerp(a.0, b.0, c.0, d.0), bilerp(a.1, b.1, c.1, d.1))
     };
-    let (low, high) = (level(0.10), level(0.62));
-    Field { n: N, d: (0..N * N).map(|i| (h.d[i] - low.d[i]) / (high.d[i] - low.d[i]).max(1e-4) - 0.42).collect() }
+    let mut out = vec![0.0f32; N * N];
+    par_rows(&mut out, N, |y, row| {
+        let fy = (y as f32 + 0.5) / cell as f32 - 0.5;
+        let hrow = &h.d[y * N..(y + 1) * N];
+        for (x, o) in row.iter_mut().enumerate() {
+            let fx = (x as f32 + 0.5) / cell as f32 - 0.5;
+            let (low, high) = sample_pair(fx, fy);
+            *o = (hrow[x] - low) / (high - low).max(1e-4) - 0.42;
+        }
+    });
+    Field { n: N, d: out }
 }
 
 /// Which texels are stone, going by everything there is. Scanned heights have holes and patches, so
@@ -895,5 +996,113 @@ mod tests {
             let d = direction(i);
             assert!((d[0].hypot(d[1]) - 1.0).abs() < 1e-5 && (reach(&rays, d[0], d[1]) - r).abs() < 1e-3);
         }
+    }
+
+    fn depth_ref(inside: &[bool]) -> Vec<f32> {
+        let n = N as i32;
+        let mut col = vec![1e6f32; N * N];
+        for x in 0..N {
+            for pass in 0..2 {
+                let mut d = 1e3f32;
+                for i in 0..2 * N {
+                    let y = if pass == 0 { i % N } else { (2 * N - 1 - i) % N };
+                    d = if inside[y * N + x] { d + 1.0 } else { 0.0 };
+                    col[y * N + x] = col[y * N + x].min(d);
+                }
+            }
+        }
+        let mut out = vec![0.0f32; N * N];
+        par_rows(&mut out, N, |y, row| {
+            for (x, o) in row.iter_mut().enumerate() {
+                let mut best = col[y * N + x].powi(2);
+                let mut k = 1i32;
+                while (k * k) as f32 <= best && k < n / 2 {
+                    for s in [-k, k] {
+                        let c = col[y * N + (x as i32 + s).rem_euclid(n) as usize];
+                        best = best.min(c * c + (k * k) as f32);
+                    }
+                    k += 1;
+                }
+                *o = best.sqrt();
+            }
+        });
+        out
+    }
+
+    fn standing_ref(h: &Field) -> Field {
+        let h = h.blur(1, 2);
+        let cell = 8;
+        let g = N / cell;
+        let level = |share: f32| {
+            let coarse = Field::from_fn(g, |cx, cy| {
+                let r = 52i32;
+                let c = [(cx * cell + cell / 2) as i32, (cy * cell + cell / 2) as i32];
+                let mut v: Vec<f32> = (-r..=r).step_by(4).flat_map(|j| (-r..=r).step_by(4).map(move |i| (i, j))).map(|(i, j)| h.at(c[0] + i, c[1] + j)).collect();
+                v.sort_by(f32::total_cmp);
+                v[((v.len() - 1) as f32 * share) as usize]
+            });
+            Field::from_fn(N, |x, y| coarse.sample((x as f32 + 0.5) / cell as f32 - 0.5, (y as f32 + 0.5) / cell as f32 - 0.5))
+        };
+        let (low, high) = (level(0.10), level(0.62));
+        Field { n: N, d: (0..N * N).map(|i| (h.d[i] - low.d[i]) / (high.d[i] - low.d[i]).max(1e-4) - 0.42).collect() }
+    }
+
+    #[test]
+    fn depth_and_standing_match_reference() {
+        // Thick wrapping disk + holes + all-true edge case (tests toroidal FH EDT).
+        let mask: Vec<bool> = (0..N * N)
+            .map(|i| {
+                let (x, y) = ((i % N) as f32 / N as f32, (i / N) as f32 / N as f32);
+                let dx = (x - 0.05).abs().min(1.0 - (x - 0.05).abs());
+                let dy = (y - 0.92).abs().min(1.0 - (y - 0.92).abs());
+                dx * dx + dy * dy < 0.30 * 0.30
+            })
+            .collect();
+        let want_d = depth_ref(&mask);
+        let got_d = depth(&mask);
+        assert_eq!(got_d.len(), want_d.len());
+        let max_d = want_d.iter().zip(&got_d).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(max_d < 1e-4, "depth max diff {max_d}");
+
+        let all_true = vec![true; N * N];
+        assert!(depth(&all_true).iter().all(|&v| v == 1e3));
+        let all_false = vec![false; N * N];
+        assert!(depth(&all_false).iter().all(|&v| v == 0.0));
+
+        let (scan, _) = laid();
+        let want_s = standing_ref(&scan.height);
+        let got_s = standing(&scan.height);
+        let max_s = want_s.d.iter().zip(&got_s.d).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(max_s < 1e-5, "standing max diff {max_s}");
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_trace_depth_and_standing() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        let mask: Vec<bool> = (0..N * N)
+            .map(|i| {
+                let (x, y) = ((i % N) as f32 / N as f32, (i / N) as f32 / N as f32);
+                let dx = (x - 0.5).abs();
+                let dy = (y - 0.5).abs();
+                dx * dx + dy * dy < 0.42 * 0.42
+            })
+            .collect();
+        let (scan, _) = laid();
+        let (mut d_old, mut d_new, mut s_old, mut s_new) = (f64::MAX, f64::MAX, f64::MAX, f64::MAX);
+        for _ in 0..3 {
+            let t0 = Instant::now(); let a = black_box(depth_ref(&mask)); d_old = d_old.min(t0.elapsed().as_secs_f64() * 1e3);
+            let t1 = Instant::now(); let b = black_box(depth(&mask)); d_new = d_new.min(t1.elapsed().as_secs_f64() * 1e3);
+            assert!((a[N * N / 2] - b[N * N / 2]).abs() < 1e-3);
+            let t2 = Instant::now(); let c = black_box(standing_ref(&scan.height)); s_old = s_old.min(t2.elapsed().as_secs_f64() * 1e3);
+            let t3 = Instant::now(); let d = black_box(standing(&scan.height)); s_new = s_new.min(t3.elapsed().as_secs_f64() * 1e3);
+            assert!((c.d[0] - d.d[0]).abs() < 1e-5);
+        }
+        eprintln!(
+            "trace depth (1024^2, r=430): {d_old:.2} ms -> {d_new:.2} ms ({:.2}x) | standing (1024^2): {s_old:.2} ms -> {s_new:.2} ms ({:.2}x)",
+            d_old / d_new,
+            s_old / s_new
+        );
     }
 }

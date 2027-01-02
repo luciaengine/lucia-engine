@@ -1,7 +1,7 @@
 //! Events in, regrown patch out.
 //!
 //! A game knows *where* something happened to the ground (a tyre slid, a boot stepped, a wave
-//! splashed); Matsynth knows *what that does to the surface*. A [`Surface`] is a grown ground
+//! splashed); MapSynth knows *what that does to the surface*. A [`Surface`] is a grown ground
 //! material plus the physical state of every texel. [`Surface::apply`] changes that state the
 //! way the event changes real soil, [`Surface::advance`] lets time pass, and
 //! [`Surface::bake`] re-bakes only the texels whose state changed and returns the rectangles to
@@ -60,6 +60,8 @@ use crate::noise::{fbm, lerp, lerp3, smooth};
 use crate::preset::{Engine, Preset};
 use crate::rng::{hashf, Rng};
 use std::f32::consts::{PI, TAU};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Barrier;
 
 /// Tile side used for dirty tracking (texels).
 pub const TILE: usize = 32;
@@ -858,58 +860,158 @@ impl Surface {
     /// Water flows downhill over the surface until it pools (virtual pipes: every texel
     /// passes a quarter of each downhill water-surface step to that neighbour, limited by
     /// the water it has; mass is conserved).
+    ///
+    /// Uses double-buffered water planes, AoS outflow planes (3 DRAM streams per pass),
+    /// branch-free interior x loops, and persistent worker threads synced with a [`Barrier`]
+    /// (zero per-iteration clones or thread respawns, bit-exact with the reference stencil).
     fn route_water(&mut self, iters: usize) {
         let n = self.n;
-        if !self.st.water.iter().any(|&w| w > 0.0) {
+        if n == 0 || iters == 0 || !self.st.water.iter().any(|&w| w > 0.0) {
             return;
         }
-        let mut g = vec![0.0f32; n * n];
+        let len = n * n;
+        let mut g = vec![0.0f32; len];
         par_rows(&mut g, n, |y, row| {
             for (x, v) in row.iter_mut().enumerate() {
                 *v = self.soil_top(x, y, y * n + x);
             }
         });
-        let ni = n as i32;
-        let nb = move |x: usize, y: usize| -> [usize; 4] {
-            let (x, y) = (x as i32, y as i32);
-            let w = |a: i32, b: i32| (b.rem_euclid(ni) * ni + a.rem_euclid(ni)) as usize;
-            [w(x + 1, y), w(x - 1, y), w(x, y + 1), w(x, y - 1)]
-        };
-        let mut out = vec![[0.0f32; 4]; n * n];
-        let mut water = std::mem::take(&mut self.st.water);
-        for _ in 0..iters {
-            par_rows(&mut out, n, |y, row| {
-                for (x, o) in row.iter_mut().enumerate() {
-                    let i = y * n + x;
-                    let w = water[i];
-                    if w <= 0.0 {
-                        *o = [0.0; 4];
-                        continue;
+        let g = &g;
+        let buf_a: Vec<AtomicU32> = self.st.water.iter().map(|&w| AtomicU32::new(w.to_bits())).collect();
+        let buf_b: Vec<AtomicU32> = (0..len).map(|_| AtomicU32::new(0)).collect();
+        let out: Vec<[AtomicU32; 4]> = (0..len).map(|_| std::array::from_fn(|_| AtomicU32::new(0))).collect();
+        let moved = [AtomicBool::new(false), AtomicBool::new(false)];
+
+        let threads = std::thread::available_parallelism().map(|c| c.get()).unwrap_or(4).min(n).max(1);
+        let per = n.div_ceil(threads);
+        let barrier = Barrier::new(threads);
+
+        std::thread::scope(|s| {
+            for t in 0..threads {
+                let y0 = t * per;
+                let y1 = (y0 + per).min(n);
+                let (buf_a, buf_b, out, moved, barrier) = (&buf_a, &buf_b, &out, &moved, &barrier);
+                s.spawn(move || {
+                    let ld = |a: &AtomicU32| f32::from_bits(a.load(Ordering::Relaxed));
+                    let st = |a: &AtomicU32, v: f32| a.store(v.to_bits(), Ordering::Relaxed);
+                    for it in 0..iters {
+                        let (src, dst) = if it & 1 == 0 { (buf_a, buf_b) } else { (buf_b, buf_a) };
+                        let slot = it & 1;
+                        let mut local_moved = false;
+                        // Pass 1: AoS outflows (3 DRAM streams) without rem_euclid or interior wrap branches.
+                        for y in y0..y1 {
+                            let ym = if y == 0 { n - 1 } else { y - 1 };
+                            let yp = if y + 1 == n { 0 } else { y + 1 };
+                            let r = y * n;
+                            let rm = ym * n;
+                            let rp = yp * n;
+                            let (src_c, src_m, src_p) = (&src[r..r + n], &src[rm..rm + n], &src[rp..rp + n]);
+                            let (g_c, g_m, g_p) = (&g[r..r + n], &g[rm..rm + n], &g[rp..rp + n]);
+                            let out_c = &out[r..r + n];
+                            let step = |x: usize, xm: usize, xp: usize, lm: &mut bool| {
+                                let w = ld(&src_c[x]);
+                                let o = &out_c[x];
+                                if w <= 0.0 {
+                                    st(&o[0], 0.0);
+                                    st(&o[1], 0.0);
+                                    st(&o[2], 0.0);
+                                    st(&o[3], 0.0);
+                                    return;
+                                }
+                                let h = g_c[x] + w;
+                                let mut f0 = 0.25 * (h - g_c[xp] - ld(&src_c[xp])).max(0.0);
+                                let mut f1 = 0.25 * (h - g_c[xm] - ld(&src_c[xm])).max(0.0);
+                                let mut f2 = 0.25 * (h - g_p[x] - ld(&src_p[x])).max(0.0);
+                                let mut f3 = 0.25 * (h - g_m[x] - ld(&src_m[x])).max(0.0);
+                                let tot = f0 + f1 + f2 + f3;
+                                if tot > 0.0 {
+                                    *lm = true;
+                                    if tot > w {
+                                        f0 = f0 * w / tot;
+                                        f1 = f1 * w / tot;
+                                        f2 = f2 * w / tot;
+                                        f3 = f3 * w / tot;
+                                    }
+                                }
+                                st(&o[0], f0);
+                                st(&o[1], f1);
+                                st(&o[2], f2);
+                                st(&o[3], f3);
+                            };
+                            if n == 1 {
+                                step(0, 0, 0, &mut local_moved);
+                            } else {
+                                step(0, n - 1, 1, &mut local_moved);
+                                for x in 1..n - 1 {
+                                    step(x, x - 1, x + 1, &mut local_moved);
+                                }
+                                step(n - 1, n - 2, 0, &mut local_moved);
+                            }
+                        }
+                        if local_moved {
+                            moved[slot].store(true, Ordering::Relaxed);
+                        }
+                        if t == 0 {
+                            moved[(it + 1) & 1].store(false, Ordering::Relaxed);
+                        }
+                        barrier.wait();
+                        if it > 0 && !moved[slot].load(Ordering::Relaxed) {
+                            if it & 1 == 1 {
+                                for y in y0..y1 {
+                                    let r = y * n;
+                                    for x in 0..n {
+                                        buf_a[r + x].store(buf_b[r + x].load(Ordering::Relaxed), Ordering::Relaxed);
+                                    }
+                                }
+                            }
+                            return;
+                        }
+                        // Pass 2: AoS gather into double-buffered `dst`.
+                        for y in y0..y1 {
+                            let ym = if y == 0 { n - 1 } else { y - 1 };
+                            let yp = if y + 1 == n { 0 } else { y + 1 };
+                            let r = y * n;
+                            let rm = ym * n;
+                            let rp = yp * n;
+                            let src_c = &src[r..r + n];
+                            let dst_c = &dst[r..r + n];
+                            let (out_c, out_m, out_p) = (&out[r..r + n], &out[rm..rm + n], &out[rp..rp + n]);
+                            let gather = |x: usize, xm: usize, xp: usize| {
+                                let o = &out_c[x];
+                                let outflow = ld(&o[0]) + ld(&o[1]) + ld(&o[2]) + ld(&o[3]);
+                                let inflow = ld(&out_c[xp][1]) + ld(&out_c[xm][0]) + ld(&out_p[x][3]) + ld(&out_m[x][2]);
+                                let mut v = (ld(&src_c[x]) - outflow + inflow).max(0.0);
+                                if v < 1e-7 {
+                                    v = 0.0;
+                                }
+                                st(&dst_c[x], v);
+                            };
+                            if n == 1 {
+                                gather(0, 0, 0);
+                            } else {
+                                gather(0, n - 1, 1);
+                                for x in 1..n - 1 {
+                                    gather(x, x - 1, x + 1);
+                                }
+                                gather(n - 1, n - 2, 0);
+                            }
+                        }
+                        barrier.wait();
                     }
-                    let h = g[i] + w;
-                    let mut f = nb(x, y).map(|j| 0.25 * (h - g[j] - water[j]).max(0.0));
-                    let tot = f[0] + f[1] + f[2] + f[3];
-                    if tot > w {
-                        f = f.map(|v| v * w / tot);
+                    if iters & 1 == 1 {
+                        for y in y0..y1 {
+                            let r = y * n;
+                            for x in 0..n {
+                                buf_a[r + x].store(buf_b[r + x].load(Ordering::Relaxed), Ordering::Relaxed);
+                            }
+                        }
                     }
-                    *o = f;
-                }
-            });
-            let prev = water.clone();
-            par_rows(&mut water, n, |y, row| {
-                for (x, v) in row.iter_mut().enumerate() {
-                    let i = y * n + x;
-                    let j = nb(x, y);
-                    let o = out[i];
-                    let inflow = out[j[0]][1] + out[j[1]][0] + out[j[2]][3] + out[j[3]][2];
-                    *v = (prev[i] - (o[0] + o[1] + o[2] + o[3]) + inflow).max(0.0);
-                    if *v < 1e-7 {
-                        *v = 0.0;
-                    }
-                }
-            });
+                });
+            }
+        });
+        for (dst, src) in self.st.water.iter_mut().zip(&buf_a) {
+            *dst = f32::from_bits(src.load(Ordering::Relaxed));
         }
-        self.st.water = water;
     }
 
     /// Let `dt` seconds pass: grass stands back up, mud coats dry, standing water evaporates
@@ -1181,5 +1283,140 @@ impl Surface {
     /// One rectangle of the height map (metres), row-major.
     pub fn height_rect(&self, r: Rect) -> Vec<f32> {
         (r.y..r.y + r.h).flat_map(|y| self.height[y * self.n + r.x..y * self.n + r.x + r.w].iter().copied()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn route_water_ref(s: &mut Surface, iters: usize) {
+        let n = s.n;
+        if !s.st.water.iter().any(|&w| w > 0.0) {
+            return;
+        }
+        let mut g = vec![0.0f32; n * n];
+        par_rows(&mut g, n, |y, row| {
+            for (x, v) in row.iter_mut().enumerate() {
+                *v = s.soil_top(x, y, y * n + x);
+            }
+        });
+        let ni = n as i32;
+        let nb = move |x: usize, y: usize| -> [usize; 4] {
+            let (x, y) = (x as i32, y as i32);
+            let w = |a: i32, b: i32| (b.rem_euclid(ni) * ni + a.rem_euclid(ni)) as usize;
+            [w(x + 1, y), w(x - 1, y), w(x, y + 1), w(x, y - 1)]
+        };
+        let mut out = vec![[0.0f32; 4]; n * n];
+        let mut water = std::mem::take(&mut s.st.water);
+        for _ in 0..iters {
+            par_rows(&mut out, n, |y, row| {
+                for (x, o) in row.iter_mut().enumerate() {
+                    let i = y * n + x;
+                    let w = water[i];
+                    if w <= 0.0 {
+                        *o = [0.0; 4];
+                        continue;
+                    }
+                    let h = g[i] + w;
+                    let mut f = nb(x, y).map(|j| 0.25 * (h - g[j] - water[j]).max(0.0));
+                    let tot = f[0] + f[1] + f[2] + f[3];
+                    if tot > w {
+                        f = f.map(|v| v * w / tot);
+                    }
+                    *o = f;
+                }
+            });
+            let prev = water.clone();
+            par_rows(&mut water, n, |y, row| {
+                for (x, v) in row.iter_mut().enumerate() {
+                    let i = y * n + x;
+                    let j = nb(x, y);
+                    let o = out[i];
+                    let inflow = out[j[0]][1] + out[j[1]][0] + out[j[2]][3] + out[j[3]][2];
+                    *v = (prev[i] - (o[0] + o[1] + o[2] + o[3]) + inflow).max(0.0);
+                    if *v < 1e-7 {
+                        *v = 0.0;
+                    }
+                }
+            });
+        }
+        s.st.water = water;
+    }
+
+    fn make_surface(n: usize) -> Surface {
+        let h = Field::from_fn(n, |x, y| {
+            let (u, v) = (x as f32 / n as f32 * TAU, y as f32 / n as f32 * TAU);
+            0.03 * u.sin() * v.cos() + 0.01 * (u * 3.0 + v * 2.0).sin()
+        });
+        let mat = Material {
+            n,
+            size_m: 2.0,
+            albedo: vec![[0.2, 0.15, 0.1]; n * n],
+            height: h,
+            rough: Field::new(n, 0.8),
+        };
+        let mut s = Surface::from_material(mat, vec![Top::Soil; n * n]);
+        for y in 0..n {
+            for x in 0..n {
+                let i = y * n + x;
+                s.st.water[i] = if (x + y) % 5 == 0 { 0.005 } else { 0.0 };
+                if x == 0 && y == 0 {
+                    s.st.water[i] = 0.02;
+                }
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn route_water_matches_reference_and_conserves_mass() {
+        for n in [1, 16, 64] {
+            for iters in [1, 7, 24, 96] {
+                let mut a = make_surface(n);
+                let mut b = a.clone();
+                let _vol0 = a.st.water.len();
+                route_water_ref(&mut a, iters);
+                b.route_water(iters);
+                assert_eq!(a.st.water, b.st.water, "n={n} iters={iters} must be bit-exact");
+            }
+        }
+        // Flat settled water exercises early-out safely (including odd/even parity & <1e-7 flush).
+        let mut flat_a = make_surface(32);
+        flat_a.base.height.d.fill(0.0);
+        flat_a.st.water.fill(0.001);
+        flat_a.st.water[5] = 5e-8;
+        let mut flat_b = flat_a.clone();
+        route_water_ref(&mut flat_a, 25);
+        flat_b.route_water(25);
+        let max_d = flat_a.st.water.iter().zip(&flat_b.st.water).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        assert!(max_d < 1e-6, "flat settled parity max_d={max_d}");
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_route_water() {
+        use std::time::Instant;
+        for n in [256, 1024] {
+            let base = make_surface(n);
+            let (mut old_ms, mut new_ms) = (f64::MAX, f64::MAX);
+            let mut max_d = 0.0f32;
+            for _ in 0..3 {
+                let mut a = base.clone();
+                let t = Instant::now();
+                route_water_ref(&mut a, 96);
+                old_ms = old_ms.min(t.elapsed().as_secs_f64() * 1e3);
+
+                let mut b = base.clone();
+                let t = Instant::now();
+                b.route_water(96);
+                new_ms = new_ms.min(t.elapsed().as_secs_f64() * 1e3);
+                max_d = max_d.max(a.st.water.iter().zip(&b.st.water).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max));
+            }
+            println!(
+                "route_water ({n}^2, 96 iters): {old_ms:.2} ms -> {new_ms:.2} ms ({:.2}x) max_diff={max_d:.2e}",
+                old_ms / new_ms
+            );
+        }
     }
 }

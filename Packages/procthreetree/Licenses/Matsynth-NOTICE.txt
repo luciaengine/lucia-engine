@@ -1,8 +1,8 @@
-Matsynth
-========
+Matsynth (MapSynth)
+===================
 
-Upstream repository: https://github.com/xirtus/Matsynth
-Pinned commit:       43de6b6ff9ce85756360b4a750c2d28e41ec39f0 (2026-12-25)
+Upstream repository: https://github.com/xirtus/Matsynth (renamed MapSynth upstream)
+Pinned commit:       4b2b4022cc9e6c66f907776ca4c65d90fd8e9e4d (2026-12-30)
 License:             Mozilla Public License Version 2.0 (MPL-2.0)
 
 Scope in Lucia Engine
@@ -19,8 +19,14 @@ provided in Matsynth-MPL-2.0.txt alongside this notice.
 
 Local modifications to upstream packaging:
 - Omitted upstream binary targets, GPU example targets, and optional wgpu /
-  bytemuck dependencies from Rust/matsynth/Cargo.toml so the library builds
-  statically with minimal dependencies.
+  bytemuck / tiff dependencies (and image bmp/webp features) from
+  Rust/matsynth/Cargo.toml so the library builds statically with minimal
+  dependencies; kept empty `gpu = []` and `scans = []` features so upstream
+  #[cfg(feature = "...")] gates compile without warnings.
+- Retained the `matsynth` crate name in Rust/matsynth/Cargo.toml (and updated
+  doc-test imports in src/earth.rs, src/snow.rs, and src/solid.rs from
+  `mapsynth::` to `matsynth::`) so matsynth-ffi links without renaming crate or
+  C ABI symbols.
 - Added Rust/matsynth-ffi/ to expose a panic-safe C ABI for preset enumeration,
   procedural PBR texture generation, and reactive surface events.
 

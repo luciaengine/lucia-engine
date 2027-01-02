@@ -1,6 +1,7 @@
-# Vendored library crate from https://github.com/xirtus/Matsynth (MPL-2.0)
-# Commit: 43de6b6ff9ce85756360b4a750c2d28e41ec39f0 (2026-12-25)
-# Binaries, examples, and optional GPU backend dependencies are omitted for static FFI embedding.
+# Vendored library crate from https://github.com/xirtus/Matsynth (renamed MapSynth upstream; MPL-2.0)
+# Commit: 4b2b4022cc9e6c66f907776ca4c65d90fd8e9e4d (2026-12-30)
+# Binaries, examples, and optional GPU/scan format dependencies are omitted for static FFI embedding.
+# Crate name stays "matsynth" so matsynth-ffi links without renaming crate or C ABI symbols.
 [package]
 name = "matsynth"
 description = "Matsynth: photoreal PBR materials grown by simulating how they form"
@@ -16,6 +17,8 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 [features]
 # Kept empty so upstream #[cfg(feature = "gpu")] gates compile without warnings or wgpu deps.
 gpu = []
+# Kept empty so upstream #[cfg(feature = "scans")] gates in distill compile without warnings or tiff/bmp/webp deps.
+scans = []
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

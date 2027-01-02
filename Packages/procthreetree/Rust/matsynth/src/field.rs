@@ -65,25 +65,32 @@ impl Field {
         a + (b - a) * fy
     }
     /// Separable box blur of radius r, applied `passes` times (3 passes ~ Gaussian).
+    ///
+    /// Uses an O(1)-per-texel `f64` sliding window with a single ping-pong scratch
+    /// buffer and tiled transposes (`H^passes`, transpose, `H^passes`, transpose —
+    /// exact because torus convolutions commute), avoiding `O(r)` taps, `rem_euclid`,
+    /// strided column cache misses, and repeated field clones.
     pub fn blur(&self, r: usize, passes: usize) -> Field {
-        let mut cur = self.clone();
         let n = self.n;
-        for _ in 0..passes {
-            for horizontal in [true, false] {
-                let src = cur.clone();
-                par_rows(&mut cur.d, n, |y, row| {
-                    let w = (2 * r + 1) as f32;
-                    for (x, v) in row.iter_mut().enumerate() {
-                        let mut s = 0.0;
-                        for k in -(r as i32)..=(r as i32) {
-                            s += if horizontal { src.at(x as i32 + k, y as i32) } else { src.at(x as i32, y as i32 + k) };
-                        }
-                        *v = s / w;
-                    }
-                });
-            }
+        debug_assert_eq!(self.d.len(), n * n);
+        if n <= 1 || r == 0 || passes == 0 {
+            return self.clone();
         }
-        cur
+        let mut cur = self.d.clone();
+        let mut tmp = vec![0.0f32; n * n];
+        for _ in 0..passes {
+            blur_rows_h(&cur, &mut tmp, n, r);
+            std::mem::swap(&mut cur, &mut tmp);
+        }
+        transpose_tiled(&cur, &mut tmp, n);
+        std::mem::swap(&mut cur, &mut tmp);
+        for _ in 0..passes {
+            blur_rows_h(&cur, &mut tmp, n, r);
+            std::mem::swap(&mut cur, &mut tmp);
+        }
+        transpose_tiled(&cur, &mut tmp, n);
+        std::mem::swap(&mut cur, &mut tmp);
+        Field { n, d: cur }
     }
     /// Min and max value.
     pub fn range(&self) -> (f32, f32) {
@@ -119,5 +126,224 @@ impl Field {
     pub fn cavity(&self, r: usize) -> Field {
         let b = self.blur(r, 2);
         self.zip(&b, |a, b| a - b)
+    }
+}
+
+/// Applies a tileable 1D box blur of radius `r` along every row (`O(1)` per texel for any `r`).
+fn blur_rows_h(src: &[f32], dst: &mut [f32], n: usize, r: usize) {
+    let win = 2usize * r + 1;
+    let full = win / n;
+    let rem = win % n;
+    let start = (n - (r % n)) % n;
+    let inv_w = 1.0 / (win as f64);
+    let run_row = |y: usize, out: &mut [f32]| {
+        let row = &src[y * n..(y + 1) * n];
+        let base = if full > 0 {
+            let total: f64 = row.iter().map(|&v| v as f64).sum();
+            (full as f64) * total
+        } else {
+            0.0
+        };
+        if rem == 0 {
+            let v = (base * inv_w) as f32;
+            out.fill(v);
+            return;
+        }
+        let mut s = 0.0f64;
+        let mut idx = start;
+        for _ in 0..rem {
+            s += row[idx] as f64;
+            idx += 1;
+            if idx == n {
+                idx = 0;
+            }
+        }
+        let mut out_i = start;
+        let mut in_i = idx;
+        for dst_v in out.iter_mut() {
+            *dst_v = ((base + s) * inv_w) as f32;
+            s += row[in_i] as f64 - row[out_i] as f64;
+            out_i += 1;
+            if out_i == n {
+                out_i = 0;
+            }
+            in_i += 1;
+            if in_i == n {
+                in_i = 0;
+            }
+        }
+    };
+    if n * n < 65_536 {
+        for (y, out) in dst.chunks_exact_mut(n).enumerate() {
+            run_row(y, out);
+        }
+    } else {
+        par_rows(dst, n, run_row);
+    }
+}
+
+/// Cache-blocked 16x16 transpose (`dst[x * n + y] = src[y * n + x]`), safe and L1-friendly.
+fn transpose_tiled(src: &[f32], dst: &mut [f32], n: usize) {
+    const T: usize = 16;
+    let run_band = |band_x: usize, dst_band: &mut [f32]| {
+        let x0 = band_x * T;
+        let x1 = (x0 + T).min(n);
+        let mut y0 = 0;
+        while y0 < n {
+            let y1 = (y0 + T).min(n);
+            for y in y0..y1 {
+                let srow = &src[y * n..y * n + n];
+                for x in x0..x1 {
+                    dst_band[(x - x0) * n + y] = srow[x];
+                }
+            }
+            y0 += T;
+        }
+    };
+    if n * n < 65_536 {
+        let mut x0 = 0;
+        let mut band = 0;
+        while x0 < n {
+            let x1 = (x0 + T).min(n);
+            run_band(band, &mut dst[x0 * n..x1 * n]);
+            x0 += T;
+            band += 1;
+        }
+    } else {
+        let threads = std::thread::available_parallelism().map(|c| c.get()).unwrap_or(4);
+        let bands = n.div_ceil(T);
+        let per = bands.div_ceil(threads).max(1);
+        std::thread::scope(|s| {
+            let mut rest = dst;
+            let mut b0 = 0;
+            while b0 < bands {
+                let b1 = (b0 + per).min(bands);
+                let rows = ((b1 * T).min(n)) - b0 * T;
+                let (chunk, next) = rest.split_at_mut(rows * n);
+                rest = next;
+                s.spawn(move || {
+                    for b in b0..b1 {
+                        let x0 = b * T;
+                        let x1 = (x0 + T).min(n);
+                        let local0 = x0 - b0 * T;
+                        let local1 = x1 - b0 * T;
+                        run_band(b, &mut chunk[local0 * n..local1 * n]);
+                    }
+                });
+                b0 = b1;
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blur_naive(f: &Field, r: usize, passes: usize) -> Field {
+        let mut cur = f.clone();
+        let n = f.n;
+        for _ in 0..passes {
+            for horizontal in [true, false] {
+                let src = cur.clone();
+                par_rows(&mut cur.d, n, |y, row| {
+                    let w = (2 * r + 1) as f32;
+                    for (x, v) in row.iter_mut().enumerate() {
+                        let mut s = 0.0;
+                        for k in -(r as i32)..=(r as i32) {
+                            s += if horizontal { src.at(x as i32 + k, y as i32) } else { src.at(x as i32, y as i32 + k) };
+                        }
+                        *v = s / w;
+                    }
+                });
+            }
+        }
+        cur
+    }
+
+    fn make_field(n: usize) -> Field {
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        let d: Vec<f32> = (0..n * n)
+            .map(|_| {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                ((s >> 33) as f32) / ((1u32 << 31) as f32) - 0.5
+            })
+            .collect();
+        Field { n, d }
+    }
+
+    #[test]
+    fn blur_matches_naive_across_sizes_radii_and_passes() {
+        for &(n, r, passes) in &[
+            (1usize, 0usize, 1usize),
+            (1, 3, 2),
+            (7, 1, 1),
+            (7, 3, 2),
+            (7, 4, 2),  // 2*r + 1 > n
+            (7, 10, 3), // full wrap > 2*n
+            (16, 0, 3),
+            (16, 1, 0),
+            (17, 5, 3), // odd non-tile-multiple size
+            (32, 1, 1),
+            (32, 8, 3),
+            (32, 16, 2),
+            (64, 12, 2),
+        ] {
+            let f = make_field(n);
+            let want = blur_naive(&f, r, passes);
+            let got = f.blur(r, passes);
+            assert_eq!(got.n, want.n);
+            let max_err = got
+                .d
+                .iter()
+                .zip(&want.d)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(max_err < 2e-6, "n={n} r={r} passes={passes}: max_err={max_err}");
+            if passes > 0 {
+                let dm = (got.mean() - f.mean()).abs();
+                assert!(dm < 1e-5, "n={n} r={r} passes={passes}: mean drift={dm}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_field_blur() {
+        for &(n, r, passes, pairs) in &[
+            (256usize, 1usize, 2usize, 12usize),
+            (256, 10, 2, 10),
+            (512, 12, 2, 6),
+            (512, 24, 2, 4),
+            (1024, 24, 3, 2),
+        ] {
+            let f = make_field(n);
+            let mut old_v = Vec::with_capacity(pairs);
+            let mut new_v = Vec::with_capacity(pairs);
+            // Warmup + verify parity on first call.
+            let w0 = blur_naive(&f, r, passes);
+            let g0 = f.blur(r, passes);
+            let err = g0.d.iter().zip(&w0.d).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            assert!(err < 2e-6, "err={err}");
+            for p in 0..pairs {
+                let order = if p & 1 == 0 { [true, false] } else { [false, true] };
+                for old in order {
+                    let t0 = std::time::Instant::now();
+                    let res = if old { blur_naive(&f, r, passes) } else { f.blur(r, passes) };
+                    std::hint::black_box(&res.d);
+                    let ms = t0.elapsed().as_secs_f64() * 1e3;
+                    if old { old_v.push(ms); } else { new_v.push(ms); }
+                }
+            }
+            old_v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            new_v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let (omin, nmin) = (old_v[0], new_v[0]);
+            let (omed, nmed) = (old_v[pairs / 2], new_v[pairs / 2]);
+            eprintln!(
+                "[blur n={n:4} r={r:2} p={passes}] min: {omin:7.2}ms -> {nmin:6.2}ms ({:6.1}x) | med: {omed:7.2}ms -> {nmed:6.2}ms ({:6.1}x) | err={err:.2e}",
+                omin / nmin.max(1e-6),
+                omed / nmed.max(1e-6),
+            );
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! Calibration: the part of a material that is fitted to its reference scan instead of grown.
 //!
-//! PMS grows the vibration of a string, then fits the body's tone to a recording. Matsynth
+//! PMS grows the vibration of a string, then fits the body's tone to a recording. MapSynth
 //! grows the shape and colours of a surface, then fits a brightness curve, a white balance
 //! and a roughness curve to the scan. That is 37 numbers, so a fitted material still weighs
 //! under a kilobyte.
@@ -133,7 +133,8 @@ impl Calib {
             }
         }
         for r in m.rough.d.iter_mut() {
-            *r = self.rough.map(*r);
+            // Repeated quantiles at 1 can push the fitted knots slightly above 1.
+            *r = self.rough.map(*r).clamp(0.0, 1.0);
         }
     }
     /// Text form (3 lines).

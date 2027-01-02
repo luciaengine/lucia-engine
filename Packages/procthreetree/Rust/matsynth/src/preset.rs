@@ -2,7 +2,7 @@
 //! that shapes it, and the tone calibration fitted to its reference scan.
 //!
 //! ```text
-//! matsynth 1
+//! mapsynth 1
 //! name bark_brown_02
 //! scan bark_brown_02
 //! engine bark
@@ -345,7 +345,7 @@ impl Preset {
 
     /// Text form.
     pub fn to_text(&mut self) -> String {
-        let mut t = format!("matsynth 1\nname {}\nscan {}\nengine {}\nalign_grain {}\n", self.name, self.scan, self.engine_name(), self.align_grain as u8);
+        let mut t = format!("mapsynth 1\nname {}\nscan {}\nengine {}\nalign_grain {}\n", self.name, self.scan, self.engine_name(), self.align_grain as u8);
         let seed = *self.seed();
         let size = *self.size_m();
         t += &format!("seed {seed}\nsize_m {size}\n");
@@ -434,7 +434,8 @@ impl Preset {
     /// Parse the text form.
     pub fn from_text(s: &str) -> Option<Preset> {
         let mut lines = s.lines();
-        if !lines.next()?.starts_with("matsynth 1") {
+        // files from before the project was renamed start with its old name
+        if !matches!(lines.next()?.trim(), "mapsynth 1" | "matsynth 1") {
             return None;
         }
         let mut kv: Vec<(String, Vec<String>)> = Vec::new();

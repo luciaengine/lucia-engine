@@ -1,7 +1,7 @@
-//! Matsynth: materials grown from math.
+//! MapSynth: materials grown from math.
 //!
 //! Like a physically modelled synth fakes an instrument by simulating the string and body
-//! instead of playing back recordings, Matsynth fakes photo scans by simulating how a surface
+//! instead of playing back recordings, MapSynth fakes photo scans by simulating how a surface
 //! formed (bark splitting as the trunk widens, leaves falling and rotting, rock jointing and
 //! weathering) and baking the result into the layers a scan ships: albedo, normal, roughness,
 //! height. A material is a seed plus a few dozen numbers instead of megabytes of images, and it
@@ -9,6 +9,7 @@
 pub mod bark;
 pub mod bas;
 pub mod bvh;
+pub mod distill;
 pub mod earth;
 pub mod events;
 pub mod field;
@@ -46,6 +47,15 @@ pub mod carve;
 pub mod cloth;
 pub mod pile;
 pub mod hide;
+pub mod holo;
+pub mod crystal;
+pub mod grist_bridge;
+pub mod holo_fit;
+pub mod micro_stats;
+pub mod optics;
+pub mod pcb;
+pub mod terrain_micro;
+pub mod weave_micro;
 pub mod knit;
 pub mod strand;
 pub mod ceiling;
@@ -63,7 +73,7 @@ pub mod script;
 pub mod signs;
 pub mod sketch;
 
-/// A material Matsynth can grow, and the scan it is judged against.
+/// A material MapSynth can grow, and the scan it is judged against.
 #[derive(Debug, Clone, Copy)]
 pub struct Entry {
     /// Short name.

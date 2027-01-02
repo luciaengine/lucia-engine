@@ -1,4 +1,4 @@
-//! Tileable lattice noise written for Matsynth: gradient noise, fBm, cellular (Worley).
+//! Tileable lattice noise written for MapSynth: gradient noise, fBm, cellular (Worley).
 //! Every function takes coordinates in "cells" and a `period` in cells so results tile.
 use crate::rng::{hash2, hashf};
 

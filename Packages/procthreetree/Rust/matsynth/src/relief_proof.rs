@@ -210,7 +210,8 @@ pub fn render(m: &Material, stone: Option<&[u32]>, sdf: Option<&[f32]>, shot: Sh
                     let t1 = (sc.lo - eye.y) / d.y;
                     let nsteps = 32;
                     let mut tp = t0;
-                    let mut prev = 0.0f32; // ray height minus relief height
+                    // The first interval can contain the hit, even below the top plane.
+                    let mut prev = (p0.y - sc.height(p0.x, p0.z)).max(0.0);
                     let mut found = t1;
                     for k in 1..=nsteps {
                         let t = t0 + (t1 - t0) * k as f32 / nsteps as f32;

@@ -4,8 +4,8 @@
 //!
 //! ```no_run
 //! # fn load(device: &wgpu::Device, queue: &wgpu::Queue, file: &[u8]) -> Option<()> {
-//! let drawing = matsynth::trace::Tracing::unpack(file)?;
-//! let press = matsynth::trace_gpu::Press::new(device);
+//! let drawing = mapsynth::trace::Tracing::unpack(file)?;
+//! let press = mapsynth::trace_gpu::Press::new(device);
 //! let recipe = press.load(device, queue, &drawing);
 //! let maps = press.bake(device, queue, &recipe, 1024); // sample them like any PBR texture
 //! # Some(()) }

@@ -1,4 +1,4 @@
-//! Object baking: grow a Matsynth material over a whole object, using the object's shape, and
+//! Object baking: grow a MapSynth material over a whole object, using the object's shape, and
 //! bake lighting-like terms into its textures so a cheap shader looks ray-traced.
 //!
 //! Old games baked light maps: light was traced once, offline, and stored per texel. That
@@ -165,34 +165,167 @@ impl Raster {
     }
 }
 
-/// Grow covered values into empty texels (`passes` rings), so bilinear filtering across a
-/// chart edge reads the chart's own values instead of black.
-pub fn dilate<T: Copy + Send + Sync>(data: &mut [T], r: &Raster, passes: usize) {
-    let n = r.n;
-    let mut valid: Vec<bool> = (0..n * n).map(|i| r.covered(i)).collect();
-    for _ in 0..passes {
-        let src: Vec<T> = data.to_vec();
-        let ok = valid.clone();
+/// Precomputed ring-order copy plan for [`dilate`], built once per [`Raster`] and
+/// reused across all baked layers (`terms`, `weather`, `bake_bounce`).
+///
+/// Produces bit-exact output identical to synchronous multi-pass dilation while
+/// avoiding full-atlas `Vec<T>` / `Vec<bool>` clones and scanning only the active
+/// border rings after the initial pass.
+#[derive(Debug, Clone)]
+pub struct DilatePlan {
+    copies: Vec<(u32, u32)>,
+}
+
+const DILATE_DIRS: [(i32, i32); 8] = [
+    (1, 0),
+    (-1, 0),
+    (0, 1),
+    (0, -1),
+    (1, 1),
+    (-1, -1),
+    (1, -1),
+    (-1, 1),
+];
+
+impl DilatePlan {
+    /// Build a `passes`-ring dilation plan matching the exact 8-neighbour priority order
+    /// of [`dilate`].
+    pub fn new(r: &Raster, passes: usize) -> Self {
+        let n = r.n;
+        let len = n * n;
+        if passes == 0 || len == 0 {
+            return Self { copies: Vec::new() };
+        }
+        assert!(len <= u32::MAX as usize, "DilatePlan supports atlases up to 65535x65535");
+        let ni = n as i32;
+        // 0 = empty, 1 = queued for current pass, 2 = finalized valid
+        let mut state = vec![0u8; len];
+        for (s, &tri) in state.iter_mut().zip(&r.tri) {
+            if tri != u32::MAX {
+                *s = 2;
+            }
+        }
+        let mut copies: Vec<(u32, u32)> = Vec::new();
+        let mut ring: Vec<u32> = Vec::new();
+        let first_valid_border = |x: i32, y: i32, state: &[u8]| -> Option<usize> {
+            for (dx, dy) in DILATE_DIRS {
+                let (xx, yy) = (x + dx, y + dy);
+                if xx >= 0 && yy >= 0 && xx < ni && yy < ni {
+                    let j = yy as usize * n + xx as usize;
+                    if state[j] == 2 {
+                        return Some(j);
+                    }
+                }
+            }
+            None
+        };
+        // Pass 0: single scan over the atlas; fast branch-free path on interior texels.
         for y in 0..n {
+            let row = y * n;
+            let interior_y = y > 0 && y + 1 < n;
             for x in 0..n {
-                let i = y * n + x;
-                if ok[i] {
+                let i = row + x;
+                if state[i] == 2 {
                     continue;
                 }
-                for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)] {
-                    let (xx, yy) = (x as i32 + dx, y as i32 + dy);
-                    if xx >= 0 && yy >= 0 && (xx as usize) < n && (yy as usize) < n {
-                        let j = yy as usize * n + xx as usize;
-                        if ok[j] {
-                            data[i] = src[j];
-                            valid[i] = true;
-                            break;
+                let hit = if interior_y && x > 0 && x + 1 < n {
+                    let cand = [
+                        i + 1,
+                        i - 1,
+                        i + n,
+                        i - n,
+                        i + n + 1,
+                        i - n - 1,
+                        i - n + 1,
+                        i + n - 1,
+                    ];
+                    cand.into_iter().find(|&j| state[j] == 2)
+                } else {
+                    first_valid_border(x as i32, y as i32, &state)
+                };
+                if let Some(j) = hit {
+                    copies.push((i as u32, j as u32));
+                    state[i] = 1;
+                    ring.push(i as u32);
+                }
+            }
+        }
+        for &i in &ring {
+            state[i as usize] = 2;
+        }
+        let mut next: Vec<u32> = Vec::new();
+        for _ in 1..passes {
+            if ring.is_empty() {
+                break;
+            }
+            next.clear();
+            for &idx in &ring {
+                let i = idx as usize;
+                let (x, y) = ((i % n) as i32, (i / n) as i32);
+                for (dx, dy) in DILATE_DIRS {
+                    let (xx, yy) = (x + dx, y + dy);
+                    if xx >= 0 && yy >= 0 && xx < ni && yy < ni {
+                        let nb = yy as usize * n + xx as usize;
+                        if state[nb] == 0 {
+                            state[nb] = 1;
+                            next.push(nb as u32);
                         }
                     }
                 }
             }
+            for &idx in &next {
+                let i = idx as usize;
+                let (x, y) = ((i % n) as i32, (i / n) as i32);
+                let hit = if x > 0 && x + 1 < ni && y > 0 && y + 1 < ni {
+                    [
+                        i + 1,
+                        i - 1,
+                        i + n,
+                        i - n,
+                        i + n + 1,
+                        i - n - 1,
+                        i - n + 1,
+                        i + n - 1,
+                    ]
+                    .into_iter()
+                    .find(|&j| state[j] == 2)
+                } else {
+                    first_valid_border(x, y, &state)
+                };
+                if let Some(j) = hit {
+                    copies.push((idx, j as u32));
+                }
+            }
+            for &idx in &next {
+                state[idx as usize] = 2;
+            }
+            std::mem::swap(&mut ring, &mut next);
+        }
+        Self { copies }
+    }
+
+    /// Number of texel writes executed by [`DilatePlan::apply`].
+    pub fn len(&self) -> usize {
+        self.copies.len()
+    }
+
+    /// True when no empty border texels need filling.
+    pub fn is_empty(&self) -> bool {
+        self.copies.is_empty()
+    }
+
+    /// Apply this dilation plan in place with zero allocations.
+    pub fn apply<T: Copy>(&self, data: &mut [T]) {
+        for &(dst, src) in &self.copies {
+            data[dst as usize] = data[src as usize];
         }
     }
+}
+
+/// Grow covered values into empty texels (`passes` rings), so bilinear filtering across a
+/// chart edge reads the chart's own values instead of black.
+pub fn dilate<T: Copy + Send + Sync>(data: &mut [T], r: &Raster, passes: usize) {
+    DilatePlan::new(r, passes).apply(data);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -626,10 +759,11 @@ pub fn terms(scene: &Scene, obj: usize, p: &TermParams) -> Terms {
             o.sun_vis = sv / up_count.max(1.0);
         }
     });
+    let plan = DilatePlan::new(&r, 4);
     macro_rules! take {
         ($f:ident) => {{
             let mut v: Vec<_> = out.iter().map(|t| t.$f).collect();
-            dilate(&mut v, &r, 4);
+            plan.apply(&mut v);
             v
         }};
     }
@@ -651,7 +785,7 @@ pub fn terms(scene: &Scene, obj: usize, p: &TermParams) -> Terms {
 // ---------------------------------------------------------------------------------------------
 // Triplanar material.
 
-/// A grown Matsynth material ready to be wrapped around any object by triplanar projection:
+/// A grown MapSynth material ready to be wrapped around any object by triplanar projection:
 /// the tile is projected along x, y and z and blended by how squarely the surface faces each
 /// axis, so no UVs are needed and the material's real-world scale is kept everywhere.
 #[derive(Debug, Clone)]
@@ -878,11 +1012,12 @@ pub fn weather(t: &Terms, surf: &Surface, w: Option<&Weathering>) -> Baked {
     let mut moss: Vec<f32> = px.iter().map(|p| p.moss).collect();
     let mut wear: Vec<f32> = px.iter().map(|p| p.wear).collect();
     let r = &t.raster;
+    let plan = DilatePlan::new(r, 4);
     for f in [&mut rough, &mut damp, &mut dirt, &mut moss, &mut wear] {
-        dilate(f, r, 4);
+        plan.apply(f);
     }
-    dilate(&mut albedo, r, 4);
-    dilate(&mut normal, r, 4);
+    plan.apply(&mut albedo);
+    plan.apply(&mut normal);
     Baked {
         n,
         albedo,
@@ -1036,15 +1171,15 @@ pub fn bake_bounce(scene: &Scene, obj: usize, t: &Terms, b: &mut Baked, rays: u3
             }
         }
     });
-    let r = &t.raster;
+    let plan = DilatePlan::new(&t.raster, 4);
     let mut a: Vec<V3> = out.iter().map(|o| o.a).collect();
     let mut nn: Vec<V3> = out.iter().map(|o| o.nn).collect();
     let mut v: Vec<f32> = out.iter().map(|o| o.v).collect();
     let mut s: Vec<f32> = out.iter().map(|o| o.s).collect();
-    dilate(&mut a, r, 4);
-    dilate(&mut nn, r, 4);
-    dilate(&mut v, r, 4);
-    dilate(&mut s, r, 4);
+    plan.apply(&mut a);
+    plan.apply(&mut nn);
+    plan.apply(&mut v);
+    plan.apply(&mut s);
     b.occ_albedo = a;
     b.occ_n = nn;
     b.occ_vis = v;
