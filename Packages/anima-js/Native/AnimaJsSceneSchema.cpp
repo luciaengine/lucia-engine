@@ -117,6 +117,7 @@ public:
         outLines.push_back("AnimaCreature.metallic = " + Scene::FormatFloat(comp->Metallic));
         outLines.push_back(std::string("AnimaCreature.playing = ") + (comp->Playing ? "true" : "false"));
         outLines.push_back(std::string("AnimaCreature.castsShadows = ") + (comp->CastsShadows ? "true" : "false"));
+        outLines.push_back(std::string("AnimaCreature.preferSculpted = ") + (comp->PreferSculpted ? "true" : "false"));
         outLines.push_back("AnimaCreature.revision = " + std::to_string(comp->Revision));
     }
 
@@ -193,6 +194,7 @@ public:
         else if (key == "metallic") ok = ParseFloat(value, comp.Metallic, outError);
         else if (key == "playing") ok = ParseBool(value, comp.Playing, outError);
         else if (key == "castsshadows") ok = ParseBool(value, comp.CastsShadows, outError);
+        else if (key == "prefersculpted") ok = ParseBool(value, comp.PreferSculpted, outError);
         else if (key == "revision")
         {
             ok = ParseInt(value, tmpInt, outError);

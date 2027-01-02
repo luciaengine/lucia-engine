@@ -1,9 +1,14 @@
-# AnimaJS Wildlife package: 318-species taxonomy, biome ecology filtering,
-# procedural body/limb/wing/tail mesh builder, and gait/flight/swim phase animation.
+# AnimaJS Wildlife package: 329-species taxonomy, biome ecology filtering,
+# on-demand upstream GLB downloading (lucia-engine/animaJS), vertex-color & embedded
+# texture rendering, procedural fallback mesh builder, and gait/flight/swim animation.
+find_package(nlohmann_json CONFIG REQUIRED)
+
 set(ANIMA_JS_CORE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/AnimaJsCatalog.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/AnimaJsMotion.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/AnimaJsAssetCache.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/AnimaJsMeshBuilder.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/AnimaJsThumbnailRaster.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/AnimaJsSceneSchema.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/AnimaJsExtractionSystem.cpp")
 
@@ -14,6 +19,7 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
         SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/Native"
         KIND runtime
         PREBUILT_SUBDIR Binaries/Runtime)
+    target_link_libraries(GePkgModule_AnimaJs PRIVATE nlohmann_json::nlohmann_json)
 endif()
 
 if(BUILD_EDITOR)
@@ -25,6 +31,7 @@ if(BUILD_EDITOR)
         PREBUILT_SUBDIR Binaries/Editor
         EXTRA_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Native")
     target_sources(GePkgModule_AnimaJsEditor PRIVATE ${ANIMA_JS_CORE_SOURCES})
+    target_link_libraries(GePkgModule_AnimaJsEditor PRIVATE nlohmann_json::nlohmann_json)
 endif()
 
 if(BUILD_TESTING)
@@ -39,7 +46,13 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/Native"
         "${CMAKE_SOURCE_DIR}/Engine/Tests"
         "${CMAKE_SOURCE_DIR}/Tests")
-    target_link_libraries(AnimaJsTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+    target_compile_definitions(AnimaJsTests PRIVATE
+        GE_ANIMA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(AnimaJsTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+        nlohmann_json::nlohmann_json)
     target_compile_features(AnimaJsTests PRIVATE cxx_std_20)
     ge_set_output_tests(AnimaJsTests)
     ge_stage_runtime_dependencies(AnimaJsTests)

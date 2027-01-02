@@ -1,5 +1,6 @@
 #include "AnimaJsInspector.h"
 
+#include "AnimaJsAssetCache.h"
 #include "AnimaJsCatalog.h"
 #include "AnimaJsComponent.h"
 #include "AnimaJsThumbnailCache.h"
@@ -10,6 +11,7 @@
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/ParseNumber.h"
+#include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/IntField.h"
 #include "UI/Controls/Label.h"
@@ -124,7 +126,9 @@ void PreviewComponent(const InspectorContext& ctx, Components::AnimaCreature aft
     NotifyChanged(ctx.ChangeNotifications, world, ctx.Entity, true);
 }
 
-std::string FormatSpeciesInfoCard(const SpeciesInfo& sp)
+std::string FormatSpeciesInfoCard(const SpeciesInfo& sp,
+                                  const Components::AnimaCreature& comp,
+                                  const AnimaSpeciesAssetQuery& assetQuery)
 {
     const ArchetypeProportions arch = GetArchetypeProportions(sp);
     const PackInfo& pack = GetPackInfo(sp.Pack);
@@ -157,9 +161,44 @@ std::string FormatSpeciesInfoCard(const SpeciesInfo& sp)
         }
     }
 
+    std::string modelLine;
+    switch (assetQuery.State)
+    {
+        case AnimaAssetState::Ready:
+            if (assetQuery.Asset && assetQuery.Asset->IsSculpted)
+            {
+                modelLine = "Model: Upstream Sculpted GLB (textured, " +
+                            std::to_string(assetQuery.Asset->TotalVertices) + " verts)";
+            }
+            else if (assetQuery.Asset)
+            {
+                modelLine = "Model: Upstream GLB (" +
+                            std::to_string(assetQuery.Asset->TotalVertices) + " verts, vertex colors)";
+            }
+            else
+            {
+                modelLine = "Model: Upstream GLB (ready)";
+            }
+            break;
+        case AnimaAssetState::Downloading:
+            modelLine = "Model: Downloading " + assetQuery.SourceFileName + " from lucia-engine/animaJS...";
+            break;
+        case AnimaAssetState::Failed:
+            modelLine = "Model: Procedural fallback (download failed: " +
+                        (assetQuery.ErrorMessage.empty() ? std::string("unknown error") : assetQuery.ErrorMessage) + ")";
+            break;
+        case AnimaAssetState::NotRequested:
+        default:
+            modelLine = "Model: Procedural fallback (" + assetQuery.SourceFileName +
+                        (comp.PreferSculpted && HasSculptedVariant(sp.Key) ? " sculpt" : "") +
+                        " downloads on demand)";
+            break;
+    }
+
     std::string out = std::string(line1) + "\n" + line2;
     if (!habitats.empty())
         out += "\nHabitats: " + habitats;
+    out += "\n" + modelLine;
     return out;
 }
 
@@ -218,8 +257,54 @@ void BuildAnimaCreatureInspector(const InspectorContext& ctx)
         cell->AddChild(std::move(dd));
     }
 
-    // Taxonomy & habitat details as a native Inspector info card
-    InspectorUI::AddInfoCard(ctx.Parent, FormatSpeciesInfoCard(currentSpecies));
+    // Taxonomy, habitat & upstream GLB status as a native Inspector info card
+    const AnimaSpeciesAssetQuery assetQuery =
+        AnimaJsAssetCache::Get().GetSpeciesAsset(snapshot.SpeciesIndex,
+                                                 snapshot.PreferSculpted,
+                                                 /*allowNetworkDownload=*/false);
+    InspectorUI::AddInfoCard(ctx.Parent, FormatSpeciesInfoCard(currentSpecies, snapshot, assetQuery));
+
+    // Optional download/retry control (neutral styling) when GLB is missing or failed
+    if (assetQuery.State == AnimaAssetState::Failed || assetQuery.State == AnimaAssetState::NotRequested)
+    {
+        UIElement* row = InspectorUI::AddRow(ctx.Parent);
+        InspectorUI::AddLabel(row, "Upstream Model", "Download GLB pack from lucia-engine/animaJS into local cache.");
+        UIElement* cell = InspectorUI::AddFieldContainer(row);
+        auto btn = std::make_unique<Button>();
+        btn->SetText(assetQuery.State == AnimaAssetState::Failed ? "Retry Download" : "Download Pack");
+        btn->SetOnClick([ctx](UIEvent&) {
+            ECS::World* w = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+            if (!w || !w->IsValid(ctx.Entity)) return;
+            const auto* cur = w->GetComponent<Components::AnimaCreature>(ctx.Entity);
+            if (!cur) return;
+            AnimaJsAssetCache::Get().RetrySpeciesDownload(cur->SpeciesIndex, cur->PreferSculpted);
+            Components::AnimaCreature next = *cur;
+            next.Revision = cur->Revision + 1u;
+            CommitComponent(ctx, *cur, next, "Download Anima GLB Pack", true);
+        });
+        cell->AddChild(std::move(btn));
+    }
+
+    // Sculpted textured hero toggle for the 12 supported species
+    if (HasSculptedVariant(currentSpecies.Key))
+    {
+        UIElement* row = InspectorUI::AddRow(ctx.Parent);
+        InspectorUI::AddLabel(row, "Sculpted Textured Model",
+                              "Use the high-detail textured hero GLB from extras/sculpts/ when available.");
+        UIElement* cell = InspectorUI::AddFieldContainer(row);
+        auto toggle = std::make_unique<Toggle>();
+        toggle->SetChecked(snapshot.PreferSculpted);
+        toggle->SetOnValueChanged([ctx](const bool& v) {
+            ECS::World* w = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+            if (!w || !w->IsValid(ctx.Entity)) return;
+            const auto* cur = w->GetComponent<Components::AnimaCreature>(ctx.Entity);
+            if (!cur) return;
+            Components::AnimaCreature next = *cur;
+            next.PreferSculpted = v;
+            CommitComponent(ctx, *cur, next, "Toggle Anima Sculpted Model", true);
+        });
+        cell->AddChild(std::move(toggle));
+    }
 
     // Activity dropdown
     {

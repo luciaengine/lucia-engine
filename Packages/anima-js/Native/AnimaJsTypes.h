@@ -355,6 +355,7 @@ struct AnimalSettings
     float Roughness = 0.68f;
     float Metallic = 0.0f;
     bool CastsShadows = true;
+    bool PreferSculpted = true;
 
     void Sanitize();
 };

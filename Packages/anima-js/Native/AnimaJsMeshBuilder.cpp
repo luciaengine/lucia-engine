@@ -1,5 +1,6 @@
 #include "AnimaJsMeshBuilder.h"
 
+#include "AnimaJsAssetCache.h"
 #include "AnimaJsCatalog.h"
 #include "AnimaJsMotion.h"
 #include "Assets/ModelAsset.h"
@@ -404,11 +405,314 @@ uint64_t HashAnimaCreature(const Components::AnimaCreature& comp)
     h = HashFloatBits(h, clean.Metallic);
     h = Hashing::HashCombine(h, clean.Playing ? 1ull : 0ull);
     h = Hashing::HashCombine(h, clean.CastsShadows ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, clean.PreferSculpted ? 1ull : 0ull);
     h = Hashing::HashCombine(h, clean.Revision);
+    h = Hashing::HashCombine(h, AnimaJsAssetCache::Get().GetCacheRevision());
     return (h == 0u) ? 1u : h;
 }
 
-AnimaCreatureCpuMesh BuildAnimaCreature(const Components::AnimaCreature& comp)
+namespace
+{
+
+bool IsPartName(std::string_view part, std::string_view target) noexcept
+{
+    if (part.size() < target.size())
+        return false;
+    return part.find(target) != std::string_view::npos;
+}
+
+bool TryBuildFromUpstreamGlb(const Components::AnimaCreature& clean,
+                             const AnimalSettings& settings,
+                             const SpeciesInfo& sp,
+                             const ArchetypeProportions& arch,
+                             const AnimalPoseState& pose,
+                             bool allowNetworkDownload,
+                             AnimaCreatureCpuMesh& out)
+{
+    const AnimaSpeciesAssetQuery query =
+        AnimaJsAssetCache::Get().GetSpeciesAsset(settings.SpeciesIndex,
+                                                 settings.PreferSculpted,
+                                                 allowNetworkDownload);
+    if (query.State != AnimaAssetState::Ready || !query.Asset || query.Asset->Parts.empty())
+        return false;
+
+    const AnimaGlbSpeciesAsset& asset = *query.Asset;
+    const bool isBird = (sp.Kind == AnimalKind::Bird);
+    const bool isFlight = (settings.Activity == AnimalActivity::Flight) ||
+                          (settings.Activity == AnimalActivity::Auto && sp.DefaultActivity == AnimalActivity::Flight);
+    const bool isRestPose = (!settings.Playing && std::fabs(settings.Phase) < 1e-5f);
+
+    bool hasNeckAir = false;
+    bool hasTuckedNeck = false;
+    bool hasTrailing = false;
+    for (const AnimaGlbPart& part : asset.Parts)
+    {
+        if (part.Part == "neckAir") hasNeckAir = true;
+        else if (part.Part == "tuckedNeck") hasTuckedNeck = true;
+        else if (part.Part == "trailing") hasTrailing = true;
+    }
+
+    auto shouldSkipPart = [&](const AnimaGlbPart& part) -> bool {
+        if (part.Part == "veil" && !isFlight)
+            return true;
+        if (isBird)
+        {
+            if (!isFlight)
+            {
+                if (part.Part == "armL" || part.Part == "handL" ||
+                    part.Part == "armR" || part.Part == "handR" ||
+                    part.Part == "trailing" || part.Part == "neckAir" ||
+                    part.Part == "tuckedNeck")
+                    return true;
+            }
+            else
+            {
+                if (part.Part == "mantle")
+                    return true;
+                if ((hasNeckAir || hasTuckedNeck) && part.Part == "neck")
+                    return true;
+                if (hasTrailing && (part.Part == "feet" || part.Part == "tibia" || part.Part == "shank"))
+                    return true;
+            }
+        }
+        return false;
+    };
+
+    const float hipHalfZ = (asset.HipWidth > 0.0f) ? (asset.HipWidth * 0.334f) : 0.008f;
+    auto isPairedBirdLegPart = [&](const AnimaGlbPart& part) -> bool {
+        return isBird && part.Copies == 2u &&
+               (part.Part == "feet" || part.Part == "tibia" ||
+                part.Part == "shank" || part.Part == "trailing");
+    };
+
+    bool anyVertexColors = false;
+    size_t totalVerts = 0u;
+    size_t totalIndices = 0u;
+    float restMinY = 1e30f;
+
+    for (const AnimaGlbPart& part : asset.Parts)
+    {
+        if (shouldSkipPart(part))
+            continue;
+        if (part.HasVertexColors)
+            anyVertexColors = true;
+        const size_t vc = part.Positions.size() / 3u;
+        const size_t emitCopies = isPairedBirdLegPart(part) ? 2u : 1u;
+        totalVerts += vc * emitCopies;
+        totalIndices += part.Indices.size() * emitCopies;
+        for (size_t i = 0u; i < vc; ++i)
+            restMinY = std::min(restMinY, part.Positions[i * 3u + 1u] + part.Pivot[1]);
+    }
+    if (totalVerts == 0u || totalIndices < 3u)
+        return false;
+
+    const float groundOffset = asset.HasFoot ? -asset.Foot
+                             : (restMinY < 1e29f ? -restMinY : 0.0f);
+
+    float minAxisZ = 1e30f, maxAxisZ = -1e30f;
+    float minAxisX = 1e30f, maxAxisX = -1e30f;
+    for (const AnimaGlbPart& part : asset.Parts)
+    {
+        if (shouldSkipPart(part))
+            continue;
+        const size_t vc = part.Positions.size() / 3u;
+        for (size_t i = 0u; i < vc; ++i)
+        {
+            minAxisX = std::min(minAxisX, part.Positions[i * 3u + 0u] + part.Pivot[0]);
+            maxAxisX = std::max(maxAxisX, part.Positions[i * 3u + 0u] + part.Pivot[0]);
+            minAxisZ = std::min(minAxisZ, part.Positions[i * 3u + 2u] + part.Pivot[2]);
+            maxAxisZ = std::max(maxAxisZ, part.Positions[i * 3u + 2u] + part.Pivot[2]);
+        }
+    }
+    const float spanX = std::max(1e-4f, maxAxisX - minAxisX);
+    const float spanZ = std::max(1e-4f, maxAxisZ - minAxisZ);
+    const bool bodyAlongZ = spanZ >= spanX;
+    const float bodySpan = bodyAlongZ ? spanZ : spanX;
+    const float bodyCenterAxis = bodyAlongZ ? 0.5f * (minAxisZ + maxAxisZ) : 0.5f * (minAxisX + maxAxisX);
+
+    auto mesh = std::make_shared<Mesh>();
+    mesh->Name = std::string("AnimaCreature_GLB_") + sp.Key;
+    mesh->Vertices.reserve(totalVerts);
+    mesh->Indices.reserve(totalIndices);
+    if (anyVertexColors)
+        mesh->Color0.reserve(totalVerts * 4u);
+
+    const float wingScale = std::clamp(settings.WingSpread, 0.0f, 1.8f);
+    const float bodyHeaveY = isRestPose ? 0.0f : (pose.BodyHeave * 0.35f);
+    const float gentlePitch = isRestPose ? 0.0f : (pose.BodyPitch * 0.25f);
+    const float gentleBank = isRestPose ? 0.0f : (pose.BodyBank * 0.25f);
+    const float bendAmp = isRestPose ? 0.0f : ((pose.SpineBend + pose.SwimWave * 0.45f) * 0.08f * bodySpan);
+    const bool hasMultiParts = asset.Parts.size() > 1u;
+
+    for (const AnimaGlbPart& part : asset.Parts)
+    {
+        if (shouldSkipPart(part))
+            continue;
+        const size_t vc = part.Positions.size() / 3u;
+        if (vc == 0u || part.Indices.empty())
+            continue;
+
+        const bool isBirdWingPart = isBird && isFlight &&
+                                    (part.Part == "armL" || part.Part == "handL" ||
+                                     part.Part == "armR" || part.Part == "handR");
+        const bool isWing = !isRestPose && hasMultiParts &&
+                            (isBirdWingPart || IsPartName(part.Part, "wing") || IsPartName(part.Part, "elytr"));
+        const bool isHindWing = isWing && IsPartName(part.Part, "hind");
+        const bool isHead = !isRestPose && hasMultiParts && IsPartName(part.Part, "head") &&
+                            (std::fabs(pose.HeadPitch) >= 1e-4f || std::fabs(pose.HeadYaw) >= 1e-4f);
+        const bool isTail = !isRestPose && hasMultiParts && IsPartName(part.Part, "tail") &&
+                            (std::fabs(pose.TailPitch) >= 1e-4f || std::fabs(pose.TailYaw) >= 1e-4f);
+
+        float sideSign = 1.0f;
+        if (part.Part == "armL" || part.Part == "handL" || part.Side == "left" || part.Side == "l" || part.Side == "L")
+            sideSign = -1.0f;
+        else if (part.Part == "armR" || part.Part == "handR" || part.Side == "right" || part.Side == "r" || part.Side == "R")
+            sideSign = 1.0f;
+        else if (part.Pivot[2] < -1e-4f)
+            sideSign = -1.0f;
+
+        const float wingElev = (isHindWing ? pose.HindWingElevation : pose.WingElevation) * wingScale * 0.65f;
+        const float wingPitch = pose.WingPitch * 0.5f;
+
+        const bool pairedLeg = isPairedBirdLegPart(part);
+        const int copyCount = pairedLeg ? 2 : 1;
+
+        for (int copyIdx = 0; copyIdx < copyCount; ++copyIdx)
+        {
+            const uint32_t baseVertex = static_cast<uint32_t>(mesh->Vertices.size());
+            const float zOffset = pairedLeg ? (copyIdx == 0 ? -hipHalfZ : hipHalfZ) : 0.0f;
+            const Vec3 pivot{part.Pivot[0], part.Pivot[1], part.Pivot[2] + zOffset};
+
+            for (size_t i = 0u; i < vc; ++i)
+            {
+                Vec3 p{part.Positions[i * 3u + 0u],
+                       part.Positions[i * 3u + 1u],
+                       part.Positions[i * 3u + 2u]};
+                Vec3 n{0.0f, 1.0f, 0.0f};
+                if (part.Normals.size() == vc * 3u)
+                {
+                    n = {part.Normals[i * 3u + 0u],
+                         part.Normals[i * 3u + 1u],
+                         part.Normals[i * 3u + 2u]};
+                }
+
+                if (isWing)
+                {
+                    if (bodyAlongZ)
+                    {
+                        p = RotateZ(p, -sideSign * wingElev);
+                        n = RotateZ(n, -sideSign * wingElev);
+                        p = RotateX(p, wingPitch);
+                        n = RotateX(n, wingPitch);
+                    }
+                    else
+                    {
+                        p = RotateX(p, -sideSign * wingElev);
+                        n = RotateX(n, -sideSign * wingElev);
+                        p = RotateZ(p, wingPitch);
+                        n = RotateZ(n, wingPitch);
+                    }
+                }
+                else if (isHead)
+                {
+                    p = RotateY(RotateX(p, pose.HeadPitch * 0.35f), pose.HeadYaw * 0.35f);
+                    n = RotateY(RotateX(n, pose.HeadPitch * 0.35f), pose.HeadYaw * 0.35f);
+                }
+                else if (isTail)
+                {
+                    p = RotateY(RotateX(p, pose.TailPitch * 0.35f), pose.TailYaw * 0.35f);
+                    n = RotateY(RotateX(n, pose.TailPitch * 0.35f), pose.TailYaw * 0.35f);
+                }
+
+                p = Add(p, pivot);
+
+                if (!isRestPose && !hasMultiParts)
+                {
+                    const float axisCoord = ((bodyAlongZ ? p.z : p.x) - bodyCenterAxis) / bodySpan;
+                    const float wave = std::sin(axisCoord * kPi * 2.0f) * bendAmp;
+                    if (bodyAlongZ)
+                        p.x += wave;
+                    else
+                        p.z += wave;
+                }
+
+                if (!isRestPose)
+                {
+                    // Subtle whole-body pitch/bank keeping mesh watertight
+                    p = RotateX(p, bodyAlongZ ? gentlePitch : gentleBank);
+                    p = RotateZ(p, bodyAlongZ ? gentleBank : gentlePitch);
+                    n = RotateX(n, bodyAlongZ ? gentlePitch : gentleBank);
+                    n = RotateZ(n, bodyAlongZ ? gentleBank : gentlePitch);
+                }
+
+                p.y += groundOffset + bodyHeaveY;
+                p = Scale(p, settings.Scale);
+
+                const float u = part.HasTexCoords ? part.TexCoords[i * 2u + 0u] : 0.0f;
+                const float v = part.HasTexCoords ? part.TexCoords[i * 2u + 1u] : 0.0f;
+                PushVertex(*mesh, p, n, u, v);
+
+                if (anyVertexColors)
+                {
+                    if (part.HasVertexColors)
+                    {
+                        mesh->Color0.push_back(part.Colors[i * 4u + 0u]);
+                        mesh->Color0.push_back(part.Colors[i * 4u + 1u]);
+                        mesh->Color0.push_back(part.Colors[i * 4u + 2u]);
+                        mesh->Color0.push_back(part.Colors[i * 4u + 3u]);
+                    }
+                    else
+                    {
+                        mesh->Color0.push_back(1.0f);
+                        mesh->Color0.push_back(1.0f);
+                        mesh->Color0.push_back(1.0f);
+                        mesh->Color0.push_back(1.0f);
+                    }
+                }
+            }
+
+            for (uint32_t idx : part.Indices)
+            {
+                if (idx < vc)
+                    mesh->Indices.push_back(baseVertex + idx);
+            }
+        }
+    }
+
+    if (mesh->Vertices.empty() || mesh->Indices.size() < 3u)
+        return false;
+
+    const Mathematics::BoundingBox bounds =
+        Engine::Renderer::ProceduralMeshInstanceService::ComputeBoundingBox(*mesh);
+    mesh->MinBounds[0] = bounds.center.x - bounds.halfExtents.x;
+    mesh->MinBounds[1] = bounds.center.y - bounds.halfExtents.y;
+    mesh->MinBounds[2] = bounds.center.z - bounds.halfExtents.z;
+    mesh->MaxBounds[0] = bounds.center.x + bounds.halfExtents.x;
+    mesh->MaxBounds[1] = bounds.center.y + bounds.halfExtents.y;
+    mesh->MaxBounds[2] = bounds.center.z + bounds.halfExtents.z;
+
+    out.VertexCount = static_cast<uint32_t>(mesh->Vertices.size());
+    out.CpuMesh = std::move(mesh);
+    out.AlbedoTexture = asset.AlbedoTexture;
+    out.LocalBounds = bounds;
+    out.Revision = HashAnimaCreature(clean);
+    out.BaseColor = Mathematics::Vector4(
+        std::clamp(settings.ColorTintR, 0.0f, 2.0f),
+        std::clamp(settings.ColorTintG, 0.0f, 2.0f),
+        std::clamp(settings.ColorTintB, 0.0f, 2.0f),
+        1.0f);
+    out.Roughness = std::clamp(settings.Roughness, 0.04f, 1.0f);
+    out.Metallic = std::clamp(std::max(settings.Metallic, asset.Metallic), 0.0f, 1.0f);
+    out.DoubleSided = asset.DoubleSided || (arch.WingPairs > 0u);
+    out.UsedUpstreamGlb = true;
+    out.IsSculpted = asset.IsSculpted;
+    return true;
+}
+
+} // namespace
+
+AnimaCreatureCpuMesh BuildAnimaCreature(const Components::AnimaCreature& comp,
+                                        bool allowNetworkDownload)
 {
     Components::AnimaCreature clean = comp;
     SanitizeAnimaCreature(clean);
@@ -417,6 +721,10 @@ AnimaCreatureCpuMesh BuildAnimaCreature(const Components::AnimaCreature& comp)
     const SpeciesInfo& sp = GetSpeciesByIndex(settings.SpeciesIndex);
     const ArchetypeProportions arch = GetArchetypeProportions(sp);
     const AnimalPoseState pose = EvaluateAnimaPose(settings);
+
+    AnimaCreatureCpuMesh upstreamOut{};
+    if (TryBuildFromUpstreamGlb(clean, settings, sp, arch, pose, allowNetworkDownload, upstreamOut))
+        return upstreamOut;
 
     const int rings = (settings.DetailLevel == AnimalDetailLevel::Low) ? 6
                     : (settings.DetailLevel == AnimalDetailLevel::High) ? 14 : 10;
@@ -586,6 +894,7 @@ AnimaCreatureCpuMesh BuildAnimaCreature(const Components::AnimaCreature& comp)
     mesh->MaxBounds[2] = bounds.center.z + bounds.halfExtents.z;
 
     AnimaCreatureCpuMesh out{};
+    out.VertexCount = static_cast<uint32_t>(mesh->Vertices.size());
     out.CpuMesh = std::move(mesh);
     out.LocalBounds = bounds;
     out.Revision = HashAnimaCreature(clean);
@@ -598,6 +907,8 @@ AnimaCreatureCpuMesh BuildAnimaCreature(const Components::AnimaCreature& comp)
     out.Roughness = std::clamp(settings.Roughness, 0.04f, 1.0f);
     out.Metallic = std::clamp(std::max(settings.Metallic, arch.Metallic * 0.5f), 0.0f, 1.0f);
     out.DoubleSided = (arch.WingPairs > 0u);
+    out.UsedUpstreamGlb = false;
+    out.IsSculpted = false;
     return out;
 }
 

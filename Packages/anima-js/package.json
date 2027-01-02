@@ -11,7 +11,7 @@
     "commit": "82d0bf20c10919cd3d7af8f607e614a604e2c905",
     "track": "ref"
   },
-  "description": "Procedural wildlife taxonomy, articulated body/limb/wing/tail mesh generation, and gait/flight/swim phase animation covering 329 species across birds, insects, mammals, amphibians, reptiles, fish, molluscs, annelids, cnidarians, crustaceans, and echinoderms for native C++20 and Three.js web exports. Includes MIT-licensed code adapted from animaJS; not affiliated with its upstream authors.",
+  "description": "Wildlife taxonomy, on-demand upstream GLB packs and sculpted textured hero models (fetched from lucia-engine/animaJS), native linear vertex-color and PBR texture rendering, procedural fallback meshes, 329 pre-baked species thumbnails, and gait/flight/swim phase animation for native C++20 and Three.js web exports. Includes MIT-licensed code adapted from animaJS; not affiliated with its upstream authors.",
   "enabledByDefault": true,
   "assets": "Assets",
   "modules": [

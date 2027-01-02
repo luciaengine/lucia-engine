@@ -35,7 +35,8 @@ struct AnimaCreature
 
     bool Playing = true;
     bool CastsShadows = true;
-    uint8_t Padding0[2] = {0u, 0u};
+    bool PreferSculpted = true;
+    uint8_t Padding0 = 0u;
     uint32_t Revision = 1u;
 
     bool operator==(const AnimaCreature&) const = default;
@@ -78,6 +79,7 @@ inline AnimalSettings ToAnimalSettings(const Components::AnimaCreature& comp)
     s.Roughness = comp.Roughness;
     s.Metallic = comp.Metallic;
     s.CastsShadows = comp.CastsShadows;
+    s.PreferSculpted = comp.PreferSculpted;
     s.Sanitize();
     return s;
 }
@@ -107,6 +109,7 @@ inline Components::AnimaCreature MakeAnimaCreature(const AnimalSettings& setting
     comp.Metallic = clean.Metallic;
     comp.Playing = clean.Playing;
     comp.CastsShadows = clean.CastsShadows;
+    comp.PreferSculpted = clean.PreferSculpted;
     comp.Revision = 1u;
     return comp;
 }
