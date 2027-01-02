@@ -2,6 +2,9 @@
 #include "AnimaJsInspector.h"
 #include "AnimaJsMeshBuilder.h"
 
+#include "Components/Hierarchy.h"
+#include "Components/Name.h"
+#include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
@@ -11,12 +14,84 @@
 #include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "InspectorRegistry.h"
 #include "Picking/EditorPickProviders.h"
+#include "Platform/ContextMenu.h"
 #include "PluginAPI/EnginePlugin.h"
+#include "UI/EditorIcons.h"
+#include "UndoRedo/IEditorCommand.h"
+#include "UndoRedo/UndoRedoService.h"
+
+#include <cstring>
+#include <memory>
 
 namespace GameEngine::AnimaJs
 {
 namespace
 {
+
+constexpr uint32_t kCreateAnimaCreatureCommand = 0x51A10006u;
+
+class CreateAnimaCreatureCommand final : public Editor::IEditorCommand
+{
+public:
+    CreateAnimaCreatureCommand(ECS::World* world,
+                               ECS::EntityHandle parent,
+                               Editor::HierarchyCommandContext callbacks)
+        : m_World(world)
+        , m_Parent(parent)
+        , m_SelectEntity(std::move(callbacks.SelectEntity))
+        , m_NotifyEntityCreated(std::move(callbacks.NotifyEntityCreated))
+        , m_NotifyWorldStructureChanged(std::move(callbacks.NotifyWorldStructureChanged))
+    {
+    }
+
+    const char* GetName() const override { return "Create Anima Creature"; }
+
+    void Do() override
+    {
+        if (!m_World)
+            return;
+        m_Created = m_World->CreateEntity();
+        Components::Name name{};
+        std::strncpy(name.value, "Anima Creature", sizeof(name.value) - 1u);
+        m_World->AddComponent<Components::Name>(m_Created, name);
+
+        const Components::Transform xf = Components::Transform::FromTRS(
+            Mathematics::WorldPosition{},
+            Mathematics::Quaternion::Identity(),
+            Mathematics::Vector3{1.0f, 1.0f, 1.0f});
+        m_World->AddComponent<Components::Transform>(m_Created, xf);
+
+        if (m_Parent.IsValid() && m_World->IsValid(m_Parent))
+            m_World->AddComponent<Components::Parent>(m_Created, Components::Parent{m_Parent});
+
+        m_World->AddComponent<Components::AnimaCreature>(m_Created, Components::AnimaCreature{});
+
+        if (m_NotifyEntityCreated)
+            m_NotifyEntityCreated(m_Created);
+        if (m_NotifyWorldStructureChanged)
+            m_NotifyWorldStructureChanged();
+        if (m_SelectEntity)
+            m_SelectEntity(m_Created);
+    }
+
+    void Undo() override
+    {
+        if (!m_World || !m_Created.IsValid() || !m_World->IsValid(m_Created))
+            return;
+        m_World->DestroyEntity(m_Created);
+        m_Created = {};
+        if (m_NotifyWorldStructureChanged)
+            m_NotifyWorldStructureChanged();
+    }
+
+private:
+    ECS::World* m_World = nullptr;
+    ECS::EntityHandle m_Parent{};
+    ECS::EntityHandle m_Created{};
+    std::function<void(ECS::EntityHandle)> m_SelectEntity;
+    std::function<void(ECS::EntityHandle)> m_NotifyEntityCreated;
+    std::function<void()> m_NotifyWorldStructureChanged;
+};
 
 bool ResolvePick(ECS::World& world, ECS::EntityHandle entity,
                  Editor::Picking::SyntheticMeshPick& outPick)
@@ -55,6 +130,32 @@ public:
     {
         InspectorRegistry::Get().RegisterComponentInspector<Components::AnimaCreature>(
             [](const InspectorContext& ctx) { BuildAnimaCreatureInspector(ctx); });
+    }
+
+    void BuildHierarchyContextMenu(ContextMenuBuilder& builder,
+                                   const Editor::HierarchyContextMenuContext& /*context*/) override
+    {
+        builder.AddItem("Create/Anima Creature",
+                        kCreateAnimaCreatureCommand,
+                        MenuItemFlag_None,
+                        -76,
+                        EditorIcons::kSparkles);
+    }
+
+    bool HandleHierarchyCommand(uint32_t commandId,
+                                const Editor::HierarchyCommandContext& context) override
+    {
+        if (commandId != kCreateAnimaCreatureCommand || !context.World)
+            return false;
+
+        const ECS::EntityHandle parent =
+            context.HasTargetEntity ? context.TargetEntity : ECS::EntityHandle{};
+        auto cmd = std::make_unique<CreateAnimaCreatureCommand>(context.World, parent, context);
+        if (context.Undo)
+            context.Undo->Execute(std::move(cmd));
+        else
+            cmd->Do();
+        return true;
     }
 
     bool ContributesSelectionMask() const override { return true; }
