@@ -386,7 +386,7 @@ void VideoPlayerModal::BuildUI()
             m_Player.SetMuted(side != 0);
             m_SplitPlayer.SetMuted(side != 1);
         };
-        auto toggleSidePlayback = [this, &playerForSide, &focusSplitAudio](int side) {
+        auto toggleSidePlayback = [this, playerForSide, focusSplitAudio](int side) {
             Video::VideoPlayer& target = playerForSide(side);
             if (!target.IsLoaded())
                 return;
