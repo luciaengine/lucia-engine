@@ -1,24 +1,50 @@
 <!-- VideoPlayerModal (Apps/Editor/Include/Panels/VideoPlayerModal.h): the video window. The header is the
-     drag handle, the video area shows the frame texture, and the seek bar and the controls row sit
-     below it. The ids are the contract with VideoPlayerModal.cpp. -->
+     drag handle (with optional centered revision thumbnails), the stage shows one or two synced video frames
+     with live annotation overlay, and the seek bar (with marker ticks), optional comment row, and controls
+     row sit below it. -->
 <UIElement class="vpm-backdrop">
   <UIElement id="vpm-window" class="modal-window vpm-window">
     <UIElement id="vpm-header" class="vpm-header">
       <Label id="vpm-title" class="vpm-title vpm-title-action" text="Video" />
       <UIElement class="vpm-title-spacer" />
+      <UIElement id="vpm-revisions" class="vpm-revisions hidden" />
+      <UIElement class="vpm-title-spacer" />
       <Button id="vpm-close" class="vpm-close-btn icon-button xclose-icon" />
     </UIElement>
-    <UIElement id="vpm-video-area" class="vpm-video-area">
-      <Label id="vpm-subtitle" class="vpm-subtitle hidden" text="" />
+    <UIElement id="vpm-stage" class="vpm-stage">
+      <UIElement id="vpm-video-area" class="vpm-video-area">
+        <Label id="vpm-subtitle" class="vpm-subtitle hidden" text="" />
+      </UIElement>
+      <UIElement id="vpm-video-area-b" class="vpm-video-area vpm-video-area-b hidden" />
     </UIElement>
     <UIElement id="vpm-seek-bar" class="vpm-seek-bar">
       <UIElement id="vpm-seek-fill" class="vpm-seek-fill" />
+      <UIElement id="vpm-markers" class="vpm-markers" />
+    </UIElement>
+    <UIElement id="vpm-marker-comment-row" class="vpm-marker-comment-row hidden">
+      <Label id="vpm-marker-comment-time" class="vpm-marker-comment-time" text="0:00" />
+      <TextField id="vpm-marker-comment" class="vpm-marker-comment" tooltip="Marker comment" />
+      <Button id="vpm-marker-comment-save" class="small secondary vpm-review-btn" text="Save" />
+      <Button id="vpm-marker-comment-delete" class="small secondary vpm-review-btn" text="Delete" />
+      <Button id="vpm-marker-comment-close" class="small secondary vpm-review-btn" text="×" />
     </UIElement>
     <UIElement class="vpm-controls">
       <Label id="vpm-time" class="vpm-time-label" text="0:00 / 0:00" />
       <UIElement class="vpm-control-group">
         <Button id="vpm-stop" class="vpm-ctrl-btn icon-button stop-icon" />
         <Button id="vpm-play-pause" class="vpm-ctrl-btn icon-button play-icon" />
+      </UIElement>
+      <UIElement class="vpm-review-group">
+        <Button id="vpm-take-good" class="small secondary vpm-review-btn vpm-good-btn" text="Good" tooltip="Mark this take as good" />
+        <Button id="vpm-take-bad" class="small secondary vpm-review-btn vpm-bad-btn" text="Bad" tooltip="Mark this take as bad" />
+        <Button id="vpm-annotate" class="vpm-ctrl-btn icon-button vpm-annotate-btn" tooltip="Toggle freehand drawing marker on video">
+          <UIElement class="vpm-pen-icon" />
+        </Button>
+        <Button id="vpm-annotate-scope" class="small secondary vpm-review-btn hidden" text="Shot" tooltip="Toggle between shot-wide and frame-by-frame annotations" />
+        <Button id="vpm-annotate-clear" class="small secondary vpm-review-btn hidden" text="Clear" tooltip="Clear annotations for the active shot or current frame" />
+        <Button id="vpm-add-marker" class="small secondary vpm-review-btn" text="Mark" tooltip="Add a marker at the playhead. Press again at a marker to add a comment." />
+        <Button id="vpm-split" class="small secondary vpm-review-btn hidden" text="Split" tooltip="Toggle side-by-side comparison with the next revision" />
+        <Button id="vpm-send-editroom" class="small secondary vpm-review-btn" text="To Editroom" tooltip="Open this clip in Editroom and save annotations/markers sidecar" />
       </UIElement>
       <UIElement class="vpm-controls-right-spacer" />
       <Dropdown id="vpm-subtitle-lang" class="vpm-subtitle-lang hidden" tooltip="Subtitle language" />

@@ -4378,16 +4378,16 @@ void GraphCanvas::RegisterEventHandlers()
         }
         if (self->m_DraggingZoom)
         {
-            const float deltaY = ev.Y - self->m_DragStartY;
+            const float deltaX = ev.X - self->m_DragStartX;
             self->m_DragStartX = ev.X;
             self->m_DragStartY = ev.Y;
-            if (std::abs(deltaY) > 0.0f)
+            if (std::abs(deltaX) > 0.0f)
             {
-                // Match Scene View dolly polarity: drag up zooms in, drag down zooms out.
+                // Horizontal-only Alt+RMB drag: right zooms in, left zooms out.
                 constexpr float kAltZoomSpeed = 0.01f;
                 const float oldZoom = self->m_Zoom;
-                const float newZoom = std::clamp(oldZoom * std::exp(-deltaY * kAltZoomSpeed),
-                                                 kMinZoom, kMaxZoom);
+                const float newZoom = std::clamp(oldZoom * std::exp(deltaX * kAltZoomSpeed),
+                                                 kOverviewZoom, kMaxZoom);
                 if (newZoom != oldZoom)
                 {
                     const float anchorLocalX = self->m_ZoomAnchorScreenX - cx;

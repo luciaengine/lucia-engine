@@ -1,6 +1,9 @@
 <UIElement class="lucai-workspace">
   <UIElement class="lucai-toolbar">
     <UIElement class="lucai-view-group">
+      <Button id="LucAiToggleTasks" class="small secondary icon-button lucai-toolbar-button lucai-view-active" tooltip="Show or hide the task sidebar">
+        <UIElement class="lucai-icon lucai-icon-sidebar-left" />
+      </Button>
       <Button id="LucAiPrivateBoard" class="small secondary lucai-toolbar-button lucai-view-active" text="Private" tooltip="Open your private project board" />
       <Button id="LucAiSharedBoard" class="small secondary lucai-toolbar-button" text="Shared" tooltip="Open the separate board for this collaboration room" />
       <Button id="LucAiGraphView" class="small secondary lucai-toolbar-button lucai-view" text="Graph" tooltip="Show the graph and task sidebar">
@@ -71,6 +74,9 @@
       </Button>
       <Button id="LucAiStop" class="small secondary lucai-toolbar-button lucai-run hidden" text="Stop" tooltip="Stop generation and cancel remaining tasks. Submitted cloud jobs may continue.">
         <UIElement class="lucai-icon lucai-icon-stop" />
+      </Button>
+      <Button id="LucAiToggleInspector" class="small secondary icon-button lucai-toolbar-button lucai-view-active" tooltip="Show or hide the inspector sidebar">
+        <UIElement class="lucai-icon lucai-icon-sidebar-right" />
       </Button>
     </UIElement>
   </UIElement>

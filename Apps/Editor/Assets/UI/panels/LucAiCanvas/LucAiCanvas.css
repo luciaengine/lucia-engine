@@ -157,6 +157,8 @@
 
 .lucai-icon-graph { background-image: url("editor:Icons/node.svg"); }
 .lucai-icon-list { background-image: url("editor:Icons/list.svg"); }
+.lucai-icon-sidebar-left { background-image: url("editor:Icons/layout-left.svg"); }
+.lucai-icon-sidebar-right { background-image: url("editor:Icons/layout-right.svg"); }
 .lucai-icon-prompt { background-image: url("editor:Icons/document.svg"); }
 .lucai-icon-image { background-image: url("editor:Icons/image.svg"); }
 .lucai-icon-generate { background-image: url("editor:Icons/sparkles.svg"); }
@@ -206,10 +208,12 @@
 }
 
 .lucai-sidebar-splitter {
-    width: 4px;
+    width: 6px;
+    margin-left: -3px;
+    margin-right: -3px;
     flex-shrink: 0;
     cursor: col-resize;
-    background-color: var(--ui_color_bg_tabbar);
+    background-color: transparent;
     position: relative;
     pointer-events: auto;
     z-index: 20;
@@ -686,9 +690,9 @@
     flex-grow: 1;
     width: 100%;
     height: 100%;
-    padding: 6px;
-    gap: 5px;
-    border-radius: 4px;
+    padding: calc(6px * var(--length-scale, 1)) calc(8px * var(--length-scale, 1));
+    gap: calc(6px * var(--length-scale, 1));
+    border-radius: calc(6px * var(--length-scale, 1));
     background-color: var(--lucai-preview-background);
     pointer-events: auto;
 }
@@ -697,30 +701,39 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: calc(6px * var(--adaptive-scale, 1));
+    gap: calc(8px * var(--length-scale, 1));
     flex-shrink: 0;
 }
 
 .lucai-audio-play {
-    width: calc(24px * var(--adaptive-scale, 1));
-    min-width: calc(24px * var(--adaptive-scale, 1));
-    height: calc(24px * var(--adaptive-scale, 1));
-    min-height: calc(24px * var(--adaptive-scale, 1));
+    width: calc(22px * var(--length-scale, 1));
+    min-width: calc(22px * var(--length-scale, 1));
+    height: calc(22px * var(--length-scale, 1));
+    min-height: calc(22px * var(--length-scale, 1));
     padding: 0;
-    border-radius: calc(12px * var(--adaptive-scale, 1));
+    border-radius: calc(11px * var(--length-scale, 1));
+    border-width: 0;
+    background-color: transparent;
     pointer-events: auto;
+}
+
+.lucai-audio-play:hover {
+    background-color: var(--lucai-highlight);
 }
 
 .lucai-audio-time {
     color: var(--lucai-muted);
     font-size: calc(11px * var(--adaptive-scale, 1));
+    white-space: nowrap;
     pointer-events: none;
 }
 
 .lucai-audio-waveform-host {
     flex-grow: 1;
-    min-height: 28px;
+    min-height: calc(28px * var(--length-scale, 1));
     width: 100%;
+    border-radius: calc(4px * var(--length-scale, 1));
+    overflow: hidden;
     pointer-events: auto;
 }
 
@@ -1011,7 +1024,7 @@
 }
 
 .lucai-frame-drag:hover {
-    background-color: var(--ui_color_bg_hover);
+    background-color: transparent;
 }
 
 .lucai-frame-drag:active {

@@ -1,4 +1,5 @@
 #include "CanvasWorkflow.h"
+#include "Graph/GraphNode/GraphNodeMetrics.h"
 #include "Mathematics/Vector3.h"
 
 #include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
@@ -402,26 +403,39 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
     }
     float stripLeft = 32.0f;
     float top = 64.0f;
+    auto snapGrid = [](float v) {
+        constexpr float g = GraphNodeMetrics::kGridSizeGraph;
+        return std::round(v / g) * g;
+    };
     if (verticalStrip)
     {
+        FlatMap<std::string, std::vector<std::string>> outgoing;
+        for (const auto& link : graph.Links)
+            outgoing.GetOrInsert(link.SourceNodeId).push_back(link.TargetNodeId);
+        auto isLinked = [&outgoing](const std::string& fromId, const std::string& toId) {
+            const auto* targets = outgoing.Find(fromId);
+            if (!targets)
+                return false;
+            return std::ranges::find(*targets, toId) != targets->end();
+        };
         Mathematics::Vector3 colWidths{};
         for (const auto& group : groups)
             for (size_t col = 0; col < group.Rows.size(); ++col)
                 for (const auto* node : group.Rows[col])
                     colWidths[col] = std::max(colWidths[col], measure(*node).x);
-        const float colGap = 56.0f;
+        const float colGap = 60.0f;
         const float rowGap = 40.0f;
-        const float groupGap = 96.0f;
+        const float groupGap = 100.0f;
         const Mathematics::Vector3 colX{
-            32.0f,
-            32.0f + (colWidths[0] > 0.0f ? colWidths[0] + colGap : 0.0f),
-            32.0f + (colWidths[0] > 0.0f ? colWidths[0] + colGap : 0.0f) +
-                (colWidths[1] > 0.0f ? colWidths[1] + colGap : 0.0f)
+            snapGrid(40.0f),
+            snapGrid(40.0f + (colWidths[0] > 0.0f ? colWidths[0] + colGap : 0.0f)),
+            snapGrid(40.0f + (colWidths[0] > 0.0f ? colWidths[0] + colGap : 0.0f) +
+                     (colWidths[1] > 0.0f ? colWidths[1] + colGap : 0.0f))
         };
         for (auto& group : groups)
         {
-            const float groupTop = top;
-            float maxBottom = top;
+            const float groupTop = snapGrid(top);
+            float maxBottom = groupTop;
             bool anyPlaced = false;
             for (size_t col = 0; col < group.Rows.size(); ++col)
             {
@@ -431,120 +445,114 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
                 });
             }
             // Pair each prompt horizontally with its downstream image/video outputs on the same row.
-            std::vector<std::vector<Graph::Node*>> colNodes = {
-                group.Rows[0], group.Rows[1], group.Rows[2]
-            };
-            std::vector<size_t> cursors{0, 0, 0};
-            auto isLinked = [&graph](const std::string& fromId, const std::string& toId) {
-                for (const auto& link : graph.Links)
-                {
-                    if (link.SourceNodeId == fromId && link.TargetNodeId == toId)
-                        return true;
-                }
-                return false;
-            };
-            std::vector<uint8_t> used1(colNodes[1].size(), 0);
-            std::vector<uint8_t> used2(colNodes[2].size(), 0);
+            const auto& col0 = group.Rows[0];
+            const auto& col1 = group.Rows[1];
+            const auto& col2 = group.Rows[2];
+            size_t cursor1 = 0;
+            size_t cursor2 = 0;
+            std::vector<uint8_t> used1(col1.size(), 0);
+            std::vector<uint8_t> used2(col2.size(), 0);
             float rowY = groupTop;
             auto placeRow = [&](Graph::Node* n0, Graph::Node* n1, Graph::Node* n2) {
                 float rowH = 0.0f;
+                const float y = snapGrid(rowY);
                 if (n0)
                 {
                     n0->PositionX = colX[0];
-                    n0->PositionY = rowY;
+                    n0->PositionY = y;
                     rowH = std::max(rowH, measure(*n0).y);
                     anyPlaced = true;
                 }
                 if (n1)
                 {
                     n1->PositionX = colX[1];
-                    n1->PositionY = rowY;
+                    n1->PositionY = y;
                     rowH = std::max(rowH, measure(*n1).y);
                     anyPlaced = true;
                 }
                 if (n2)
                 {
                     n2->PositionX = colX[2];
-                    n2->PositionY = rowY;
+                    n2->PositionY = y;
                     rowH = std::max(rowH, measure(*n2).y);
                     anyPlaced = true;
                 }
                 if (rowH > 0.0f)
                 {
-                    maxBottom = std::max(maxBottom, rowY + rowH);
-                    rowY += rowH + rowGap;
+                    maxBottom = std::max(maxBottom, y + rowH);
+                    rowY = snapGrid(y + rowH + rowGap);
                 }
             };
-            for (Graph::Node* p : colNodes[0])
+            for (Graph::Node* p : col0)
             {
                 Graph::Node* match1 = nullptr;
-                for (size_t j = 0; j < colNodes[1].size(); ++j)
+                for (size_t j = 0; j < col1.size(); ++j)
                 {
-                    if (!used1[j] && isLinked(p->Id, colNodes[1][j]->Id))
+                    if (!used1[j] && isLinked(p->Id, col1[j]->Id))
                     {
                         used1[j] = 1;
-                        match1 = colNodes[1][j];
+                        match1 = col1[j];
                         break;
                     }
                 }
                 Graph::Node* match2 = nullptr;
-                for (size_t k = 0; k < colNodes[2].size(); ++k)
+                for (size_t k = 0; k < col2.size(); ++k)
                 {
-                    if (!used2[k] && (isLinked(p->Id, colNodes[2][k]->Id) ||
-                                      (match1 && isLinked(match1->Id, colNodes[2][k]->Id))))
+                    if (!used2[k] && (isLinked(p->Id, col2[k]->Id) ||
+                                      (match1 && isLinked(match1->Id, col2[k]->Id))))
                     {
                         used2[k] = 1;
-                        match2 = colNodes[2][k];
+                        match2 = col2[k];
                         break;
                     }
                 }
                 if (!match1)
                 {
-                    while (cursors[1] < colNodes[1].size() && used1[cursors[1]])
-                        ++cursors[1];
-                    if (cursors[1] < colNodes[1].size())
+                    while (cursor1 < col1.size() && used1[cursor1])
+                        ++cursor1;
+                    if (cursor1 < col1.size())
                     {
-                        used1[cursors[1]] = 1;
-                        match1 = colNodes[1][cursors[1]++];
+                        used1[cursor1] = 1;
+                        match1 = col1[cursor1++];
                     }
                 }
                 if (!match2)
                 {
-                    while (cursors[2] < colNodes[2].size() && used2[cursors[2]])
-                        ++cursors[2];
-                    if (cursors[2] < colNodes[2].size())
+                    while (cursor2 < col2.size() && used2[cursor2])
+                        ++cursor2;
+                    if (cursor2 < col2.size())
                     {
-                        used2[cursors[2]] = 1;
-                        match2 = colNodes[2][cursors[2]++];
+                        used2[cursor2] = 1;
+                        match2 = col2[cursor2++];
                     }
                 }
                 placeRow(p, match1, match2);
             }
-            for (size_t j = 0; j < colNodes[1].size(); ++j)
+            for (size_t j = 0; j < col1.size(); ++j)
             {
                 if (used1[j])
                     continue;
-                Graph::Node* n1 = colNodes[1][j];
+                Graph::Node* n1 = col1[j];
                 used1[j] = 1;
                 Graph::Node* match2 = nullptr;
-                for (size_t k = 0; k < colNodes[2].size(); ++k)
+                for (size_t k = 0; k < col2.size(); ++k)
                 {
-                    if (!used2[k] && isLinked(n1->Id, colNodes[2][k]->Id))
+                    if (!used2[k] && isLinked(n1->Id, col2[k]->Id))
                     {
                         used2[k] = 1;
-                        match2 = colNodes[2][k];
+                        match2 = col2[k];
                         break;
                     }
                 }
                 placeRow(nullptr, n1, match2);
             }
-            for (size_t k = 0; k < colNodes[2].size(); ++k)
+            for (size_t k = 0; k < col2.size(); ++k)
             {
                 if (!used2[k])
-                    placeRow(nullptr, nullptr, colNodes[2][k]);
+                    placeRow(nullptr, nullptr, col2[k]);
             }
             if (anyPlaced)
-                top = maxBottom + groupGap;
+                top = snapGrid(maxBottom + groupGap);
         }
         return;
     }
@@ -565,30 +573,30 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
                 heights[row] = std::max(heights[row], size.y);
             }
         }
-        const float start = top;
+        const float start = snapGrid(top);
         float right = stripLeft + static_cast<float>(data.GetFloat("frameWidth:" + group.Id));
-        const float stack = heights[0] + heights[1] + 52.0f;
+        const float stack = heights[0] + heights[1] + 60.0f;
         for (size_t row = 0; row < group.Rows.size(); ++row)
         {
-            float left = stripLeft;
+            float left = snapGrid(stripLeft);
             for (auto* node : group.Rows[row])
             {
-                node->PositionX = left + (!strip && row == 2 ? width + 76.0f : 0.0f);
-                node->PositionY = strip ? top : start + (row == 1 ? heights[0] + 52.0f : 0.0f);
+                node->PositionX = snapGrid(left + (!strip && row == 2 ? width + 80.0f : 0.0f));
+                node->PositionY = snapGrid(strip ? top : start + (row == 1 ? heights[0] + 60.0f : 0.0f));
                 right = std::max(right, left + width);
-                left += strip ? width + 24.0f : 2.0f * width + 152.0f;
+                left = snapGrid(left + (strip ? width + 40.0f : 2.0f * width + 160.0f));
             }
             if (strip && stripHeights[row] > 0)
-                top += stripHeights[row] + 70.0f;
+                top = snapGrid(top + stripHeights[row] + 80.0f);
         }
         if (strip)
         {
-            stripLeft = right + 96.0f;
+            stripLeft = snapGrid(right + 100.0f);
             top = start;
             continue;
         }
         top += std::max(stack, heights[2]);
-        top = std::max(top, start + static_cast<float>(data.GetFloat("frameHeight:" + group.Id))) + 144.0f;
+        top = snapGrid(std::max(top, start + static_cast<float>(data.GetFloat("frameHeight:" + group.Id))) + 140.0f);
     }
 }
 

@@ -875,6 +875,22 @@ void LucAiCanvasPanel::BindLayout()
                         if (!player || !target || LowerCaseExtension(file) != ".mp4")
                             return;
                         SelectTask(id);
+                        if (const auto* node = m_Graph.FindNode(id))
+                        {
+                            std::vector<std::string> revs;
+                            const auto primary = TaskOutput(*node);
+                            if (LowerCaseExtension(primary) == ".mp4")
+                                revs.push_back(PathToUtf8(primary));
+                            for (const auto& take : OutputTakes(*node))
+                            {
+                                const auto p = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(take));
+                                const auto utf8 = PathToUtf8(p);
+                                if (LowerCaseExtension(p) == ".mp4" &&
+                                    std::find(revs.begin(), revs.end(), utf8) == revs.end())
+                                    revs.push_back(utf8);
+                            }
+                            player->SetTakeRevisions(revs);
+                        }
                         player->Preview(PathToUtf8(file), target, playRef.Get(), false, false, subRef.Get(), subtitleLang);
                     });
                 },
@@ -1032,6 +1048,26 @@ void LucAiCanvasPanel::BindLayout()
     };
     bind("LucAiGraphView"_sid, [this] { SelectView(false); });
     bind("LucAiListView"_sid, [this] { SelectView(true); });
+    bind("LucAiToggleTasks"_sid, [this] {
+        auto* listHost = FindById("LucAiListHost"_sid);
+        auto* listResize = FindById("LucAiListResize"_sid);
+        const bool show = listHost && listHost->HasClass("hidden");
+        SetClass(listHost, "hidden", !show);
+        SetClass(listResize, "hidden", !show);
+        SetClass(FindById("LucAiToggleTasks"_sid), "lucai-view-active", show);
+        if (auto* map = m_Minimap.Get())
+            map->MarkDirty(UIElement::VisualDirty);
+    });
+    bind("LucAiToggleInspector"_sid, [this] {
+        auto* details = FindById("LucAiDetails"_sid);
+        auto* detailsResize = FindById("LucAiDetailsResize"_sid);
+        const bool show = details && details->HasClass("hidden");
+        SetClass(details, "hidden", !show);
+        SetClass(detailsResize, "hidden", !show);
+        SetClass(FindById("LucAiToggleInspector"_sid), "lucai-view-active", show);
+        if (auto* map = m_Minimap.Get())
+            map->MarkDirty(UIElement::VisualDirty);
+    });
     if (auto* picker = FindById<Dropdown>("LucAiLayout"_sid).Get())
     {
         picker->SetOptionsFromLabels({"Custom", "Auto", "Strip", "Vertical Strip"});
@@ -1045,11 +1081,19 @@ void LucAiCanvasPanel::BindLayout()
                 });
                 canvas->SetWheelScrollsVertically(value == "Vertical Strip");
                 canvas->ReconcileStateWithModel();
-                if (value == "Vertical Strip")
+                if ((value == "Vertical Strip" || value == "Strip" || value == "Auto") && !m_Graph.Nodes.empty())
                 {
+                    float minX = m_Graph.Nodes.front().PositionX;
+                    float minY = m_Graph.Nodes.front().PositionY;
+                    for (const auto& n : m_Graph.Nodes)
+                    {
+                        minX = std::min(minX, n.PositionX);
+                        minY = std::min(minY, n.PositionY);
+                    }
                     float panX = 0.0f, panY = 0.0f, zoom = 1.0f;
                     canvas->GetPanZoom(panX, panY, zoom);
-                    canvas->SetPanZoom(32.0f, 24.0f, std::max(0.5f, zoom));
+                    const float targetZoom = std::max(0.585f, zoom);
+                    canvas->SetPanZoom(40.0f - minX * targetZoom, 40.0f - minY * targetZoom, targetZoom);
                 }
                 OnGraphChanged();
             });
@@ -3964,6 +4008,22 @@ void LucAiCanvasPanel::PlayPreview(bool fullscreen, bool restart)
     auto* host = FindById("LucAiPreviewImage"_sid);
     if (!player || !host || host->GetChildren().empty() || LowerCaseExtension(m_PreviewPath) != ".mp4")
         return;
+    const std::string selectedId = m_Canvas.Get() ? m_Canvas.Get()->GetSelectedNodeId() : std::string{};
+    if (const auto* node = m_Graph.FindNode(selectedId))
+    {
+        std::vector<std::string> revs;
+        if (LowerCaseExtension(m_PreviewPath) == ".mp4")
+            revs.push_back(PathToUtf8(m_PreviewPath));
+        for (const auto& take : OutputTakes(*node))
+        {
+            const auto p = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(take));
+            const auto utf8 = PathToUtf8(p);
+            if (LowerCaseExtension(p) == ".mp4" &&
+                std::find(revs.begin(), revs.end(), utf8) == revs.end())
+                revs.push_back(utf8);
+        }
+        player->SetTakeRevisions(revs);
+    }
     player->Preview(PathToUtf8(m_PreviewPath), host->GetChildren().front().get(),
                     FindById<Button>("LucAiPlay"_sid).Get(), fullscreen, restart);
 }

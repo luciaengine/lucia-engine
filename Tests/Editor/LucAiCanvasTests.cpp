@@ -9,6 +9,7 @@
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.h"
 #include "Panels/LucAiCanvas/CanvasBoard/OhMyGameBoardBridge.h"
 #include "Panels/ConfirmActionModal.h"
+#include "Panels/VideoPlayerModal.h"
 #include "LoopbackServer.h"
 #include <nlohmann/json.hpp>
 #include "Assets/AssetCreation.h"
@@ -2941,7 +2942,31 @@ TEST(LucAiCanvasTests, SidebarSplitterHasNoBlueAccentHoverRule)
     ASSERT_TRUE(ReadFileTextShared(cssPath, css));
     EXPECT_EQ(css.find(".lucai-sidebar-splitter:hover"), std::string::npos);
     EXPECT_NE(css.find("cursor: col-resize;"), std::string::npos);
-    EXPECT_NE(css.find("background-color: var(--ui_color_bg_tabbar);"), std::string::npos);
+    EXPECT_NE(css.find("background-color: transparent;"), std::string::npos);
+}
+
+TEST(LucAiCanvasTests, VideoReviewDataRoundTripsRatingStrokesAndMarkers)
+{
+    const TestUtils::ScopedTempDir dir(TestUtils::MakeUniqueTempDirectory("lucai-video-review"));
+    const auto videoPath = dir.Path() / "take1.mp4";
+    VideoPlayerModal::ReviewData data;
+    data.Rating = "good";
+    data.ShotStrokes.push_back({{{0.1f, 0.2f}, {0.4f, 0.5f}}});
+    data.FrameStrokes.InsertOrAssign(42, std::vector<VideoPlayerModal::ReviewStroke>{{{{0.25f, 0.75f}, {0.5f, 0.8f}}}});
+    data.Markers.push_back({1.5f, "Check lighting"});
+    ASSERT_TRUE(VideoPlayerModal::SaveReviewData(videoPath, data));
+
+    const auto loaded = VideoPlayerModal::LoadReviewData(videoPath);
+    EXPECT_EQ(loaded.Rating, "good");
+    ASSERT_EQ(loaded.ShotStrokes.size(), 1u);
+    ASSERT_EQ(loaded.ShotStrokes.front().Points.size(), 2u);
+    EXPECT_NEAR(loaded.ShotStrokes.front().Points[1].x, 0.4f, 1e-4f);
+    const auto* frame42 = loaded.FrameStrokes.Find(42);
+    ASSERT_NE(frame42, nullptr);
+    ASSERT_EQ(frame42->size(), 1u);
+    ASSERT_EQ(loaded.Markers.size(), 1u);
+    EXPECT_NEAR(loaded.Markers[0].Time, 1.5f, 1e-4f);
+    EXPECT_EQ(loaded.Markers[0].Comment, "Check lighting");
 }
 
 } // namespace GameEngine::Editor::LucAi

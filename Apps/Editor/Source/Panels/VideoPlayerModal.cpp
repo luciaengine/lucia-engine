@@ -1,38 +1,53 @@
+#include "Panels/LucAiCanvas/BoardLayout.h"
 #include "Panels/VideoPlayerModal.h"
 
+#include "Editor/Assets/EditorAssetActions.h"
+#include "FileSystem/FileSystem.h"
+#include "Input/InputSystem.h"
+#include "Input/KeyCodes.h"
 #include "Mathematics/Interpolation.h"
+#include "MediaWorkspaces/MediaWorkspacePanel.h"
+#include "Platform/Shell.h"
 #include "Platform/SystemMetrics.h"
+#include "Rendering/Core/CommandList.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Text/FontAtlas.h"
+#include "Types/ParseNumber.h"
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
-#include "UI/UIManager.h"
-#include "UI/UIEvents.h"
+#include "UI/Controls/TextField.h"
 #include "UI/StyleProperties.h"
-#include "Rendering/Core/CommandList.h"
-#include "Rendering/Core/RenderGraph/RGFrame.h"
-#include "Rendering/Text/FontAtlas.h"
-#include "Input/KeyCodes.h"
-#include "Platform/Shell.h"
+#include "UI/UIEvents.h"
+#include "UI/UIManager.h"
+#include "UI/UIPrimitive.h"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
-#include <cstring>
 
 namespace GameEngine
 {
 
-namespace {
+namespace
+{
 constexpr int kRetiredTextureFrames = 4;
+constexpr float kReviewFrameRate = 30.0f;
+constexpr float kMarkerSnapSeconds = 0.15f;
 constexpr const char* kVideoPlayerFrameTextureName = "video_player_frame";
+constexpr const char* kVideoPlayerSplitFrameTextureName = "video_player_frame_b";
 constexpr const char* kLayoutAssetPath = "UI/controls/VideoPlayerModal/VideoPlayerModal.uxml";
 constexpr const char* kStyleAssetPath = "UI/controls/VideoPlayerModal/VideoPlayerModal.css";
-// The ids BuildUI looks up. A layout that lacks one does not load.
+// The ids BuildUI requires. A layout that lacks one does not load.
 constexpr std::array<std::string_view, 11> kRequiredIds = {
     "vpm-window",
     "vpm-header",
@@ -53,18 +68,175 @@ Rendering::TextureFormat TextureFormatForVideo(Video::VideoPixelFormat format)
         ? Rendering::TextureFormat::BGRA8_SRGB
         : Rendering::TextureFormat::RGBA8_SRGB;
 }
-}
 
-// Format seconds as "M:SS".
-static std::string FormatTime(float seconds)
+std::string FormatTime(float seconds)
 {
-    if (seconds < 0.0f) seconds = 0.0f;
+    if (seconds < 0.0f)
+        seconds = 0.0f;
     const int total = static_cast<int>(seconds);
     const int m = total / 60;
     const int s = total % 60;
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%d:%02d", m, s);
     return buf;
+}
+
+std::string DisplayFileName(const std::string& path)
+{
+    const auto sep = path.find_last_of("/\\");
+    return (sep == std::string::npos) ? path : path.substr(sep + 1);
+}
+
+class VideoAnnotationOverlay final : public UIElement
+{
+public:
+    void SetSources(const VideoPlayerModal::ReviewData* data, int frameIndex)
+    {
+        m_Data = data;
+        m_FrameIndex = frameIndex;
+        MarkDirty(VisualDirty);
+    }
+
+    void OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx, const ResolvedStyle&,
+                              float x, float y, float w, float h) override
+    {
+        if (!m_Data || w <= 2.0f || h <= 2.0f)
+            return;
+        const float cs = ctx.ContentScale;
+        auto drawStrokes = [&](const std::vector<VideoPlayerModal::ReviewStroke>& strokes,
+                               uint32_t colorArgb, float thickness) {
+            const uint32_t packed = UI::PackFromARGB(colorArgb);
+            for (const auto& stroke : strokes)
+            {
+                if (stroke.Points.size() < 2)
+                    continue;
+                for (size_t i = 1; i < stroke.Points.size(); ++i)
+                {
+                    const auto& a = stroke.Points[i - 1];
+                    const auto& b = stroke.Points[i];
+                    ctx.Emit(UI::MakeLine((x + a.x * w) * cs, (y + a.y * h) * cs,
+                                          (x + b.x * w) * cs, (y + b.y * h) * cs,
+                                          thickness * cs, packed));
+                }
+            }
+        };
+        drawStrokes(m_Data->ShotStrokes, 0xEEFFB84Du, 2.5f);
+        if (const auto* frameStrokes = m_Data->FrameStrokes.Find(m_FrameIndex))
+            drawStrokes(*frameStrokes, 0xEEFF4D5Au, 2.5f);
+    }
+
+private:
+    const VideoPlayerModal::ReviewData* m_Data = nullptr;
+    int m_FrameIndex = 0;
+};
+
+} // namespace
+
+std::filesystem::path VideoPlayerModal::ReviewSidecarPath(const std::filesystem::path& videoPath)
+{
+    if (videoPath.empty())
+        return {};
+    std::filesystem::path out = videoPath;
+    out += ".annotations.json";
+    return out;
+}
+
+VideoPlayerModal::ReviewData VideoPlayerModal::LoadReviewData(const std::filesystem::path& videoPath)
+{
+    ReviewData data;
+    const auto sidecar = ReviewSidecarPath(videoPath);
+    if (sidecar.empty())
+        return data;
+    std::ifstream in(sidecar, std::ios::binary);
+    if (!in.is_open())
+        return data;
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto parsed = nlohmann::json::parse(text, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object())
+        return data;
+    if (parsed.contains("rating") && parsed["rating"].is_string())
+        data.Rating = parsed["rating"].get<std::string>();
+    auto readStrokes = [](const nlohmann::json& arr, std::vector<ReviewStroke>& out) {
+        if (!arr.is_array())
+            return;
+        for (const auto& s : arr)
+        {
+            if (!s.is_array())
+                continue;
+            ReviewStroke stroke;
+            for (const auto& pt : s)
+            {
+                if (pt.is_array() && pt.size() >= 2 && pt[0].is_number() && pt[1].is_number())
+                    stroke.Points.push_back({Math::Clamp01(pt[0].get<float>()),
+                                             Math::Clamp01(pt[1].get<float>())});
+            }
+            if (!stroke.Points.empty())
+                out.push_back(std::move(stroke));
+        }
+    };
+    if (parsed.contains("shot"))
+        readStrokes(parsed["shot"], data.ShotStrokes);
+    if (parsed.contains("frames") && parsed["frames"].is_object())
+    {
+        for (auto it = parsed["frames"].begin(); it != parsed["frames"].end(); ++it)
+        {
+            const auto parsedFrame = ParseInt(it.key());
+            if (!parsedFrame.has_value())
+                continue;
+            const int frameIdx = static_cast<int>(*parsedFrame);
+            std::vector<ReviewStroke> strokes;
+            readStrokes(it.value(), strokes);
+            if (!strokes.empty())
+                data.FrameStrokes.InsertOrAssign(frameIdx, std::move(strokes));
+        }
+    }
+    if (parsed.contains("markers") && parsed["markers"].is_array())
+    {
+        for (const auto& m : parsed["markers"])
+        {
+            if (!m.is_object() || !m.contains("time") || !m["time"].is_number())
+                continue;
+            ReviewMarker marker;
+            marker.Time = std::max(0.0f, m["time"].get<float>());
+            if (m.contains("comment") && m["comment"].is_string())
+                marker.Comment = m["comment"].get<std::string>();
+            data.Markers.push_back(std::move(marker));
+        }
+    }
+    return data;
+}
+
+bool VideoPlayerModal::SaveReviewData(const std::filesystem::path& videoPath, const ReviewData& data)
+{
+    const auto sidecar = ReviewSidecarPath(videoPath);
+    if (sidecar.empty())
+        return false;
+    auto writeStrokes = [](const std::vector<ReviewStroke>& strokes) {
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& stroke : strokes)
+        {
+            nlohmann::json pts = nlohmann::json::array();
+            for (const auto& pt : stroke.Points)
+                pts.push_back({pt.x, pt.y});
+            arr.push_back(std::move(pts));
+        }
+        return arr;
+    };
+    nlohmann::json doc;
+    doc["rating"] = data.Rating;
+    doc["shot"] = writeStrokes(data.ShotStrokes);
+    nlohmann::json frames = nlohmann::json::object();
+    for (const auto& [frameIdx, strokes] : data.FrameStrokes)
+    {
+        if (!strokes.empty())
+            frames[std::to_string(frameIdx)] = writeStrokes(strokes);
+    }
+    doc["frames"] = std::move(frames);
+    nlohmann::json markers = nlohmann::json::array();
+    for (const auto& m : data.Markers)
+        markers.push_back({{"time", m.Time}, {"comment", m.Comment}});
+    doc["markers"] = std::move(markers);
+    return FileSystem::ReplaceFileContents(sidecar, doc.dump(2));
 }
 
 VideoPlayerModal::VideoPlayerModal()
@@ -74,22 +246,17 @@ VideoPlayerModal::VideoPlayerModal()
 
 VideoPlayerModal::~VideoPlayerModal()
 {
-    // The modal lives under its UIManager's root, so it is destroyed either
-    // when that root is replaced (the manager is alive and must drop the frame
-    // texture, or it keeps a registration for a texture destroyed below) or
-    // inside ~UIManager (being destroyed; its texture maps die with it).
     if (m_UIManager && m_UIManager->IsBeingDestroyed())
         m_UIManager = nullptr;
     if (m_Open)
         Close();
     RetireFrameTexture();
+    RetireSplitFrameTexture();
     DrainRetiredTextures(true);
 }
 
 void VideoPlayerModal::BuildUI()
 {
-    // The root uses edge anchoring in CSS because percentage sizing can
-    // collapse when its containing block also derives its size by percentage.
     AddClass("video-player-modal");
     SetOverlayLayer(OverlayLayer::BlockingDialog);
     RequestSubtreeStyleAssetPath(kStyleAssetPath, "editor");
@@ -98,6 +265,15 @@ void VideoPlayerModal::BuildUI()
     {
         if (!m_Open)
             return;
+        if (m_MarkerCommentRow && !m_MarkerCommentRow->HasClass("hidden"))
+        {
+            if (e.Key == Input::kKeyCode_Escape)
+            {
+                CloseMarkerCommentEditor();
+                e.Stop();
+            }
+            return;
+        }
         if (e.Key == Input::kKeyCode_Space)
         {
             TogglePlayback();
@@ -136,6 +312,8 @@ void VideoPlayerModal::BuildUI()
             e.Stop();
         });
 
+        m_RevisionsRow = backdrop->FindById("vpm-revisions"_sid);
+
         UIElement* closeButton = backdrop->FindById("vpm-close"_sid);
         m_CloseBtn = dynamic_cast<Button*>(closeButton);
         closeButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { Close(); });
@@ -145,15 +323,62 @@ void VideoPlayerModal::BuildUI()
     {
         m_VideoArea = backdrop->FindById("vpm-video-area"_sid);
         m_VideoArea->SetId("VideoPlayerVideoArea");
+        m_VideoAreaB = backdrop->FindById("vpm-video-area-b"_sid);
         m_SubtitleLabel = dynamic_cast<Label*>(backdrop->FindById("vpm-subtitle"_sid));
-        // Background-image bound at runtime via UIManager external texture.
         m_VideoArea->Style()
             .Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName))
             .Set(Style::BackgroundSize, BackgroundSizeValue{BackgroundSizeMode::Contain});
-        m_VideoArea->RegisterEventHandler(kEventMouseDown, [this](UIEvent& e)
+        if (m_VideoAreaB)
+        {
+            m_VideoAreaB->Style()
+                .Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerSplitFrameTextureName))
+                .Set(Style::BackgroundSize, BackgroundSizeValue{BackgroundSizeMode::Contain});
+        }
+
+        auto overlay = std::make_unique<VideoAnnotationOverlay>();
+        overlay->Style()
+            .Set(Style::Position, PositionType::Absolute)
+            .Set(Style::PositionLeft, StyleLength::Px(0.0f))
+            .Set(Style::PositionTop, StyleLength::Px(0.0f))
+            .Set(Style::PositionRight, StyleLength::Px(0.0f))
+            .Set(Style::PositionBottom, StyleLength::Px(0.0f))
+            .Set(Style::PointerEvents, false);
+        m_AnnotationOverlay = Editor::LucAi::BoardLayout::Mount(*m_VideoArea, std::move(overlay));
+
+        auto toNorm = [this](float x, float y) -> Mathematics::Vector2 {
+            const float w = std::max(1.0f, m_VideoArea->GetLayoutWidth());
+            const float h = std::max(1.0f, m_VideoArea->GetLayoutHeight());
+            return {Math::Clamp01((x - m_VideoArea->GetLayoutX()) / w),
+                    Math::Clamp01((y - m_VideoArea->GetLayoutY()) / h)};
+        };
+
+        m_VideoArea->RegisterEventHandler(kEventMouseDown, [this, toNorm](UIEvent& e)
         {
             if (!m_Open || e.Button != 0)
                 return;
+
+            if (m_AnnotateMode)
+            {
+                m_DrawingStroke = true;
+                ReviewStroke stroke;
+                stroke.Points.push_back(toNorm(e.X, e.Y));
+                if (m_AnnotateFrameScope)
+                {
+                    const int frameIdx = CurrentFrameIndex();
+                    if (auto* existing = m_Review.FrameStrokes.Find(frameIdx))
+                        existing->push_back(std::move(stroke));
+                    else
+                        m_Review.FrameStrokes.InsertOrAssign(frameIdx, std::vector<ReviewStroke>{std::move(stroke)});
+                }
+                else
+                {
+                    m_Review.ShotStrokes.push_back(std::move(stroke));
+                }
+                SyncAnnotationOverlay();
+                e.Capture(m_VideoArea);
+                e.Stop();
+                return;
+            }
 
             constexpr float kDoubleClickTolerancePx = 8.0f;
             const auto now = std::chrono::steady_clock::now();
@@ -185,9 +410,34 @@ void VideoPlayerModal::BuildUI()
             e.Capture(m_VideoArea);
             e.Stop();
         });
-        m_VideoArea->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e)
+        m_VideoArea->RegisterEventHandler(kEventMouseMove, [this, toNorm](UIEvent& e)
         {
-            if (!m_Open || !m_VideoScrubDown || !m_Player.IsLoaded())
+            if (!m_Open)
+                return;
+            if (m_DrawingStroke)
+            {
+                const auto pt = toNorm(e.X, e.Y);
+                auto appendPt = [&](std::vector<ReviewStroke>& list) {
+                    if (list.empty())
+                        return;
+                    auto& pts = list.back().Points;
+                    if (pts.empty() || std::hypot(pts.back().x - pt.x, pts.back().y - pt.y) > 0.002f)
+                        pts.push_back(pt);
+                };
+                if (m_AnnotateFrameScope)
+                {
+                    if (auto* existing = m_Review.FrameStrokes.Find(CurrentFrameIndex()))
+                        appendPt(*existing);
+                }
+                else
+                {
+                    appendPt(m_Review.ShotStrokes);
+                }
+                SyncAnnotationOverlay();
+                e.Stop();
+                return;
+            }
+            if (!m_VideoScrubDown || !m_Player.IsLoaded())
                 return;
             const float dx = e.X - m_VideoScrubStartX;
             if (!m_VideoScrubDragged && std::abs(dx) < 4.0f)
@@ -197,21 +447,34 @@ void VideoPlayerModal::BuildUI()
                 m_VideoScrubDragged = true;
                 m_LastVideoClickTime = {};
                 if (m_Player.IsPlaying())
+                {
                     m_Player.Pause();
+                    if (m_SplitMode && m_SplitPlayer.IsLoaded())
+                        m_SplitPlayer.Pause();
+                }
             }
             const float duration = std::max(0.0f, m_Player.GetDuration());
             const float areaW = std::max(1.0f, m_VideoArea->GetLayoutWidth());
             if (duration <= 0.0f)
                 return;
             const float target = std::clamp(m_VideoScrubStartTime + (dx / areaW) * duration, 0.0f, duration);
-            m_Player.Seek(target);
+            Seek(target);
             UpdateSubtitleText(target);
             UpdateControlState();
             e.Stop();
         });
         m_VideoArea->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e)
         {
-            if (e.Button != 0 || !m_VideoScrubDown)
+            if (e.Button != 0)
+                return;
+            if (m_DrawingStroke)
+            {
+                m_DrawingStroke = false;
+                PersistReviewState();
+                e.Stop();
+                return;
+            }
+            if (!m_VideoScrubDown)
                 return;
             const bool dragged = m_VideoScrubDragged;
             m_VideoScrubDown = false;
@@ -228,46 +491,52 @@ void VideoPlayerModal::BuildUI()
             if (wheel == 0.0f)
                 return;
             if (m_Player.IsPlaying())
+            {
                 m_Player.Pause();
-            constexpr float kFrameStepSeconds = 1.0f / 30.0f;
+                if (m_SplitMode && m_SplitPlayer.IsLoaded())
+                    m_SplitPlayer.Pause();
+            }
+            constexpr float kFrameStepSeconds = 1.0f / kReviewFrameRate;
             const float duration = std::max(0.0f, m_Player.GetDuration());
             const float step = wheel > 0.0f ? kFrameStepSeconds : -kFrameStepSeconds;
             const float target = std::clamp(m_Player.GetCurrentTime() + step, 0.0f, duration);
-            m_Player.Seek(target);
+            Seek(target);
             UpdateSubtitleText(target);
             UpdateControlState();
             e.Stop();
         });
     }
 
-    // ── Seek bar ─────────────────────────────────────────────────
+    // ── Seek bar + markers ───────────────────────────────────────
     {
         m_SeekBar = backdrop->FindById("vpm-seek-bar"_sid);
         m_SeekFill = backdrop->FindById("vpm-seek-fill"_sid);
+        m_MarkersLayer = backdrop->FindById("vpm-markers"_sid);
 
-        // Click / drag to seek.
         m_SeekBar->RegisterEventHandler(kEventMouseDown, [this](UIEvent& e)
         {
-            if (!m_Player.IsLoaded()) return;
+            if (!m_Player.IsLoaded())
+                return;
             m_SeekDragging = true;
             e.Capture(m_SeekBar);
             const float barW = m_SeekBar->GetLayoutWidth();
             if (barW > 0.0f)
             {
                 const float ratio = Math::Clamp01((e.X - m_SeekBar->GetLayoutX()) / barW);
-                m_Player.Seek(ratio * m_Player.GetDuration());
+                Seek(ratio * m_Player.GetDuration());
             }
             e.Stop();
         });
 
         m_SeekBar->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e)
         {
-            if (!m_SeekDragging) return;
+            if (!m_SeekDragging)
+                return;
             const float barW = m_SeekBar->GetLayoutWidth();
             if (barW > 0.0f)
             {
                 const float ratio = Math::Clamp01((e.X - m_SeekBar->GetLayoutX()) / barW);
-                m_Player.Seek(ratio * m_Player.GetDuration());
+                Seek(ratio * m_Player.GetDuration());
             }
         });
 
@@ -276,6 +545,43 @@ void VideoPlayerModal::BuildUI()
             m_SeekDragging = false;
             (void)e;
         });
+    }
+
+    // ── Marker comment editor row ────────────────────────────────
+    {
+        m_MarkerCommentRow = backdrop->FindById("vpm-marker-comment-row"_sid);
+        m_MarkerCommentTime = dynamic_cast<Label*>(backdrop->FindById("vpm-marker-comment-time"_sid));
+        m_MarkerCommentField = dynamic_cast<TextField*>(backdrop->FindById("vpm-marker-comment"_sid));
+        if (auto* saveBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-marker-comment-save"_sid)))
+        {
+            saveBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                if (m_EditingMarkerIndex >= 0 &&
+                    static_cast<size_t>(m_EditingMarkerIndex) < m_Review.Markers.size() &&
+                    m_MarkerCommentField)
+                {
+                    m_Review.Markers[static_cast<size_t>(m_EditingMarkerIndex)].Comment =
+                        m_MarkerCommentField->GetValue();
+                    PersistReviewState();
+                    RefreshMarkerTicks();
+                }
+                CloseMarkerCommentEditor();
+            });
+        }
+        if (auto* delBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-marker-comment-delete"_sid)))
+        {
+            delBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                if (m_EditingMarkerIndex >= 0 &&
+                    static_cast<size_t>(m_EditingMarkerIndex) < m_Review.Markers.size())
+                {
+                    m_Review.Markers.erase(m_Review.Markers.begin() + m_EditingMarkerIndex);
+                    PersistReviewState();
+                    RefreshMarkerTicks();
+                }
+                CloseMarkerCommentEditor();
+            });
+        }
+        if (auto* closeBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-marker-comment-close"_sid)))
+            closeBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { CloseMarkerCommentEditor(); });
     }
 
     // ── Controls row ─────────────────────────────────────────────
@@ -290,6 +596,62 @@ void VideoPlayerModal::BuildUI()
         UIElement* playPauseButton = backdrop->FindById("vpm-play-pause"_sid);
         m_PlayPause = dynamic_cast<Button*>(playPauseButton);
         playPauseButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { TogglePlayback(); });
+
+        m_GoodBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-take-good"_sid));
+        if (m_GoodBtn)
+        {
+            m_GoodBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                m_Review.Rating = (m_Review.Rating == "good") ? std::string{} : std::string("good");
+                PersistReviewState();
+                RefreshReviewControls();
+            });
+        }
+        m_BadBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-take-bad"_sid));
+        if (m_BadBtn)
+        {
+            m_BadBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                m_Review.Rating = (m_Review.Rating == "bad") ? std::string{} : std::string("bad");
+                PersistReviewState();
+                RefreshReviewControls();
+            });
+        }
+        m_AnnotateBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-annotate"_sid));
+        if (m_AnnotateBtn)
+        {
+            m_AnnotateBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                m_AnnotateMode = !m_AnnotateMode;
+                RefreshReviewControls();
+            });
+        }
+        m_AnnotateScopeBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-annotate-scope"_sid));
+        if (m_AnnotateScopeBtn)
+        {
+            m_AnnotateScopeBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                m_AnnotateFrameScope = !m_AnnotateFrameScope;
+                RefreshReviewControls();
+            });
+        }
+        m_AnnotateClearBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-annotate-clear"_sid));
+        if (m_AnnotateClearBtn)
+        {
+            m_AnnotateClearBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                if (m_AnnotateFrameScope)
+                    m_Review.FrameStrokes.Erase(CurrentFrameIndex());
+                else
+                    m_Review.ShotStrokes.clear();
+                PersistReviewState();
+                SyncAnnotationOverlay();
+            });
+        }
+        m_AddMarkerBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-add-marker"_sid));
+        if (m_AddMarkerBtn)
+            m_AddMarkerBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { HandleMarkerButton(); });
+        m_SplitBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-split"_sid));
+        if (m_SplitBtn)
+            m_SplitBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { SetSplitMode(!m_SplitMode); });
+        m_EditroomBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-send-editroom"_sid));
+        if (m_EditroomBtn)
+            m_EditroomBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { SendToEditroom(); });
 
         m_SubtitleLangDropdown = dynamic_cast<Dropdown*>(backdrop->FindById("vpm-subtitle-lang"_sid));
         if (m_SubtitleLangDropdown)
@@ -307,6 +669,270 @@ void VideoPlayerModal::BuildUI()
     }
 
     AddChild(std::move(backdrop));
+    RefreshReviewControls();
+}
+
+void VideoPlayerModal::SetTakeRevisions(const std::vector<std::string>& paths)
+{
+    m_Revisions = paths;
+    RefreshRevisionStrip();
+    RefreshReviewControls();
+}
+
+int VideoPlayerModal::CurrentFrameIndex() const
+{
+    return std::max(0, static_cast<int>(std::lround(m_Player.GetCurrentTime() * kReviewFrameRate)));
+}
+
+void VideoPlayerModal::LoadReviewState(const std::string& videoPath)
+{
+    m_Review = LoadReviewData(std::filesystem::path(videoPath));
+    m_EditingMarkerIndex = -1;
+    CloseMarkerCommentEditor();
+    RefreshReviewControls();
+    RefreshMarkerTicks();
+    SyncAnnotationOverlay();
+}
+
+void VideoPlayerModal::PersistReviewState()
+{
+    if (!m_VideoPath.empty())
+        (void)SaveReviewData(std::filesystem::path(m_VideoPath), m_Review);
+}
+
+void VideoPlayerModal::SyncAnnotationOverlay()
+{
+    if (auto* overlay = static_cast<VideoAnnotationOverlay*>(m_AnnotationOverlay))
+        overlay->SetSources(&m_Review, CurrentFrameIndex());
+}
+
+void VideoPlayerModal::RefreshReviewControls()
+{
+    auto setActive = [](Button* btn, bool active) {
+        if (!btn)
+            return;
+        if (active)
+            btn->AddClass("active");
+        else
+            btn->RemoveClass("active");
+    };
+    setActive(m_GoodBtn, m_Review.Rating == "good");
+    setActive(m_BadBtn, m_Review.Rating == "bad");
+    setActive(m_AnnotateBtn, m_AnnotateMode);
+    setActive(m_SplitBtn, m_SplitMode);
+    if (m_AnnotateScopeBtn)
+    {
+        m_AnnotateScopeBtn->SetText(m_AnnotateFrameScope ? "Frame" : "Shot");
+        if (m_AnnotateMode)
+            m_AnnotateScopeBtn->RemoveClass("hidden");
+        else
+            m_AnnotateScopeBtn->AddClass("hidden");
+    }
+    if (m_AnnotateClearBtn)
+    {
+        if (m_AnnotateMode)
+            m_AnnotateClearBtn->RemoveClass("hidden");
+        else
+            m_AnnotateClearBtn->AddClass("hidden");
+    }
+    if (m_SplitBtn)
+    {
+        if (m_Revisions.size() >= 2)
+            m_SplitBtn->RemoveClass("hidden");
+        else
+            m_SplitBtn->AddClass("hidden");
+    }
+}
+
+void VideoPlayerModal::RefreshMarkerTicks()
+{
+    if (!m_MarkersLayer)
+        return;
+    m_MarkersLayer->RemoveAllChildren();
+    const float dur = m_Player.GetDuration();
+    if (dur <= 0.0f)
+        return;
+    for (size_t i = 0; i < m_Review.Markers.size(); ++i)
+    {
+        const auto& m = m_Review.Markers[i];
+        const float pct = Math::Clamp01(m.Time / dur) * 100.0f;
+        auto tick = std::make_unique<UIElement>();
+        tick->AddClass("vpm-marker-tick");
+        if (!m.Comment.empty())
+            tick->AddClass("has-comment");
+        tick->Style().Set(Style::PositionLeft, StyleLength::Percent(pct));
+        std::string tip = FormatTime(m.Time);
+        if (!m.Comment.empty())
+            tip += " — " + m.Comment;
+        else
+            tip += " (click to add comment)";
+        tick->SetTooltip(tip);
+        const int idx = static_cast<int>(i);
+        tick->RegisterEventHandler(kEventMouseDown, [this, idx, t = m.Time](UIEvent& e) {
+            if (e.Button != 0)
+                return;
+            Seek(t);
+            OpenMarkerCommentEditor(idx);
+            e.Stop();
+        });
+        Editor::LucAi::BoardLayout::Mount(*m_MarkersLayer, std::move(tick));
+    }
+}
+
+void VideoPlayerModal::HandleMarkerButton()
+{
+    if (!m_Open || !m_Player.IsLoaded())
+        return;
+    const float now = std::max(0.0f, m_Player.GetCurrentTime());
+    for (size_t i = 0; i < m_Review.Markers.size(); ++i)
+    {
+        if (std::abs(m_Review.Markers[i].Time - now) <= kMarkerSnapSeconds)
+        {
+            OpenMarkerCommentEditor(static_cast<int>(i));
+            return;
+        }
+    }
+    m_Review.Markers.push_back({now, {}});
+    PersistReviewState();
+    RefreshMarkerTicks();
+}
+
+void VideoPlayerModal::OpenMarkerCommentEditor(int markerIndex)
+{
+    if (!m_MarkerCommentRow || markerIndex < 0 ||
+        static_cast<size_t>(markerIndex) >= m_Review.Markers.size())
+        return;
+    m_EditingMarkerIndex = markerIndex;
+    const auto& m = m_Review.Markers[static_cast<size_t>(markerIndex)];
+    if (m_MarkerCommentTime)
+        m_MarkerCommentTime->SetText(FormatTime(m.Time));
+    if (m_MarkerCommentField)
+        m_MarkerCommentField->SetValue(m.Comment);
+    m_MarkerCommentRow->RemoveClass("hidden");
+    if (auto* manager = GetOwnerManager(); manager && m_MarkerCommentField)
+        manager->FocusElement(m_MarkerCommentField);
+}
+
+void VideoPlayerModal::CloseMarkerCommentEditor()
+{
+    m_EditingMarkerIndex = -1;
+    if (m_MarkerCommentRow)
+        m_MarkerCommentRow->AddClass("hidden");
+}
+
+void VideoPlayerModal::RefreshRevisionStrip()
+{
+    if (!m_RevisionsRow)
+        return;
+    m_RevisionsRow->RemoveAllChildren();
+    if (m_Revisions.size() < 2)
+    {
+        m_RevisionsRow->AddClass("hidden");
+        return;
+    }
+    m_RevisionsRow->RemoveClass("hidden");
+    for (size_t i = 0; i < m_Revisions.size(); ++i)
+    {
+        const std::string& path = m_Revisions[i];
+        auto btn = std::make_unique<Button>();
+        btn->AddClass("vpm-rev-thumb");
+        if (path == m_VideoPath)
+            btn->AddClass("active");
+        else if (m_SplitMode && path == m_SplitVideoPath)
+            btn->AddClass("active-b");
+        btn->SetTooltip(DisplayFileName(path) + " (Click: switch clip, Shift+Click: right split side)");
+        btn->RegisterEventHandler(kEventAttachedToPanel, [target = btn.get(), file = std::filesystem::path(path)](UIEvent&) {
+            if (const auto& show = Editor::GetEditorAssetActions().ShowThumbnail)
+                show(*target, file, 128);
+        });
+        btn->RegisterEventHandler(kEventMouseDown, [this, path](UIEvent& e) {
+            if (e.Button != 0)
+                return;
+            const bool rightSide = (e.Mods & Input::kModShift) != 0;
+            if (rightSide)
+                SetSplitMode(true);
+            OpenRevision(path, rightSide);
+            e.Stop();
+        });
+        Editor::LucAi::BoardLayout::Mount(*m_RevisionsRow, std::move(btn));
+    }
+}
+
+void VideoPlayerModal::OpenRevision(const std::string& path, bool splitSideB)
+{
+    if (path.empty())
+        return;
+    if (splitSideB)
+    {
+        m_SplitVideoPath = path;
+        m_SplitPlayer.Unload();
+        m_SplitPlayer.Load(path);
+        m_SplitPlayer.SetMuted(true);
+        m_SplitPlayer.SetLoop(m_Player.IsLooping());
+        m_SplitPlayer.Seek(m_Player.GetCurrentTime());
+        if (m_Player.IsPlaying())
+            m_SplitPlayer.Play();
+        else
+            m_SplitPlayer.Pause();
+        RefreshRevisionStrip();
+        return;
+    }
+    const float keepTime = m_Player.GetCurrentTime();
+    const bool keepPlaying = m_Player.IsPlaying();
+    const bool keepFullscreen = m_Fullscreen;
+    Open(path, DisplayFileName(path), m_Player.IsLooping());
+    if (keepTime > 0.0f)
+        Seek(std::min(keepTime, std::max(0.0f, m_Player.GetDuration())));
+    if (!keepPlaying)
+        m_Player.Pause();
+    SetFullscreen(keepFullscreen);
+    RefreshRevisionStrip();
+}
+
+void VideoPlayerModal::SetSplitMode(bool enabled)
+{
+    if (enabled && m_Revisions.size() < 2)
+        enabled = false;
+    m_SplitMode = enabled;
+    if (m_VideoAreaB)
+    {
+        if (enabled)
+            m_VideoAreaB->RemoveClass("hidden");
+        else
+            m_VideoAreaB->AddClass("hidden");
+    }
+    if (enabled)
+    {
+        if (m_SplitVideoPath.empty() || m_SplitVideoPath == m_VideoPath)
+        {
+            for (const auto& rev : m_Revisions)
+            {
+                if (rev != m_VideoPath)
+                {
+                    m_SplitVideoPath = rev;
+                    break;
+                }
+            }
+        }
+        if (!m_SplitVideoPath.empty())
+            OpenRevision(m_SplitVideoPath, true);
+    }
+    else
+    {
+        m_SplitPlayer.Stop();
+        m_SplitPlayer.Unload();
+        ResetSplitFrameTextureBinding();
+    }
+    RefreshReviewControls();
+    RefreshRevisionStrip();
+}
+
+void VideoPlayerModal::SendToEditroom()
+{
+    if (m_VideoPath.empty())
+        return;
+    PersistReviewState();
+    Editor::MediaWorkspacePanel::OpenInEditroom({std::filesystem::path(m_VideoPath)});
 }
 
 void VideoPlayerModal::ReleasePreview()
@@ -358,7 +984,6 @@ void VideoPlayerModal::LoadSubtitles(const std::string& path, const std::string&
     }
     else if (!m_SubtitleLanguage.empty() && (m_SubtitleLanguage == "off" || m_Subtitles.FindByLanguage(m_SubtitleLanguage)))
     {
-        // Keep current choice when valid for the newly loaded video.
     }
     else
     {
@@ -397,30 +1022,25 @@ void VideoPlayerModal::SetSubtitleLanguage(const std::string& language)
     UpdateSubtitleText(m_Player.GetCurrentTime());
 }
 
-void VideoPlayerModal::Seek(float timeSeconds)
-{
-    if (!m_Open || !m_Player.IsLoaded())
-        return;
-    m_Player.Seek(std::max(0.0f, timeSeconds));
-    UpdateControlState();
-}
-
 void VideoPlayerModal::UpdateSubtitleText(float timeSeconds)
 {
-    const std::string_view cue = m_Subtitles.ActiveText(m_SubtitleLanguage, timeSeconds);
-    auto apply = [cue](Label* label) {
+    std::string cue;
+    if (!m_Subtitles.Empty() && m_SubtitleLanguage != "off")
+    {
+        if (const auto* track = m_Subtitles.FindByLanguage(m_SubtitleLanguage))
+            cue = std::string(Editor::LucAi::FindActiveCueText(*track, timeSeconds));
+    }
+    auto apply = [&cue](Label* label) {
         if (!label)
             return;
         if (cue.empty())
         {
-            if (!label->GetText().empty())
-                label->SetText({});
+            label->SetText({});
             label->AddClass("hidden");
         }
         else
         {
-            if (label->GetText() != cue)
-                label->SetText(std::string(cue));
+            label->SetText(cue);
             label->RemoveClass("hidden");
         }
     };
@@ -431,7 +1051,8 @@ void VideoPlayerModal::UpdateSubtitleText(float timeSeconds)
 void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button* play, bool fullscreen, bool restart,
                                Label* inlineSubtitle, const std::string& subtitleLang)
 {
-    if (!m_Inline || m_PreviewImage.Get() != image || path != m_VideoPath)
+    const bool sameLoadedVideo = m_Open && path == m_VideoPath && m_Player.IsLoaded();
+    if (!sameLoadedVideo)
     {
         if (m_Open)
             Close();
@@ -446,42 +1067,57 @@ void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button
         }
         m_Player.SetLoop(false);
         m_Player.Play();
-        m_Open = m_Inline = true;
-        m_PreviewImage = MakeWeakRef(image);
-        m_PreviewPlay = MakeWeakRef(play);
-        m_PreviewSubtitle = MakeWeakRef(inlineSubtitle);
-        m_PreviousPreviewBg = image ? image->Style().Get(Style::BackgroundImage) : std::nullopt;
-        if (image)
-            image->Style().Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName));
+        m_Open = true;
         LoadSubtitles(path, subtitleLang);
+        LoadReviewState(path);
     }
     else
     {
-        if (inlineSubtitle)
-            m_PreviewSubtitle = MakeWeakRef(inlineSubtitle);
         if (!subtitleLang.empty())
             SetSubtitleLanguage(subtitleLang);
         if (restart || m_Player.GetCurrentTime() >= m_Player.GetDuration() - 0.05f)
         {
-            m_Player.Seek(0.0f);
+            Seek(0.0f);
             m_Player.Play();
         }
-        else if (!fullscreen)
+        else if (!fullscreen && m_Inline && m_PreviewImage.Get() == image)
+        {
             TogglePlayback();
+        }
     }
+
     if (fullscreen)
     {
         ReleasePreview();
-        const auto separator = path.find_last_of("/\\");
-        m_Title = path.substr(separator == std::string::npos ? 0 : separator + 1);
+        m_Title = DisplayFileName(path);
         if (m_TitleLabel)
             m_TitleLabel->SetText(m_Title);
         AddClass("visible");
         SetFullscreen(true);
+        RefreshRevisionStrip();
         if (m_UIManager)
             m_UIManager->FocusElement(this);
     }
+    else
+    {
+        m_Inline = true;
+        m_PreviewImage = MakeWeakRef(image);
+        m_PreviewPlay = MakeWeakRef(play);
+        m_PreviewSubtitle = MakeWeakRef(inlineSubtitle);
+        if (!sameLoadedVideo)
+            m_PreviousPreviewBg = image ? image->Style().Get(Style::BackgroundImage) : std::nullopt;
+        if (image)
+            image->Style().Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName));
+    }
     UpdateControlState();
+}
+
+void VideoPlayerModal::Seek(float timeSeconds)
+{
+    m_Player.Seek(timeSeconds);
+    if (m_SplitMode && m_SplitPlayer.IsLoaded())
+        m_SplitPlayer.Seek(timeSeconds);
+    SyncAnnotationOverlay();
 }
 
 void VideoPlayerModal::Open(const std::string& videoPath, const std::string& title, bool loop)
@@ -489,6 +1125,13 @@ void VideoPlayerModal::Open(const std::string& videoPath, const std::string& tit
     if (m_Inline)
         ReleasePreview();
     const bool wasOpen = m_Open;
+    if (m_Open && videoPath == m_VideoPath && m_Player.IsLoaded())
+    {
+        m_Player.SetLoop(loop);
+        AddClass("visible");
+        UpdateControlState();
+        return;
+    }
     if (!wasOpen)
         ResetFrameTextureBinding();
 
@@ -500,29 +1143,24 @@ void VideoPlayerModal::Open(const std::string& videoPath, const std::string& tit
     m_Player.Play();
     m_Open = true;
     LoadSubtitles(videoPath, {});
+    LoadReviewState(videoPath);
     if (!wasOpen)
     {
         PlaceWindow(0.0f, 0.0f);
         SetFullscreen(false);
     }
-    CancelWindowDrag();
-    m_LastVideoClickTime = {};
 
     if (!title.empty())
-    {
         m_Title = title;
-    }
     else
-    {
-        const auto sep = videoPath.find_last_of("/\\");
-        m_Title = (sep == std::string::npos) ? videoPath : videoPath.substr(sep + 1);
-    }
+        m_Title = DisplayFileName(videoPath);
     if (m_TitleLabel)
         m_TitleLabel->SetText(m_Title);
     if (m_SeekFill)
         m_SeekFill->Style().Set(Style::Width, StyleLength::Percent(0.0f));
 
     AddClass("visible");
+    RefreshRevisionStrip();
     if (m_UIManager)
     {
         PostSafeAction([this]()
@@ -540,14 +1178,27 @@ void VideoPlayerModal::Close()
     if (m_Inline)
         ReleasePreview();
     m_Open = false;
+    m_SplitMode = false;
+    m_AnnotateMode = false;
+    m_DrawingStroke = false;
+    CloseMarkerCommentEditor();
     SetFullscreen(false);
     m_Player.Stop();
     m_Player.Unload();
+    m_SplitPlayer.Stop();
+    m_SplitPlayer.Unload();
     m_VideoPath.clear();
+    m_SplitVideoPath.clear();
     m_Title.clear();
     m_Subtitles = {};
     m_SubtitleLanguage.clear();
+    m_Review = {};
     RefreshSubtitleControls();
+    RefreshReviewControls();
+    RefreshRevisionStrip();
+    RefreshMarkerTicks();
+    if (m_VideoAreaB)
+        m_VideoAreaB->AddClass("hidden");
     if (m_SubtitleLabel)
     {
         m_SubtitleLabel->SetText({});
@@ -558,7 +1209,7 @@ void VideoPlayerModal::Close()
         m_TitleLabel->SetText("Video");
 
     ResetFrameTextureBinding();
-
+    ResetSplitFrameTextureBinding();
     RemoveClass("visible");
 
     if (m_OnClose)
@@ -591,6 +1242,7 @@ void VideoPlayerModal::ScrubPreview(const std::string& path, UIElement* image, B
         if (image)
             image->Style().Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName));
         LoadSubtitles(path, subtitleLang);
+        LoadReviewState(path);
     }
     else
     {
@@ -602,7 +1254,7 @@ void VideoPlayerModal::ScrubPreview(const std::string& path, UIElement* image, B
             SetSubtitleLanguage(subtitleLang);
     }
     const float targetTime = Math::Clamp01(ratio) * std::max(0.0f, m_Player.GetDuration());
-    m_Player.Seek(targetTime);
+    Seek(targetTime);
     UpdateSubtitleText(targetTime);
     UpdateControlState();
 }
@@ -637,45 +1289,61 @@ void VideoPlayerModal::Update()
     }
     DrainRetiredTextures();
     m_PendingUploadSlot = kNoPendingUpload;
+    m_PendingSplitUploadSlot = kNoPendingUpload;
 
     if (!m_Open || !m_Player.IsLoaded())
         return;
 
-    // The player paces itself; this tick only samples what is already decoded.
-    if (m_Player.PollNewFrame())
+    auto stageFrame = [&](Video::VideoPlayer& player,
+                          std::array<FrameTextureSlot, kFrameTextureRingSize>& ring,
+                          size_t& cursor, int& texW, int& texH,
+                          Video::VideoPixelFormat& texFormat,
+                          bool isSplit,
+                          size_t& pendingSlot, uint32_t& pendingW,
+                          uint32_t& pendingH, size_t& pendingPitch) {
+        if (!player.PollNewFrame())
+            return;
+        const int w = player.GetWidth();
+        const int h = player.GetHeight();
+        if (w <= 0 || h <= 0)
+            return;
+        const Video::VideoPixelFormat fmt = player.GetFramePixelFormat();
+        if (isSplit)
+            EnsureSplitTexture(w, h, fmt);
+        else
+            EnsureTexture(w, h, fmt);
+        auto& slot = ring[cursor];
+        if (!slot.handle.IsValid() || !slot.staging.IsValid())
+            return;
+        const uint8_t* pixels = player.AcquireFramePointer();
+        if (!pixels)
+            return;
+        const size_t pitch = static_cast<size_t>(w) * 4;
+        m_Device->UpdateBuffer(slot.staging, 0, static_cast<size_t>(h) * pitch, pixels);
+        pendingSlot = cursor;
+        pendingW = static_cast<uint32_t>(w);
+        pendingH = static_cast<uint32_t>(h);
+        pendingPitch = pitch;
+        cursor = (cursor + 1u) % ring.size();
+    };
+
+    stageFrame(m_Player, m_FrameTextures, m_FrameTextureCursor, m_TextureW, m_TextureH,
+               m_TextureFormat, false, m_PendingUploadSlot, m_PendingUploadWidth,
+               m_PendingUploadHeight, m_PendingUploadRowPitch);
+    if (m_SplitMode && m_SplitPlayer.IsLoaded())
     {
-        const int w = m_Player.GetWidth();
-        const int h = m_Player.GetHeight();
-        if (w > 0 && h > 0)
-        {
-            const Video::VideoPixelFormat frameFormat = m_Player.GetFramePixelFormat();
-            EnsureTexture(w, h, frameFormat);
-
-            auto& slot = m_FrameTextures[m_FrameTextureCursor];
-            if (slot.handle.IsValid() && slot.staging.IsValid())
-            {
-                const uint8_t* pixels = m_Player.AcquireFramePointer();
-                if (!pixels)
-                    return;
-
-                const size_t tightRowPitch = static_cast<size_t>(w) * 4;
-
-                // Stage the pixels now; the GPU copy is declared in the
-                // render-graph frame by TickRenderRG so the graph orders it
-                // before the UI samples the texture this frame.
-                m_Device->UpdateBuffer(slot.staging, 0,
-                    static_cast<size_t>(h) * tightRowPitch, pixels);
-
-                m_PendingUploadSlot = m_FrameTextureCursor;
-                m_PendingUploadWidth = static_cast<uint32_t>(w);
-                m_PendingUploadHeight = static_cast<uint32_t>(h);
-                m_PendingUploadRowPitch = tightRowPitch;
-
-                m_FrameTextureCursor = (m_FrameTextureCursor + 1u) % m_FrameTextures.size();
-            }
-        }
+        stageFrame(m_SplitPlayer, m_SplitFrameTextures, m_SplitFrameTextureCursor,
+                   m_SplitTextureW, m_SplitTextureH, m_SplitTextureFormat, true,
+                   m_PendingSplitUploadSlot, m_PendingSplitUploadWidth,
+                   m_PendingSplitUploadHeight, m_PendingSplitUploadRowPitch);
     }
 
+    const int curFrame = CurrentFrameIndex();
+    if (curFrame != m_LastDisplayedFrame)
+    {
+        m_LastDisplayedFrame = curFrame;
+        SyncAnnotationOverlay();
+    }
     UpdateControlState();
 }
 
@@ -684,77 +1352,65 @@ void VideoPlayerModal::TickRenderRG(Rendering::RenderGraph::RGFrame& frame)
     if (!m_UIManager || !m_Device)
         return;
 
-    // The slot whose texture the UI should sample this frame. When a frame was
-    // staged this Update it is that slot; otherwise re-publish the most recent
-    // upload so the UI's sampled-read keeps ordering the (already-copied)
-    // texture even on frames that decoded nothing.
-    size_t publishSlot = m_PendingUploadSlot;
-    if (publishSlot == kNoPendingUpload)
+    auto publishRing = [&](const char* resourceName, const char* passPrefix,
+                           std::array<FrameTextureSlot, kFrameTextureRingSize>& ring,
+                           size_t cursor, Video::VideoPixelFormat texFormat,
+                           size_t pendingSlot, uint32_t pendingW,
+                           uint32_t pendingH, size_t pendingPitch) {
+        size_t publishSlot = pendingSlot;
+        if (publishSlot == kNoPendingUpload)
+        {
+            const size_t mostRecent = (cursor + ring.size() - 1u) % ring.size();
+            if (!ring[mostRecent].uploaded)
+                return;
+            publishSlot = mostRecent;
+        }
+        FrameTextureSlot& slot = ring[publishSlot];
+        if (!slot.handle.IsValid())
+            return;
+        const Rendering::TextureFormat format = TextureFormatForVideo(texFormat);
+        const std::string texName = std::string(passPrefix) + std::to_string(publishSlot);
+        if (pendingSlot != kNoPendingUpload && slot.staging.IsValid())
+        {
+            const Rendering::RenderGraph::RGTexture tex = frame.ImportExternalTexture(
+                texName.c_str(), slot.handle,
+                slot.uploaded ? Rendering::ResourceState::ShaderResource
+                              : Rendering::ResourceState::Undefined,
+                format);
+            const Rendering::RenderGraph::RGBuffer staging =
+                frame.ImportExternalBuffer((texName + ".Staging").c_str(), slot.staging);
+            const Rendering::TextureHandle dstTex = slot.handle;
+            const Rendering::BufferHandle srcBuf = slot.staging;
+            frame.AddPass(
+                passPrefix, Rendering::PassPhase::kOverlay,
+                [&](Rendering::RenderGraph::RGPassBuilder& p) {
+                    p.Read(staging, Rendering::RenderGraph::RGBufferRead::CopySrc);
+                    p.Write(tex, Rendering::RenderGraph::RGTextureWrite::CopyDst);
+                },
+                [dstTex, srcBuf, pendingW, pendingH, pendingPitch](Rendering::RenderGraph::RGContext& ctx) {
+                    ctx.Cmd->CopyBufferToTextureSubresource(srcBuf, dstTex, 0, 0, pendingW, pendingH, 0, pendingPitch);
+                });
+            slot.uploaded = true;
+            m_UIManager->PublishExternalTextureRG(resourceName, frame, tex);
+        }
+        else
+        {
+            const Rendering::RenderGraph::RGTexture tex = frame.ImportExternalTexture(
+                texName.c_str(), slot.handle, Rendering::ResourceState::ShaderResource, format);
+            m_UIManager->PublishExternalTextureRG(resourceName, frame, tex);
+        }
+    };
+
+    publishRing(kVideoPlayerFrameTextureName, "Editor.VideoPlayer.Slot",
+                m_FrameTextures, m_FrameTextureCursor, m_TextureFormat,
+                m_PendingUploadSlot, m_PendingUploadWidth,
+                m_PendingUploadHeight, m_PendingUploadRowPitch);
+    if (m_SplitMode)
     {
-        const size_t mostRecent =
-            (m_FrameTextureCursor + m_FrameTextures.size() - 1u) % m_FrameTextures.size();
-        if (!m_FrameTextures[mostRecent].uploaded)
-            return; // nothing has ever been copied — nothing to show yet
-        publishSlot = mostRecent;
-    }
-
-    FrameTextureSlot& slot = m_FrameTextures[publishSlot];
-    if (!slot.handle.IsValid())
-        return;
-
-    const Rendering::TextureFormat format = TextureFormatForVideo(m_TextureFormat);
-
-    // Declare the staged-frame copy as a graph pass. The graph imports the
-    // texture at its tracked state and inserts the layout transitions; the UI
-    // pass's sampled read of the published texture is the producer->consumer
-    // barrier that orders this copy before the sample (the same mechanism the
-    // scene viewport and thumbnails use).
-    if (m_PendingUploadSlot != kNoPendingUpload && slot.staging.IsValid())
-    {
-        const std::string texName =
-            std::string("Editor.VideoPlayer.Slot") + std::to_string(publishSlot);
-        const Rendering::RenderGraph::RGTexture tex = frame.ImportExternalTexture(
-            texName.c_str(), slot.handle,
-            slot.uploaded ? Rendering::ResourceState::ShaderResource
-                          : Rendering::ResourceState::Undefined,
-            format);
-        const Rendering::RenderGraph::RGBuffer staging =
-            frame.ImportExternalBuffer((texName + ".Staging").c_str(), slot.staging);
-
-        const uint32_t width = m_PendingUploadWidth;
-        const uint32_t height = m_PendingUploadHeight;
-        const size_t rowPitch = m_PendingUploadRowPitch;
-        const Rendering::TextureHandle dstTex = slot.handle;
-        const Rendering::BufferHandle srcBuf = slot.staging;
-
-        // Phase < kUI so the copy is scheduled ahead of the UI pass; the UI's
-        // sampled read of the published texture is the hard dependency edge.
-        frame.AddPass(
-            "VideoPlayer Upload", Rendering::PassPhase::kOverlay,
-            [&](Rendering::RenderGraph::RGPassBuilder& p)
-            {
-                p.Read(staging, Rendering::RenderGraph::RGBufferRead::CopySrc);
-                p.Write(tex, Rendering::RenderGraph::RGTextureWrite::CopyDst);
-            },
-            [dstTex, srcBuf, width, height, rowPitch](Rendering::RenderGraph::RGContext& ctx)
-            {
-                ctx.Cmd->CopyBufferToTextureSubresource(srcBuf, dstTex, 0, 0, width, height,
-                                                        0, rowPitch);
-            });
-
-        slot.uploaded = true;
-        m_UIManager->PublishExternalTextureRG(kVideoPlayerFrameTextureName, frame, tex);
-    }
-    else
-    {
-        // No new frame this tick — import the already-copied texture so the UI
-        // can sample it (the import carries no copy pass; the publish + UI read
-        // still establish the resource and its tracked state).
-        const std::string texName =
-            std::string("Editor.VideoPlayer.Slot") + std::to_string(publishSlot);
-        const Rendering::RenderGraph::RGTexture tex = frame.ImportExternalTexture(
-            texName.c_str(), slot.handle, Rendering::ResourceState::ShaderResource, format);
-        m_UIManager->PublishExternalTextureRG(kVideoPlayerFrameTextureName, frame, tex);
+        publishRing(kVideoPlayerSplitFrameTextureName, "Editor.VideoPlayerB.Slot",
+                    m_SplitFrameTextures, m_SplitFrameTextureCursor, m_SplitTextureFormat,
+                    m_PendingSplitUploadSlot, m_PendingSplitUploadWidth,
+                    m_PendingSplitUploadHeight, m_PendingSplitUploadRowPitch);
     }
 }
 
@@ -766,19 +1422,19 @@ void VideoPlayerModal::TogglePlayback()
     if (m_Player.IsPlaying())
     {
         m_Player.Pause();
+        if (m_SplitMode && m_SplitPlayer.IsLoaded())
+            m_SplitPlayer.Pause();
     }
     else
     {
         const float dur = m_Player.GetDuration();
         if (dur > 0.0f && m_Player.GetCurrentTime() >= dur - 0.05f)
         {
-            Open(m_VideoPath, m_Title, m_Player.IsLooping());
-            return;
+            Seek(0.0f);
         }
-        else
-        {
-            m_Player.Play();
-        }
+        m_Player.Play();
+        if (m_SplitMode && m_SplitPlayer.IsLoaded())
+            m_SplitPlayer.Play();
     }
 
     UpdateControlState();
@@ -790,7 +1446,9 @@ void VideoPlayerModal::StopPlayback()
         return;
 
     m_Player.Pause();
-    m_Player.Seek(0.0f);
+    if (m_SplitMode && m_SplitPlayer.IsLoaded())
+        m_SplitPlayer.Pause();
+    Seek(0.0f);
     UpdateControlState();
 }
 
@@ -857,25 +1515,17 @@ void VideoPlayerModal::SetFullscreen(bool fullscreen)
     if (m_Window)
     {
         if (fullscreen)
-        {
             m_Window->AddClass("fullscreen");
-        }
         else
-        {
             m_Window->RemoveClass("fullscreen");
-        }
         m_Window->MarkDirty(UIElement::LayoutDirty | UIElement::StyleDirty | UIElement::VisualDirty);
     }
     if (m_FullscreenBtn)
     {
         if (fullscreen)
-        {
             m_FullscreenBtn->AddClass("pressed");
-        }
         else
-        {
             m_FullscreenBtn->RemoveClass("pressed");
-        }
         m_FullscreenBtn->SetTooltip(fullscreen ? "Exit fullscreen" : "Fullscreen");
     }
 }
@@ -929,81 +1579,91 @@ void VideoPlayerModal::ResetFrameTextureBinding()
 {
     if (m_UIManager)
         m_UIManager->RemoveExternalTexture(kVideoPlayerFrameTextureName);
-
     RetireFrameTexture();
-
     if (m_VideoArea)
         m_VideoArea->MarkDirty(UIElement::VisualDirty | UIElement::StyleDirty);
 }
 
-void VideoPlayerModal::EnsureTexture(int w, int h, Video::VideoPixelFormat format)
+void VideoPlayerModal::ResetSplitFrameTextureBinding()
 {
-    if (!m_Device) return;
-    if (m_FrameTextures[0].handle.IsValid() && w == m_TextureW && h == m_TextureH && format == m_TextureFormat)
+    if (m_UIManager)
+        m_UIManager->RemoveExternalTexture(kVideoPlayerSplitFrameTextureName);
+    RetireSplitFrameTexture();
+    if (m_VideoAreaB)
+        m_VideoAreaB->MarkDirty(UIElement::VisualDirty | UIElement::StyleDirty);
+}
+
+namespace
+{
+template <typename SlotArray>
+void EnsureFrameRing(Rendering::IDevice* device, UIManager* uiManager, const char* resourceName,
+                     const char* texDebugName, const char* bufDebugName,
+                     int w, int h, Video::VideoPixelFormat format,
+                     SlotArray& ring, size_t& cursor, int& texW, int& texH,
+                     Video::VideoPixelFormat& texFormat, size_t& pendingSlot,
+                     std::function<void()> retireFn)
+{
+    if (!device)
         return;
-
-    if (m_FrameTextures[0].handle.IsValid())
+    if (ring[0].handle.IsValid() && w == texW && h == texH && format == texFormat)
+        return;
+    if (ring[0].handle.IsValid())
     {
-        if (m_UIManager)
-            m_UIManager->RemoveExternalTexture(kVideoPlayerFrameTextureName);
-        RetireFrameTexture();
+        if (uiManager)
+            uiManager->RemoveExternalTexture(resourceName);
+        retireFn();
     }
-
     Rendering::TextureDesc desc{};
-    desc.width       = static_cast<uint32_t>(w);
-    desc.height      = static_cast<uint32_t>(h);
-    desc.depth       = 1;
-    desc.mipLevels   = 1;
+    desc.width = static_cast<uint32_t>(w);
+    desc.height = static_cast<uint32_t>(h);
+    desc.depth = 1;
+    desc.mipLevels = 1;
     desc.arrayLayers = 1;
-    desc.format      = static_cast<uint32_t>(TextureFormatForVideo(format));
-    desc.usage       = static_cast<uint32_t>(
-        Rendering::TextureUsage::ShaderResource | Rendering::TextureUsage::TransferDst);
+    desc.format = static_cast<uint32_t>(TextureFormatForVideo(format));
+    desc.usage = static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource | Rendering::TextureUsage::TransferDst);
     desc.sampleCount = 1;
-    desc.persistent  = true;
-    desc.debugName   = "VideoPlayerModalFrame";
-
-    // Each slot owns its own staging buffer so a slot's pixels are never
-    // overwritten while its copy is still pending in a render-graph frame.
-    const size_t tightRowPitch = static_cast<size_t>(w) * 4;
-    const size_t stagingSize = static_cast<size_t>(h) * tightRowPitch;
-    for (auto& slot : m_FrameTextures)
+    desc.persistent = true;
+    desc.debugName = texDebugName;
+    const size_t stagingSize = static_cast<size_t>(h) * static_cast<size_t>(w) * 4;
+    for (auto& slot : ring)
     {
-        slot.handle = m_Device->CreateTexture(desc);
-        slot.staging = m_Device->CreateUploadBuffer(stagingSize, "VideoPlayerModalUpload");
+        slot.handle = device->CreateTexture(desc);
+        slot.staging = device->CreateUploadBuffer(stagingSize, bufDebugName);
         slot.stagingSize = stagingSize;
         slot.uploaded = false;
     }
-    m_FrameTextureCursor = 0;
-    m_TextureW = w;
-    m_TextureH = h;
-    m_TextureFormat = format;
-    m_PendingUploadSlot = kNoPendingUpload;
-
-    // Persistent RG registration makes the name resolvable for primitive
-    // generation and routes the binding through the per-frame publish map
-    // (TickRenderRG publishes the current frame's texture). A decoded video
-    // frame is authored sRGB in an _SRGB view; stamping it linear would skip
-    // the SDR-UI premultiply and dim the video in HDR output.
-    if (m_UIManager)
-        m_UIManager->SetExternalTextureRG(kVideoPlayerFrameTextureName,
+    cursor = 0;
+    texW = w;
+    texH = h;
+    texFormat = format;
+    pendingSlot = ~size_t{0};
+    if (uiManager)
+    {
+        uiManager->SetExternalTextureRG(resourceName,
             static_cast<uint32_t>(w), static_cast<uint32_t>(h),
             UI::UITextureSpace::SrgbAuthored(), TextureFormatForVideo(format));
+    }
+}
+} // namespace
+
+void VideoPlayerModal::EnsureTexture(int w, int h, Video::VideoPixelFormat format)
+{
+    EnsureFrameRing(m_Device, m_UIManager, kVideoPlayerFrameTextureName,
+                    "VideoPlayerModalFrame", "VideoPlayerModalUpload", w, h, format,
+                    m_FrameTextures, m_FrameTextureCursor, m_TextureW, m_TextureH,
+                    m_TextureFormat, m_PendingUploadSlot, [this] { RetireFrameTexture(); });
+}
+
+void VideoPlayerModal::EnsureSplitTexture(int w, int h, Video::VideoPixelFormat format)
+{
+    EnsureFrameRing(m_Device, m_UIManager, kVideoPlayerSplitFrameTextureName,
+                    "VideoPlayerModalFrameB", "VideoPlayerModalUploadB", w, h, format,
+                    m_SplitFrameTextures, m_SplitFrameTextureCursor, m_SplitTextureW, m_SplitTextureH,
+                    m_SplitTextureFormat, m_PendingSplitUploadSlot, [this] { RetireSplitFrameTexture(); });
 }
 
 void VideoPlayerModal::RetireFrameTexture()
 {
-    bool anyValid = false;
-    for (const auto& slot : m_FrameTextures)
-    {
-        if (slot.handle.IsValid())
-        {
-            anyValid = true;
-            break;
-        }
-    }
-    if (!anyValid)
-        return;
-
     for (auto& slot : m_FrameTextures)
     {
         if (slot.handle.IsValid() || slot.staging.IsValid())
@@ -1014,6 +1674,20 @@ void VideoPlayerModal::RetireFrameTexture()
     m_TextureW = 0;
     m_TextureH = 0;
     m_PendingUploadSlot = kNoPendingUpload;
+}
+
+void VideoPlayerModal::RetireSplitFrameTexture()
+{
+    for (auto& slot : m_SplitFrameTextures)
+    {
+        if (slot.handle.IsValid() || slot.staging.IsValid())
+            m_RetiredTextures.push_back({slot.handle, slot.staging, kRetiredTextureFrames});
+        slot = {};
+    }
+    m_SplitFrameTextureCursor = 0;
+    m_SplitTextureW = 0;
+    m_SplitTextureH = 0;
+    m_PendingSplitUploadSlot = kNoPendingUpload;
 }
 
 void VideoPlayerModal::DrainRetiredTextures(bool force)
@@ -1038,9 +1712,7 @@ void VideoPlayerModal::DrainRetiredTextures(bool force)
     }
 
     if (m_RetiredTextures.empty())
-    {
         m_RetiredTextures.shrink_to_fit();
-    }
 }
 
 void VideoPlayerModal::GetWindowOrigin(float& x, float& y) const
@@ -1054,12 +1726,10 @@ void VideoPlayerModal::PlaceWindow(float x, float y)
     m_WindowOffsetX = x;
     m_WindowOffsetY = y;
     if (!m_Window)
-    {
         return;
-    }
     m_Window->Style()
         .Set(Style::PositionLeft, StyleLength::Px(m_WindowOffsetX))
-        .Set(Style::PositionTop,  StyleLength::Px(m_WindowOffsetY));
+        .Set(Style::PositionTop, StyleLength::Px(m_WindowOffsetY));
     m_Window->MarkDirty(UIElement::LayoutDirty | UIElement::StyleDirty);
 }
 
