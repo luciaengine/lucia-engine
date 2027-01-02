@@ -1,11 +1,36 @@
 /* Inspector and tab icons for Audio2Face. */
 .audio2face-inspector-icon {
     background-image: url("audio2face:Editor/Icons/audio2face.svg");
+    background-image-tint: var(--menu-icon-green);
 }
 .audio2face-tab-icon {
     background-image: url("audio2face:Editor/Icons/audio2face.svg");
     background-size: 16px 16px;
     background-repeat: no-repeat;
     background-position: center;
+    background-image-tint: var(--menu-icon-green);
+}
+.a2f-sec-icon-input {
+    background-image: url("editor:Icons/mic.svg");
+    background-image-tint: var(--menu-icon-green);
+}
+.a2f-sec-icon-emotions {
+    background-image: url("editor:Icons/sparkles.svg");
+    background-image-tint: var(--menu-icon-green);
+}
+.a2f-sec-icon-skin {
+    background-image: url("editor:Icons/person.svg");
+    background-image-tint: var(--menu-icon-green);
+}
+.a2f-sec-icon-eyes {
+    background-image: url("editor:Icons/eye.svg");
+    background-image-tint: var(--menu-icon-green);
+}
+.a2f-sec-icon-solver {
+    background-image: url("editor:Icons/mixer.svg");
+    background-image-tint: var(--menu-icon-green);
+}
+.a2f-sec-icon-readout {
+    background-image: url("editor:Icons/stats.svg");
     background-image-tint: var(--menu-icon-green);
 }

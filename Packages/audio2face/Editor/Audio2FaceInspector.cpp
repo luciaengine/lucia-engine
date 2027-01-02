@@ -83,6 +83,12 @@ Foldout* AddSection(UIElement* parent, std::string_view key, std::string_view ti
     raw->SetTitle(std::string(title));
     raw->AddClass("rp-foldout");
     raw->AddClass("inspector-component-section");
+    if (key == "input_bridge") raw->SetIconClass("a2f-sec-icon-input");
+    else if (key == "emotions") raw->SetIconClass("a2f-sec-icon-emotions");
+    else if (key == "skin") raw->SetIconClass("a2f-sec-icon-skin");
+    else if (key == "eyes_tongue_teeth") raw->SetIconClass("a2f-sec-icon-eyes");
+    else if (key == "solver") raw->SetIconClass("a2f-sec-icon-solver");
+    else if (key == "readout_export") raw->SetIconClass("a2f-sec-icon-readout");
     if (UIElement* titleEl = InspectorDrag::FindChildByClass(raw->GetHeader(), "foldout-title"))
         titleEl->AddClass("inspector-component-section-title");
     raw->SetExpanded(expanded);

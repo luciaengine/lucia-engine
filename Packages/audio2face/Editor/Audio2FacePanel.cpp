@@ -454,6 +454,12 @@ void Audio2FacePanel::RebuildControls()
         fold->SetTitle(title);
         fold->AddClass("rp-foldout");
         fold->AddClass("inspector-component-section");
+        if (k == "input_bridge") fold->SetIconClass("a2f-sec-icon-input");
+        else if (k == "emotions") fold->SetIconClass("a2f-sec-icon-emotions");
+        else if (k == "skin") fold->SetIconClass("a2f-sec-icon-skin");
+        else if (k == "eyes_tongue_teeth") fold->SetIconClass("a2f-sec-icon-eyes");
+        else if (k == "solver") fold->SetIconClass("a2f-sec-icon-solver");
+        else if (k == "readout_export") fold->SetIconClass("a2f-sec-icon-readout");
         if (UIElement* titleEl = InspectorDrag::FindChildByClass(fold->GetHeader(), "foldout-title"))
             titleEl->AddClass("inspector-component-section-title");
         fold->SetExpanded(expanded);
