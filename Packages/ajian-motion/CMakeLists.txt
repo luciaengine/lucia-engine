@@ -1,5 +1,5 @@
-# Ajian Motion package: procedural humanoid locomotion, sparse pose reconstruction,
-# and 51-joint JSON / BVH export (100% clean-room C++20).
+# Ajian Motion package: MIT character-free procedural humanoid studio, Skills65 preset library,
+# sparse 7/13/21-pose reconstruction, editable gestures, and 51-joint JSON / BVH I/O (clean-room C++20).
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     if(NOT TARGET GePkgModule_AjianMotion)
         ge_add_engine_package_module(GePkgModule_AjianMotion
@@ -22,7 +22,7 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
             "${CMAKE_CURRENT_SOURCE_DIR}/Native/AjianMotionBridge.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/Native/AjianGaitController.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/Native/AjianPoseReconstructor.cpp"
-            "${CMAKE_SOURCE_DIR}/Packages/ajian-motion/Native/AjianExport.cpp")
+            "${CMAKE_CURRENT_SOURCE_DIR}/Native/AjianExport.cpp")
     endif()
 
     if(BUILD_TESTING AND NOT TARGET AjianMotionTests)

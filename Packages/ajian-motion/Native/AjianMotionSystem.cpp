@@ -1,6 +1,8 @@
 #include "AjianMotionSystem.h"
 
+#include "AjianExport.h"
 #include "AjianMotionComponent.h"
+#include "AjianPoseReconstructor.h"
 #include "Animation/HumanBone.h"
 #include "Animation/Humanoid/CanonicalHumanoidPose.h"
 #include "Animation/Humanoid/HumanoidImport.h"
@@ -8,7 +10,9 @@
 #include "Animation/Humanoid/HumanoidRig.h"
 #include "Animation/Skeleton/SkeletonData.h"
 #include "Animation/Skeleton/SkeletonProfile.h"
+#include "Assets/AssetManager.h"
 #include "Components/Animation/SkeletonRef.h"
+#include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
@@ -20,8 +24,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -31,6 +37,7 @@ namespace
 {
 
 constexpr float kMaxStepDt = 0.05f;
+constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
 
 struct EntityKey
 {
@@ -63,7 +70,9 @@ struct RuntimeState
 {
     AjianGaitController Gait;
     std::shared_ptr<AjianClipMotionSource> ClipSource;
-    float ClipTimeSeconds = 0.0f;
+    float ElapsedSeconds = 0.0f;
+    std::uint32_t LastSeekNonce = 0u;
+    std::uint32_t LastClipPathRevision = 0u;
     std::uint32_t LastMappedBones = 0u;
     bool SeenThisFrame = false;
 };
@@ -199,23 +208,6 @@ void InitPoseFromSkeletonRest(const Animation::SkeletonData& skel, Animation::An
     }
 }
 
-AjianGaitParams ExtractGaitParams(const Components::AjianMotion& comp)
-{
-    AjianGaitParams p;
-    p.StrideLength = comp.StrideLength;
-    p.CadenceHz = comp.CadenceHz;
-    p.StepHeight = comp.StepHeight;
-    p.ArmSwing = comp.ArmSwing;
-    p.HipBounce = comp.HipBounce;
-    p.HipSway = comp.HipSway;
-    p.TorsoLeanDegrees = comp.TorsoLeanDegrees;
-    p.GestureWeight = comp.GestureWeight;
-    p.GestureSpeed = comp.GestureSpeed;
-    p.TurnRateDegreesPerSec = comp.TurnRateDegreesPerSec;
-    p.Sanitize();
-    return p;
-}
-
 void CollectSubtree(ECS::World& world,
                     ECS::EntityHandle root,
                     Components::ParentRelationIndex& parentIndex,
@@ -230,6 +222,43 @@ void CollectSubtree(ECS::World& world,
         for (ECS::EntityHandle child : children)
             outEntities.push_back(child);
     }
+}
+
+std::filesystem::path ResolveClipFilePath(std::string_view rawPath)
+{
+    const std::filesystem::path p(rawPath);
+    std::error_code ec;
+    if (std::filesystem::exists(p, ec))
+        return p;
+    if (AssetManager* assets = EngineCore::GetInstance().TryGetAssetManager())
+    {
+        const std::filesystem::path root = assets->GetAssetRoot();
+        const std::filesystem::path underRoot = root / p;
+        if (std::filesystem::exists(underRoot, ec))
+            return underRoot;
+        if (root.has_parent_path())
+        {
+            const std::filesystem::path underProject = root.parent_path() / p;
+            if (std::filesystem::exists(underProject, ec))
+                return underProject;
+        }
+    }
+    const std::filesystem::path underAssets = std::filesystem::path("Assets") / p;
+    if (std::filesystem::exists(underAssets, ec))
+        return underAssets;
+    return p;
+}
+
+float WrapOrClampTime(float seconds, float duration, bool looping)
+{
+    if (!std::isfinite(seconds) || duration <= 0.0f)
+        return 0.0f;
+    if (!looping)
+        return std::clamp(seconds, 0.0f, duration);
+    float wrapped = std::fmod(seconds, duration);
+    if (wrapped < 0.0f)
+        wrapped += duration;
+    return wrapped;
 }
 
 } // namespace
@@ -264,8 +293,8 @@ void AjianMotionSystem::Update(ECS::World& world, float32 deltaTime)
             state.SeenThisFrame = false;
     }
 
-    world.Query<ECS::Read<Components::AjianMotion>>().Each(
-        [&](ECS::EntityHandle rootEntity, const Components::AjianMotion& comp)
+    world.Query<ECS::Write<Components::AjianMotion>>().Each(
+        [&](ECS::EntityHandle rootEntity, Components::AjianMotion& comp)
         {
             if (!comp.Enabled || !ECS::Entity(&world, rootEntity).IsEnabled<Components::AjianMotion>())
                 return;
@@ -273,25 +302,91 @@ void AjianMotionSystem::Update(ECS::World& world, float32 deltaTime)
             RuntimeState& state = g_States[EntityKey{worldId, rootEntity.Bits()}];
             state.SeenThisFrame = true;
 
-            const AjianGaitParams params = ExtractGaitParams(comp);
+            // Load imported .json or .bvh clip if path revision changed.
+            if (comp.ClipPathRevision != state.LastClipPathRevision)
+            {
+                state.LastClipPathRevision = comp.ClipPathRevision;
+                const std::string_view clipPath = comp.GetClipPathView();
+                if (!clipPath.empty())
+                {
+                    AjianMotionClip loaded;
+                    if (LoadAjianClipFromFile(ResolveClipFilePath(clipPath), loaded))
+                    {
+                        loaded.Looping = comp.Looping;
+                        state.ClipSource = std::make_shared<AjianClipMotionSource>(std::move(loaded));
+                        state.ElapsedSeconds = 0.0f;
+                    }
+                }
+                else
+                {
+                    state.ClipSource.reset();
+                }
+            }
+
+            const AjianGaitParams params = ExtractGaitParamsFromComponent(comp);
+            const AjianSkillPreset* activeSkill =
+                comp.UseSkillPreset ? FindAjianSkillByIndex(comp.SkillPresetIndex) : nullptr;
             const auto mode = static_cast<AjianGaitMode>(
                 std::clamp(static_cast<int>(comp.Mode), 0, static_cast<int>(AjianGaitMode::Turn)));
-            const float speed = std::isfinite(comp.PlaybackSpeed) ? std::clamp(comp.PlaybackSpeed, 0.0f, 5.0f) : 1.0f;
 
+            float activeDuration = std::isfinite(comp.DurationSeconds) && comp.DurationSeconds >= 0.25f
+                                       ? comp.DurationSeconds
+                                       : 4.0f;
+            if (comp.UseClipPlayback && state.ClipSource && state.ClipSource->GetDurationSeconds() > 0.0f)
+                activeDuration = state.ClipSource->GetDurationSeconds();
+            else if (activeSkill)
+                activeDuration = activeSkill->DurationSeconds;
+
+            if (comp.SeekRequestNonce != state.LastSeekNonce)
+            {
+                state.LastSeekNonce = comp.SeekRequestNonce;
+                const float req = std::isfinite(comp.RequestedSeekSeconds) ? comp.RequestedSeekSeconds : 0.0f;
+                state.ElapsedSeconds = std::clamp(req, 0.0f, activeDuration);
+                state.Gait.SetGestureTimeSeconds(state.ElapsedSeconds);
+                state.Gait.SetPhaseRadians(state.ElapsedSeconds * kTwoPi * params.CadenceHz);
+            }
+
+            const float speed = std::isfinite(comp.PlaybackSpeed) ? std::clamp(comp.PlaybackSpeed, 0.0f, 5.0f) : 1.0f;
             if (comp.Playing && dt > 0.0f)
             {
                 const float scaledDt = dt * speed;
-                if (comp.UseClipPlayback && state.ClipSource)
-                    state.ClipTimeSeconds += scaledDt;
-                else
+                const float prevElapsed = state.ElapsedSeconds;
+                state.ElapsedSeconds = WrapOrClampTime(prevElapsed + scaledDt, activeDuration, comp.Looping);
+                if (comp.Looping || state.ElapsedSeconds > prevElapsed)
                     state.Gait.Advance(scaledDt, mode, params);
+            }
+            else
+            {
+                state.ElapsedSeconds = WrapOrClampTime(state.ElapsedSeconds, activeDuration, comp.Looping);
             }
 
             Animation::CanonicalHumanoidPose canonicalPose;
-            if (comp.UseClipPlayback && state.ClipSource)
-                state.ClipSource->Sample(state.ClipTimeSeconds, canonicalPose);
+            if (comp.SparseReconstructionMode)
+            {
+                EvaluateComponentPose(comp, state.ElapsedSeconds, canonicalPose);
+            }
+            else if (comp.UseClipPlayback && state.ClipSource)
+            {
+                state.ClipSource->Sample(state.ElapsedSeconds, canonicalPose);
+                if (params.Gesture != AjianGestureKind::None && params.GestureWeight > 1e-4f)
+                {
+                    ApplyEditableGestureOverlay(canonicalPose, params.Gesture, state.ElapsedSeconds,
+                                                params.GestureWeight, params.GestureSpeed);
+                    canonicalPose.Sanitize();
+                }
+            }
+            else if (activeSkill)
+            {
+                EvaluateSkillPreset(*activeSkill, params, state.ElapsedSeconds, canonicalPose);
+            }
             else
+            {
                 state.Gait.EvaluateCurrent(mode, params, canonicalPose);
+            }
+
+            comp.ElapsedSeconds = state.ElapsedSeconds;
+            comp.DurationSeconds = activeDuration;
+            comp.ActivePhaseRadians = state.Gait.GetPhaseRadians();
 
             CollectSubtree(world, rootEntity, m_ParentIndex, m_Subtree);
             for (ECS::EntityHandle entity : m_Subtree)
@@ -311,6 +406,7 @@ void AjianMotionSystem::Update(ECS::World& world, float32 deltaTime)
                 const Animation::HumanoidSkeletonBinding& binding =
                     ResolveCachedBinding(sref->skeletonId, *skel, stamp);
                 state.LastMappedBones = binding.MappedBoneCount;
+                comp.MappedBoneCount = state.LastMappedBones;
 
                 InitPoseFromSkeletonRest(*skel, m_Pose);
                 // Keep Hips local rest X/Z and apply procedural bounce offset cleanly relative to rest height.
@@ -351,7 +447,7 @@ void AjianMotionSystem::SetEntityClip(std::uint64_t worldId, ECS::EntityHandle e
     std::lock_guard<std::mutex> lock(g_StateMutex);
     RuntimeState& state = g_States[EntityKey{worldId, entity.Bits()}];
     state.ClipSource = std::make_shared<AjianClipMotionSource>(std::move(clip));
-    state.ClipTimeSeconds = 0.0f;
+    state.ElapsedSeconds = 0.0f;
 }
 
 void AjianMotionSystem::ClearEntityClip(std::uint64_t worldId, ECS::EntityHandle entity)
@@ -361,7 +457,7 @@ void AjianMotionSystem::ClearEntityClip(std::uint64_t worldId, ECS::EntityHandle
     if (it != g_States.end())
     {
         it->second.ClipSource.reset();
-        it->second.ClipTimeSeconds = 0.0f;
+        it->second.ElapsedSeconds = 0.0f;
     }
 }
 
@@ -376,7 +472,7 @@ bool AjianMotionSystem::GetRuntimeReadout(std::uint64_t worldId,
     if (it == g_States.end())
         return false;
     outPhaseRadians = it->second.Gait.GetPhaseRadians();
-    outGestureTimeSeconds = it->second.Gait.GetGestureTimeSeconds();
+    outGestureTimeSeconds = it->second.ElapsedSeconds;
     outMappedBones = it->second.LastMappedBones;
     return true;
 }

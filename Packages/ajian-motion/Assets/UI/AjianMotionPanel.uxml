@@ -2,16 +2,23 @@
   <UIElement class="ajian-header">
     <Label id="AjianTitle" class="ajian-title" text="Ajian Motion" />
     <UIElement class="ajian-header-actions">
-      <Button id="AjianSpawnButton" class="small primary ajian-action-btn" text="Spawn Demo Rig" tooltip="Spawn a live procedural humanoid rig driven by Ajian Motion" />
-      <Button id="AjianClearButton" class="small secondary ajian-action-btn" text="Clear" tooltip="Remove the last spawned Ajian Motion demo rig" />
+      <Button id="AjianSpawnButton" class="small secondary ajian-action-btn" text="Spawn Demo Rig" tooltip="Spawn a live procedural humanoid rig driven by Ajian Motion" />
+      <Button id="AjianClearButton" class="small secondary ajian-action-btn" text="Clear" tooltip="Remove the active Ajian Motion demo rig" />
     </UIElement>
   </UIElement>
-  <Label id="AjianSubtitle" class="ajian-subtitle" text="Procedural locomotion, gesture overlay, sparse pose reconstruction, and 51-joint JSON / BVH export." />
+  <CollapsibleInfoCard id="AjianInfoCard" text="Clean-room MIT character-free studio: 35 procedural Skills65 motions, stride steering, sparse 7/13/21-pose reconstruction, editable gesture overlays, and 51-joint JSON / BVH import and export. Non-commercial external character packs are not bundled." />
   <Label id="AjianStatusLabel" class="ajian-status" text="Spawn a demo rig or select an entity with AjianMotion to tune live locomotion." />
   <UIElement class="ajian-toolbar-row">
-    <Button id="AjianPlayPauseButton" class="small secondary ajian-action-btn" text="Pause" tooltip="Toggle playback on the active entity" />
-    <Button id="AjianExportBvhButton" class="small secondary ajian-action-btn" text="Export BVH" tooltip="Write a looping BVH clip to Assets/Exports/AjianMotion" />
-    <Button id="AjianExportJsonButton" class="small secondary ajian-action-btn" text="Export 51-Joint JSON" tooltip="Write a 51-joint JSON clip to Assets/Exports/AjianMotion" />
+    <Button id="AjianRestartButton" class="small secondary ajian-action-btn" text="Restart" tooltip="Seek playback back to 0.00 s" />
+    <Button id="AjianPrevFrameButton" class="small secondary ajian-action-btn" text="Prev" tooltip="Step backward one frame" />
+    <Button id="AjianPlayPauseButton" class="small secondary ajian-action-btn" text="Pause" tooltip="Play or pause motion evaluation" />
+    <Button id="AjianNextFrameButton" class="small secondary ajian-action-btn" text="Next" tooltip="Step forward one frame" />
+    <Button id="AjianLoopButton" class="small secondary ajian-action-btn" text="Loop: On" tooltip="Toggle looping playback" />
+    <Label id="AjianClockLabel" class="ajian-clock" text="0.00 / 4.00 s" />
+  </UIElement>
+  <UIElement class="ajian-library-bar">
+    <SearchFieldWithFilter id="AjianLibrarySearch" class="panel-search-bar ajian-search-field" fieldid="AjianLibrarySearchInput" placeholder="Search 35 motions and skills" />
+    <Label id="AjianLibraryCount" class="ajian-meta" text="35 motions" />
   </UIElement>
   <UIElement class="ajian-scroll-host">
     <ScrollView id="AjianScroll" class="inspector-scrollview">

@@ -13,16 +13,23 @@
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
+#include "Platform/Clipboard.h"
 #include "Types/FormatNumber.h"
+#include "Types/StringUtils.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/CollapsibleInfoCard.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/SearchFieldWithFilter.h"
+#include "UI/Controls/TextField.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -38,6 +45,24 @@ namespace
 using Comp = Components::AjianMotion;
 using History = Editor::UndoRedoService;
 using Snapshot = History::SnapshotTarget::Snapshot;
+
+constexpr std::array<float, 5> kSpeedPresets = {0.25f, 0.5f, 0.75f, 1.0f, 1.5f};
+
+int NearestSpeedPresetIndex(float speed)
+{
+    int bestIdx = 3;
+    float bestDist = 1e9f;
+    for (int i = 0; i < static_cast<int>(kSpeedPresets.size()); ++i)
+    {
+        const float d = std::abs(speed - kSpeedPresets[static_cast<std::size_t>(i)]);
+        if (d < bestDist)
+        {
+            bestDist = d;
+            bestIdx = i;
+        }
+    }
+    return bestIdx;
+}
 
 bool& SectionExpandedState(std::string_view key, bool expandedByDefault)
 {
@@ -225,36 +250,98 @@ void AddFloatSlider(UIElement* parent,
     InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, defaultVal);
 }
 
+std::string FormatMotionCardText(const Comp& comp)
+{
+    std::string note;
+    if (comp.SparseReconstructionMode)
+    {
+        note = "Sparse Pose Reconstruction (" + std::to_string(static_cast<int>(comp.SparsePoseCount)) +
+               " input poses): analytical full-body IK from live Head/Hands/Feet targets.";
+    }
+    else if (comp.UseClipPlayback && !comp.GetClipPathView().empty())
+    {
+        note = "Imported Motion: " + std::string(comp.GetClipPathView()) + ".";
+    }
+    else if (comp.UseSkillPreset)
+    {
+        if (const AjianSkillPreset* p = FindAjianSkillByIndex(comp.SkillPresetIndex))
+            note = std::string(p->Title) + " (" + p->Id + "): " + p->Caption + " — " + p->Note;
+    }
+    else
+    {
+        const auto mode = static_cast<AjianGaitMode>(
+            std::clamp(static_cast<int>(comp.Mode), 0, static_cast<int>(AjianGaitMode::Turn)));
+        note = std::string("Procedural Gait (") + AjianGaitModeToString(mode) + ", " +
+               AjianTravelDirectionToString(static_cast<AjianTravelDirection>(comp.TravelDirection)) + ").";
+    }
+    return note + " Clean-room MIT character-free runtime; non-commercial character packs are not bundled.";
+}
+
+std::filesystem::path ResolveImportFilePath(std::string_view rawPath)
+{
+    const std::string_view trimmed = TrimWhitespaceView(rawPath);
+    const std::filesystem::path p(trimmed);
+    std::error_code ec;
+    if (std::filesystem::exists(p, ec))
+        return p;
+    const std::filesystem::path assetRoot = EngineCore::GetInstance().GetAssetManager().GetAssetRoot();
+    const std::filesystem::path underAssets = assetRoot / p;
+    if (std::filesystem::exists(underAssets, ec))
+        return underAssets;
+    if (assetRoot.has_parent_path())
+    {
+        const std::filesystem::path underProj = assetRoot.parent_path() / p;
+        if (std::filesystem::exists(underProj, ec))
+            return underProj;
+    }
+    return underAssets;
+}
+
 std::string WriteExportFile(const Comp& comp, bool asJson)
 {
-    AjianGaitParams params;
-    params.StrideLength = comp.StrideLength;
-    params.CadenceHz = comp.CadenceHz;
-    params.StepHeight = comp.StepHeight;
-    params.ArmSwing = comp.ArmSwing;
-    params.HipBounce = comp.HipBounce;
-    params.HipSway = comp.HipSway;
-    params.TorsoLeanDegrees = comp.TorsoLeanDegrees;
-    params.GestureWeight = comp.GestureWeight;
-    params.GestureSpeed = comp.GestureSpeed;
-    params.TurnRateDegreesPerSec = comp.TurnRateDegreesPerSec;
+    const AjianGaitParams params = ExtractGaitParamsFromComponent(comp);
+    std::string stem;
+    AjianMotionClip clip;
+    if (comp.SparseReconstructionMode)
+    {
+        stem = "ajian_sparse_" + std::to_string(static_cast<int>(comp.SparsePoseCount));
+        clip.Name = stem;
+        clip.Looping = comp.Looping;
+        const float duration = std::clamp(comp.DurationSeconds, 0.25f, 15.0f);
+        const float fps = std::clamp(comp.ExportFps, 12.0f, 120.0f);
+        const int frames = std::max(2, static_cast<int>(std::round(duration * fps)) + 1);
+        const float dt = duration / static_cast<float>(frames - 1);
+        clip.Frames.reserve(static_cast<std::size_t>(frames));
+        for (int i = 0; i < frames; ++i)
+        {
+            AjianMotionFrame f;
+            f.TimeSeconds = static_cast<float>(i) * dt;
+            EvaluateComponentPose(comp, f.TimeSeconds, f.Pose);
+            clip.Frames.push_back(std::move(f));
+        }
+    }
+    else if (comp.UseSkillPreset && FindAjianSkillByIndex(comp.SkillPresetIndex))
+    {
+        const AjianSkillPreset* preset = FindAjianSkillByIndex(comp.SkillPresetIndex);
+        stem = "ajian_" + ReplaceAll(std::string(preset->Id), "/", "_");
+        clip = BuildClipFromSkill(*preset, params, comp.ExportFps);
+    }
+    else
+    {
+        const auto mode = static_cast<AjianGaitMode>(
+            std::clamp(static_cast<int>(comp.Mode), 0, static_cast<int>(AjianGaitMode::Turn)));
+        stem = std::string("ajian_") + AjianGaitModeToString(mode);
+        clip = BuildClipFromGait(mode, params, std::clamp(comp.DurationSeconds, 0.5f, 15.0f),
+                                 comp.ExportFps, stem);
+    }
 
-    const auto mode = static_cast<AjianGaitMode>(static_cast<int>(comp.Mode));
-    const AjianMotionClip clip = BuildClipFromGait(mode, params, 2.0f, comp.ExportFps,
-                                                   std::string("Ajian_") + AjianGaitModeToString(mode));
-    const std::string payload = asJson ? ExportClipToJson51(clip, comp.ExportFps)
-                                       : ExportClipToBvh(clip, comp.ExportFps);
     const std::filesystem::path dir =
         EngineCore::GetInstance().GetAssetManager().GetAssetRoot() / "Exports" / "AjianMotion";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    const std::string fileName = std::string("ajian_") + AjianGaitModeToString(mode) + (asJson ? ".json" : ".bvh");
-    const std::filesystem::path outPath = dir / fileName;
-    std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
-    if (!out.is_open())
-        return "Export failed: could not open " + outPath.filename().string();
-    out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
-    return "Exported " + outPath.filename().string() + " (" + std::to_string(payload.size()) + " B)";
+    const std::filesystem::path outPath = dir / (stem + (asJson ? ".json" : ".bvh"));
+    std::string err;
+    if (!SaveAjianClipToFile(clip, outPath, asJson, comp.ExportFps, &err))
+        return "Export failed: " + err;
+    return "Exported " + outPath.filename().string() + " (" + std::to_string(clip.Frames.size()) + " frames)";
 }
 
 } // namespace
@@ -271,64 +358,272 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
 
     struct Readouts
     {
-        Label* Phase = nullptr;
+        EditorUI::CollapsibleInfoCard* TopCard = nullptr;
+        Label* LibraryCount = nullptr;
+        Label* Elapsed = nullptr;
         Label* MappedBones = nullptr;
+        Label* PromptSummary = nullptr;
         Label* ExportStatus = nullptr;
+        std::string SearchQuery;
+        std::string CategoryFilter = "all";
+        std::string PathDraft;
     };
-    auto readouts = std::make_shared<Readouts>();
+    auto state = std::make_shared<Readouts>();
+    state->PathDraft = std::string(comp.GetClipPathView());
 
-    auto refresh = [ctx, readouts]() {
+    auto refresh = [ctx, state]() {
         ECS::World* w = ResolveWorld(ctx);
         if (!w || !ctx.Entity.IsValid() || !w->IsValid(ctx.Entity))
             return;
         const Comp* c = w->GetComponent<Comp>(ctx.Entity);
         if (!c)
             return;
-        const float phase = c->Playing ? c->CadenceHz * c->PlaybackSpeed : 0.0f;
-        if (readouts->Phase)
-            readouts->Phase->SetText(FormatFixed(phase, 2) + " Hz");
-        if (readouts->MappedBones)
-            readouts->MappedBones->SetText(c->Enabled ? "Active" : "Paused");
+        if (state->TopCard)
+            state->TopCard->SetText(FormatMotionCardText(*c));
+        if (state->Elapsed)
+        {
+            state->Elapsed->SetText(FormatFixed(c->ElapsedSeconds, 2) + " / " +
+                                    FormatFixed(std::max(0.25f, c->DurationSeconds), 2) + " s");
+        }
+        if (state->MappedBones)
+            state->MappedBones->SetText(std::to_string(c->MappedBoneCount) + " bones");
+        if (state->PromptSummary)
+            state->PromptSummary->SetText(BuildAjianPromptSummary(*c));
     };
+
+    state->TopCard = InspectorUI::AddInfoCard(ctx.Parent, FormatMotionCardText(comp));
 
     InspectorDrag::AddToggleRow(
         ctx.Parent, "Enabled", comp.Enabled,
         [ctx, refresh](bool v) {
             ApplyImmediate(ctx, "Toggle Ajian Motion", [v](Comp& c) { c.Enabled = v; }, refresh);
         },
-        "Enable or disable procedural locomotion evaluation on this entity.");
+        "Enable or disable Ajian Motion evaluation on this entity.");
 
     InspectorDrag::AddToggleRow(
         ctx.Parent, "Playing", comp.Playing,
         [ctx, refresh](bool v) {
             ApplyImmediate(ctx, "Toggle Ajian Playback", [v](Comp& c) { c.Playing = v; }, refresh);
         },
-        "Advance gait phase continuously.");
+        "Advance motion playback continuously.");
 
-    const std::vector<Dropdown::Option> modeOptions = {
-        {"0", "Idle"},
-        {"1", "Walk"},
-        {"2", "Run"},
-        {"3", "Sprint"},
-        {"4", "Wave"},
-        {"5", "Reach"},
-        {"6", "Turn"},
-    };
-    if (Dropdown* dd = InspectorUI::AddDropdownRow(
-            ctx.Parent, "Gait Mode", modeOptions, static_cast<int>(comp.Mode),
-            "Locomotion or gesture mode synthesized onto the humanoid rig."))
-    {
-        dd->SetOnValueChanged([ctx, refresh](const std::string& val) {
-            int idx = 0;
-            try { idx = std::stoi(val); } catch (...) { idx = 0; }
-            const auto mode = static_cast<Components::AjianGaitModeId>(std::clamp(idx, 0, 6));
-            ApplyImmediate(ctx, "Change Gait Mode", [mode](Comp& c) { c.Mode = mode; }, refresh);
-        });
-    }
+    InspectorDrag::AddToggleRow(
+        ctx.Parent, "Loop", comp.Looping,
+        [ctx, refresh](bool v) {
+            ApplyImmediate(ctx, "Toggle Ajian Loop", [v](Comp& c) { c.Looping = v; }, refresh);
+        },
+        "Wrap playback continuously when reaching clip duration.");
 
-    if (Foldout* sec = AddSection(ctx.Parent, "locomotion", "Locomotion Parameters", true))
+    // 1. Searchable Motion & Skills65 Library
+    if (Foldout* sec = AddSection(ctx.Parent, "library", "Motion & Skills Library", true))
     {
         UIElement* body = sec->GetContentContainer();
+        auto search = std::make_unique<SearchFieldWithFilter>();
+        SearchFieldWithFilter* searchRaw = search.get();
+        searchRaw->AddClass("panel-search-bar");
+        searchRaw->SetPlaceholder("Search 35 motions and skills");
+        std::vector<Dropdown::Option> catOpts;
+        catOpts.push_back({"all", "All Categories"});
+        for (int i = 0; i <= static_cast<int>(AjianSkillCategory::SittingAndIdle); ++i)
+            catOpts.push_back({std::to_string(i), AjianSkillCategoryToString(static_cast<AjianSkillCategory>(i))});
+        searchRaw->SetFilterOptions(catOpts, 0);
+        body->AddChild(std::move(search));
+
+        state->LibraryCount = InspectorUI::AddReadoutRow(
+            body, "Library Matches", nullptr,
+            std::to_string(GetAjianSkillLibrary().size()) + " motions", nullptr);
+
+        auto listHost = std::make_unique<UIElement>();
+        listHost->AddClass("ajian-inspector-list");
+        UIElement* listRaw = listHost.get();
+        body->AddChild(std::move(listHost));
+
+        auto rebuildList = [ctx, state, listRaw, refresh]() {
+            if (!listRaw)
+                return;
+            listRaw->RemoveAllChildren();
+            ECS::World* w = ResolveWorld(ctx);
+            const Comp* cur = (w && ctx.Entity.IsValid() && w->IsValid(ctx.Entity))
+                                  ? w->GetComponent<Comp>(ctx.Entity)
+                                  : nullptr;
+            const auto lib = GetAjianSkillLibrary();
+            std::size_t visible = 0u;
+            const std::string_view q = TrimWhitespaceView(state->SearchQuery);
+            for (const AjianSkillPreset& preset : lib)
+            {
+                if (state->CategoryFilter != "all" &&
+                    state->CategoryFilter != std::to_string(static_cast<int>(preset.Category)))
+                    continue;
+                if (!q.empty() &&
+                    !ContainsIgnoreCase(preset.Id, q) &&
+                    !ContainsIgnoreCase(preset.Title, q) &&
+                    !ContainsIgnoreCase(AjianSkillCategoryToString(preset.Category), q) &&
+                    !ContainsIgnoreCase(preset.SolverTag, q) &&
+                    !ContainsIgnoreCase(preset.Caption, q) &&
+                    !ContainsIgnoreCase(preset.Note, q))
+                    continue;
+                ++visible;
+
+                auto btn = std::make_unique<Button>();
+                btn->AddClass("small");
+                btn->AddClass("secondary");
+                btn->AddClass("ajian-inspector-item");
+                if (cur && cur->UseSkillPreset && cur->SkillPresetIndex == preset.Index)
+                    btn->AddClass("ajian-inspector-item-active");
+                btn->SetText("[" + std::string(AjianSkillCategoryToString(preset.Category)) + "] " +
+                             preset.Title + " · " + FormatFixed(preset.DurationSeconds, 1) + "s");
+                btn->SetTooltip(std::string(preset.Id) + " — " + preset.Note);
+                const std::int32_t idx = preset.Index;
+                Button* btnRaw = btn.get();
+                btn->SetOnClick([ctx, idx, listRaw, btnRaw, refresh](UIEvent&) {
+                    if (const AjianSkillPreset* p = FindAjianSkillByIndex(idx))
+                    {
+                        if (listRaw)
+                        {
+                            for (const auto& child : listRaw->GetChildren())
+                                child->RemoveClass("ajian-inspector-item-active");
+                            if (btnRaw)
+                                btnRaw->AddClass("ajian-inspector-item-active");
+                        }
+                        ApplyImmediate(ctx, std::string("Select Skill ") + p->Title,
+                                       [p](Comp& c) { ApplySkillPresetToComponent(*p, c); }, refresh);
+                    }
+                });
+                listRaw->AddChild(std::move(btn));
+            }
+            if (state->LibraryCount)
+                state->LibraryCount->SetText(std::to_string(visible) + " / " + std::to_string(lib.size()) + " motions");
+        };
+
+        searchRaw->SetOnQueryChanging([state, rebuildList](const std::string& q) {
+            state->SearchQuery = q;
+            rebuildList();
+        });
+        searchRaw->SetOnQueryChanged([state, rebuildList](const std::string& q) {
+            state->SearchQuery = q;
+            rebuildList();
+        });
+        searchRaw->SetOnFilterChanged([state, rebuildList](const std::string& cat) {
+            state->CategoryFilter = cat.empty() ? "all" : cat;
+            rebuildList();
+        });
+        rebuildList();
+    }
+
+    // 2. Transport & Playback
+    if (Foldout* sec = AddSection(ctx.Parent, "playback", "Transport & Playback", true))
+    {
+        UIElement* body = sec->GetContentContainer();
+        InspectorUI::AddActionRowButtons(
+            body, "ajian-transport-row",
+            {
+                {"Restart", "Seek playback back to 0.00 s", [ctx, refresh] {
+                    ApplyImmediate(ctx, "Restart Playback", [](Comp& c) {
+                        c.RequestSeek(0.0f);
+                        c.ElapsedSeconds = 0.0f;
+                    }, refresh);
+                }},
+                {"Prev Frame", "Pause and step backward one frame", [ctx, refresh] {
+                    ApplyImmediate(ctx, "Step Previous Frame", [](Comp& c) {
+                        const float step = 1.0f / std::clamp(c.ExportFps, 12.0f, 120.0f);
+                        const float dur = std::max(0.25f, c.DurationSeconds);
+                        float t = c.ElapsedSeconds - step;
+                        t = c.Looping ? (t < 0.0f ? t + dur : t) : std::max(0.0f, t);
+                        c.Playing = false;
+                        c.RequestSeek(t);
+                        c.ElapsedSeconds = t;
+                    }, refresh);
+                }},
+                {"Play / Pause", "Toggle continuous playback", [ctx, refresh] {
+                    ApplyImmediate(ctx, "Toggle Playback", [](Comp& c) { c.Playing = !c.Playing; }, refresh);
+                }},
+                {"Next Frame", "Pause and step forward one frame", [ctx, refresh] {
+                    ApplyImmediate(ctx, "Step Next Frame", [](Comp& c) {
+                        const float step = 1.0f / std::clamp(c.ExportFps, 12.0f, 120.0f);
+                        const float dur = std::max(0.25f, c.DurationSeconds);
+                        float t = c.ElapsedSeconds + step;
+                        t = c.Looping ? std::fmod(t, dur) : std::min(dur, t);
+                        c.Playing = false;
+                        c.RequestSeek(t);
+                        c.ElapsedSeconds = t;
+                    }, refresh);
+                }},
+            });
+
+        const std::vector<Dropdown::Option> speedOptions = {
+            {"0.25", "0.25x"},
+            {"0.50", "0.5x"},
+            {"0.75", "0.75x"},
+            {"1.00", "1.0x"},
+            {"1.50", "1.5x"},
+        };
+        if (Dropdown* dd = InspectorUI::AddDropdownRow(
+                body, "Speed", speedOptions, NearestSpeedPresetIndex(comp.PlaybackSpeed),
+                "Playback speed multiplier preset."))
+        {
+            dd->SetOnValueChanged([ctx, refresh](const std::string& val) {
+                float s = 1.0f;
+                try { s = std::stof(val); } catch (...) { s = 1.0f; }
+                ApplyImmediate(ctx, "Change Playback Speed", [s](Comp& c) { c.PlaybackSpeed = s; }, refresh);
+            });
+        }
+
+        const float maxDur = std::max(0.25f, comp.DurationSeconds);
+        AddFloatSlider(body, ctx, "Scrub", std::clamp(comp.ElapsedSeconds, 0.0f, maxDur), 0.0f, maxDur, 0.0f,
+                       "Seek playback timestamp along the motion.", "s",
+                       [](Comp& c, float v) {
+                           c.RequestSeek(v);
+                           c.ElapsedSeconds = v;
+                       },
+                       refresh);
+
+        state->Elapsed = InspectorUI::AddReadoutRow(body, "Elapsed / Length", nullptr, "0.00 / 4.00 s", nullptr);
+        state->MappedBones = InspectorUI::AddReadoutRow(body, "Mapped Bones", nullptr, "0 bones", nullptr);
+    }
+
+    // 3. Stride & Steering
+    if (Foldout* sec = AddSection(ctx.Parent, "locomotion", "Stride & Steering", true))
+    {
+        UIElement* body = sec->GetContentContainer();
+        const std::vector<Dropdown::Option> travelOptions = {
+            {"0", "Straight"},
+            {"1", "Turn Left"},
+            {"2", "Turn Right"},
+        };
+        if (Dropdown* dd = InspectorUI::AddDropdownRow(
+                body, "Travel Direction", travelOptions, static_cast<int>(comp.TravelDirection),
+                "Upstream strideBar travel direction steering."))
+        {
+            dd->SetOnValueChanged([ctx, refresh](const std::string& val) {
+                int idx = 0;
+                try { idx = std::stoi(val); } catch (...) { idx = 0; }
+                const auto dir = static_cast<Components::AjianTravelDirection>(std::clamp(idx, 0, 2));
+                ApplyImmediate(ctx, "Change Travel Direction", [dir](Comp& c) { c.TravelDirection = dir; }, refresh);
+            });
+        }
+
+        const std::vector<Dropdown::Option> modeOptions = {
+            {"0", "Idle"}, {"1", "Walk"}, {"2", "Run"}, {"3", "Sprint"},
+            {"4", "Wave"}, {"5", "Reach"}, {"6", "Turn"},
+        };
+        if (Dropdown* dd = InspectorUI::AddDropdownRow(
+                body, "Gait Mode", modeOptions, static_cast<int>(comp.Mode),
+                "Locomotion or gesture mode synthesized onto the humanoid rig."))
+        {
+            dd->SetOnValueChanged([ctx, refresh](const std::string& val) {
+                int idx = 0;
+                try { idx = std::stoi(val); } catch (...) { idx = 0; }
+                const auto mode = static_cast<Components::AjianGaitModeId>(std::clamp(idx, 0, 6));
+                ApplyImmediate(ctx, "Change Gait Mode", [mode](Comp& c) {
+                    c.Mode = mode;
+                    c.UseSkillPreset = false;
+                    c.UseClipPlayback = false;
+                    c.SparseReconstructionMode = false;
+                    c.SkillPresetIndex = -1;
+                }, refresh);
+            });
+        }
+
         AddFloatSlider(body, ctx, "Stride Length", comp.StrideLength, 0.0f, 1.8f, 0.72f,
                        "Forward stride scaling.", "m", [](Comp& c, float v) { c.StrideLength = v; }, refresh);
         AddFloatSlider(body, ctx, "Cadence", comp.CadenceHz, 0.1f, 4.5f, 1.65f,
@@ -344,26 +639,223 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
         AddFloatSlider(body, ctx, "Torso Lean", comp.TorsoLeanDegrees, -20.0f, 35.0f, 6.0f,
                        "Forward spine lean angle.", "deg", [](Comp& c, float v) { c.TorsoLeanDegrees = v; }, refresh);
         AddFloatSlider(body, ctx, "Turn Rate", comp.TurnRateDegreesPerSec, -180.0f, 180.0f, 45.0f,
-                       "Yaw angular velocity in Turn mode.", "deg/s", [](Comp& c, float v) { c.TurnRateDegreesPerSec = v; }, refresh);
-        AddFloatSlider(body, ctx, "Playback Speed", comp.PlaybackSpeed, 0.0f, 3.0f, 1.0f,
-                       "Time multiplier for gait playback.", "x", [](Comp& c, float v) { c.PlaybackSpeed = v; }, refresh);
+                       "Yaw angular velocity in Turn mode and curved travel.", "deg/s",
+                       [](Comp& c, float v) { c.TurnRateDegreesPerSec = v; }, refresh);
     }
 
-    if (Foldout* sec = AddSection(ctx.Parent, "gesture", "Gesture Overlay", true))
+    // 4. Editable Gestures
+    if (Foldout* sec = AddSection(ctx.Parent, "gesture", "Editable Gestures", true))
     {
         UIElement* body = sec->GetContentContainer();
+        const std::vector<Dropdown::Option> gestures = {
+            {"0", "None"},
+            {"1", "Wave"},
+            {"2", "Point"},
+            {"3", "Beckon"},
+            {"4", "Salute"},
+            {"5", "Chop / Cut"},
+            {"6", "Cheer"},
+            {"7", "Think"},
+        };
+        if (Dropdown* dd = InspectorUI::AddDropdownRow(
+                body, "Gesture Preset", gestures, static_cast<int>(comp.GesturePreset),
+                "Editable upper-body gesture overlay."))
+        {
+            dd->SetOnValueChanged([ctx, refresh](const std::string& val) {
+                int idx = 0;
+                try { idx = std::stoi(val); } catch (...) { idx = 0; }
+                const auto preset = static_cast<Components::AjianGesturePreset>(std::clamp(idx, 0, 7));
+                ApplyImmediate(ctx, "Change Gesture Preset", [preset](Comp& c) {
+                    c.GesturePreset = preset;
+                    if (preset != Components::AjianGesturePreset::None && c.GestureWeight <= 0.01f)
+                        c.GestureWeight = 0.85f;
+                }, refresh);
+            });
+        }
+
         AddFloatSlider(body, ctx, "Gesture Weight", comp.GestureWeight, 0.0f, 1.0f, 0.0f,
-                       "Blend weight of additive wave overlay during locomotion.", "", [](Comp& c, float v) { c.GestureWeight = v; }, refresh);
+                       "Blend weight of editable gesture overlay.", "",
+                       [](Comp& c, float v) { c.GestureWeight = v; }, refresh);
         AddFloatSlider(body, ctx, "Gesture Speed", comp.GestureSpeed, 0.2f, 4.0f, 1.25f,
-                       "Oscillation speed of the gesture overlay.", "Hz", [](Comp& c, float v) { c.GestureSpeed = v; }, refresh);
+                       "Oscillation speed of the gesture overlay.", "Hz",
+                       [](Comp& c, float v) { c.GestureSpeed = v; }, refresh);
     }
 
-    if (Foldout* sec = AddSection(ctx.Parent, "export", "Motion Readout & Export", true))
+    // 5. Sparse Pose Reconstruction (7 / 13 / 21)
+    if (Foldout* sec = AddSection(ctx.Parent, "sparse", "Sparse Pose Reconstruction (7 / 13 / 21)", false))
     {
         UIElement* body = sec->GetContentContainer();
-        readouts->Phase = InspectorUI::AddReadoutRow(body, "Gait Phase", nullptr, "0.00 rad", nullptr);
-        readouts->MappedBones = InspectorUI::AddReadoutRow(body, "Mapped Bones", nullptr, "0", nullptr);
-        readouts->ExportStatus = InspectorUI::AddReadoutRow(body, "Export Status", nullptr, "Ready", nullptr);
+        InspectorDrag::AddToggleRow(
+            body, "Sparse Mode", comp.SparseReconstructionMode,
+            [ctx, refresh](bool v) {
+                ApplyImmediate(ctx, "Toggle Sparse Reconstruction", [v](Comp& c) {
+                    c.SparseReconstructionMode = v;
+                    if (v)
+                    {
+                        c.UseSkillPreset = false;
+                        c.UseClipPlayback = false;
+                    }
+                }, refresh);
+            },
+            "Reconstruct full-body pose from sparse Head, Hands, and Feet targets.");
+
+        const std::vector<Dropdown::Option> densityOptions = {
+            {"7", "7 Input Poses"},
+            {"13", "13 Input Poses"},
+            {"21", "21 Input Poses"},
+        };
+        const int densityIdx = (comp.SparsePoseCount == Components::AjianSparseInputDensity::Poses7)
+                                   ? 0
+                                   : (comp.SparsePoseCount == Components::AjianSparseInputDensity::Poses13 ? 1 : 2);
+        if (Dropdown* dd = InspectorUI::AddDropdownRow(
+                body, "Input Poses", densityOptions, densityIdx,
+                "Sparse reconstruction conditioning density (7, 13, or 21 poses)."))
+        {
+            dd->SetOnValueChanged([ctx, refresh](const std::string& val) {
+                auto density = Components::AjianSparseInputDensity::Poses21;
+                if (val == "7") density = Components::AjianSparseInputDensity::Poses7;
+                else if (val == "13") density = Components::AjianSparseInputDensity::Poses13;
+                ApplyImmediate(ctx, "Change Sparse Input Poses",
+                               [density](Comp& c) { c.SparsePoseCount = density; }, refresh);
+            });
+        }
+
+        AddFloatSlider(body, ctx, "Head X", comp.SparseHeadTarget.x, -0.6f, 0.6f, 0.0f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseHeadTarget.x = v; }, refresh);
+        AddFloatSlider(body, ctx, "Head Y", comp.SparseHeadTarget.y, 0.9f, 2.1f, 1.62f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseHeadTarget.y = v; }, refresh);
+        AddFloatSlider(body, ctx, "Head Z", comp.SparseHeadTarget.z, -0.6f, 0.8f, 0.0f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseHeadTarget.z = v; }, refresh);
+
+        AddFloatSlider(body, ctx, "Left Hand X", comp.SparseLeftHandTarget.x, -1.0f, 0.5f, -0.35f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseLeftHandTarget.x = v; }, refresh);
+        AddFloatSlider(body, ctx, "Left Hand Y", comp.SparseLeftHandTarget.y, 0.2f, 2.1f, 1.12f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseLeftHandTarget.y = v; }, refresh);
+        AddFloatSlider(body, ctx, "Left Hand Z", comp.SparseLeftHandTarget.z, -0.6f, 0.9f, 0.25f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseLeftHandTarget.z = v; }, refresh);
+
+        AddFloatSlider(body, ctx, "Right Hand X", comp.SparseRightHandTarget.x, -0.5f, 1.0f, 0.35f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseRightHandTarget.x = v; }, refresh);
+        AddFloatSlider(body, ctx, "Right Hand Y", comp.SparseRightHandTarget.y, 0.2f, 2.1f, 1.12f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseRightHandTarget.y = v; }, refresh);
+        AddFloatSlider(body, ctx, "Right Hand Z", comp.SparseRightHandTarget.z, -0.6f, 0.9f, 0.25f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseRightHandTarget.z = v; }, refresh);
+
+        AddFloatSlider(body, ctx, "Left Foot X", comp.SparseLeftFootTarget.x, -0.6f, 0.3f, -0.10f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseLeftFootTarget.x = v; }, refresh);
+        AddFloatSlider(body, ctx, "Left Foot Y", comp.SparseLeftFootTarget.y, 0.0f, 0.7f, 0.06f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseLeftFootTarget.y = v; }, refresh);
+        AddFloatSlider(body, ctx, "Left Foot Z", comp.SparseLeftFootTarget.z, -0.6f, 0.6f, 0.0f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseLeftFootTarget.z = v; }, refresh);
+
+        AddFloatSlider(body, ctx, "Right Foot X", comp.SparseRightFootTarget.x, -0.3f, 0.6f, 0.10f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseRightFootTarget.x = v; }, refresh);
+        AddFloatSlider(body, ctx, "Right Foot Y", comp.SparseRightFootTarget.y, 0.0f, 0.7f, 0.06f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseRightFootTarget.y = v; }, refresh);
+        AddFloatSlider(body, ctx, "Right Foot Z", comp.SparseRightFootTarget.z, -0.6f, 0.6f, 0.0f, nullptr, "m",
+                       [](Comp& c, float v) { c.SparseRightFootTarget.z = v; }, refresh);
+    }
+
+    // 6. Stage View & Display
+    if (Foldout* sec = AddSection(ctx.Parent, "stage", "Stage View & Display", true))
+    {
+        UIElement* body = sec->GetContentContainer();
+        InspectorDrag::AddToggleRow(
+            body, "Show Skeleton", comp.ShowSkeleton,
+            [ctx, refresh](bool v) { ApplyImmediate(ctx, "Toggle Show Skeleton", [v](Comp& c) { c.ShowSkeleton = v; }, refresh); },
+            "Draw 3D skeleton gizmo lines in Scene View.");
+        InspectorDrag::AddToggleRow(
+            body, "Show Actor", comp.ShowActor,
+            [ctx, refresh](bool v) { ApplyImmediate(ctx, "Toggle Show Actor", [v](Comp& c) { c.ShowActor = v; }, refresh); },
+            "Toggle actor mesh presentation metadata.");
+        InspectorDrag::AddToggleRow(
+            body, "Show Scenery / Path", comp.ShowSceneryPath,
+            [ctx, refresh](bool v) { ApplyImmediate(ctx, "Toggle Scenery Path", [v](Comp& c) { c.ShowSceneryPath = v; }, refresh); },
+            "Draw stride path curve and footstep strike rings.");
+        InspectorDrag::AddToggleRow(
+            body, "Show Prop Trail", comp.ShowPropTrail,
+            [ctx, refresh](bool v) { ApplyImmediate(ctx, "Toggle Prop Trail", [v](Comp& c) { c.ShowPropTrail = v; }, refresh); },
+            "Draw live wrist/prop motion arc in Scene View.");
+        InspectorDrag::AddToggleRow(
+            body, "Focus Mode", comp.FocusMode,
+            [ctx, refresh](bool v) { ApplyImmediate(ctx, "Toggle Focus Mode", [v](Comp& c) { c.FocusMode = v; }, refresh); },
+            "Stage focus presentation flag.");
+
+        const std::vector<Dropdown::Option> camOptions = {
+            {"0", "Front 0 deg"},
+            {"1", "Angle 42 deg"},
+            {"2", "Side 90 deg"},
+            {"3", "Back 180 deg"},
+        };
+        if (Dropdown* dd = InspectorUI::AddDropdownRow(
+                body, "Camera Angle", camOptions, static_cast<int>(comp.CameraPreset),
+                "Stage camera preset azimuth metadata."))
+        {
+            dd->SetOnValueChanged([ctx, refresh](const std::string& val) {
+                int idx = 1;
+                try { idx = std::stoi(val); } catch (...) { idx = 1; }
+                const auto preset = static_cast<Components::AjianCameraPreset>(std::clamp(idx, 0, 3));
+                ApplyImmediate(ctx, "Change Camera Preset", [preset](Comp& c) { c.CameraPreset = preset; }, refresh);
+            });
+        }
+    }
+
+    // 7. Import, Export & Prompt
+    if (Foldout* sec = AddSection(ctx.Parent, "export", "Import, Export & Prompt", true))
+    {
+        UIElement* body = sec->GetContentContainer();
+        if (TextField* pathField = InspectorUI::AddTextRow(
+                body, "Open Motion Path", state->PathDraft,
+                "Path to a 51-joint .json or .bvh clip (absolute or relative to Assets/)."))
+        {
+            pathField->SetPlaceholder("Exports/AjianMotion/ajian_Walk.json");
+            pathField->SetOnValueChanging([state](const std::string& v) { state->PathDraft = v; });
+            pathField->SetOnValueChanged([state](const std::string& v) { state->PathDraft = v; });
+        }
+
+        InspectorUI::AddActionRowButtons(
+            body, "ajian-import-row",
+            {
+                {"Load Motion", "Import the specified .json or .bvh motion clip", [ctx, state, refresh] {
+                    const std::filesystem::path resolved = ResolveImportFilePath(state->PathDraft);
+                    AjianMotionClip clip;
+                    std::string err;
+                    if (!LoadAjianClipFromFile(resolved, clip, &err))
+                    {
+                        if (state->ExportStatus)
+                            state->ExportStatus->SetText("Load failed: " + err);
+                        return;
+                    }
+                    std::string stored = resolved.generic_string();
+                    const std::filesystem::path assetRoot =
+                        EngineCore::GetInstance().GetAssetManager().GetAssetRoot();
+                    std::error_code relEc;
+                    const std::filesystem::path rel = std::filesystem::relative(resolved, assetRoot, relEc);
+                    if (!relEc && !rel.empty() && !rel.generic_string().starts_with(".."))
+                        stored = rel.generic_string();
+                    const float dur = std::max(0.25f, clip.GetDurationSeconds());
+                    ApplyImmediate(ctx, "Load Motion Clip", [stored, dur](Comp& c) {
+                        c.SetClipPath(stored);
+                        c.UseClipPlayback = true;
+                        c.UseSkillPreset = false;
+                        c.SparseReconstructionMode = false;
+                        c.DurationSeconds = dur;
+                        c.RequestSeek(0.0f);
+                    }, refresh);
+                    if (state->ExportStatus)
+                        state->ExportStatus->SetText("Loaded " + resolved.filename().string());
+                }},
+                {"Clear Clip", "Return to procedural evaluation", [ctx, state, refresh] {
+                    state->PathDraft.clear();
+                    ApplyImmediate(ctx, "Clear Imported Motion", [](Comp& c) {
+                        c.SetClipPath("");
+                        c.UseClipPlayback = false;
+                    }, refresh);
+                    if (state->ExportStatus)
+                        state->ExportStatus->SetText("Cleared imported clip.");
+                }},
+            });
+
         AddFloatSlider(body, ctx, "Export FPS", comp.ExportFps, 12.0f, 120.0f, 30.0f,
                        "Sampling rate used when exporting BVH or 51-joint JSON.", "fps",
                        [](Comp& c, float v) { c.ExportFps = v; }, refresh);
@@ -371,19 +863,38 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
         InspectorUI::AddActionRowButtons(
             body, "ajian-export-row",
             {
-                {"Export BVH", "Write a looping BVH clip to Exports/AjianMotion", [ctx, readouts] {
+                {"Export 51-Joint JSON", "Write a 51-joint JSON clip under Assets/Exports/AjianMotion/", [ctx, state] {
                     ECS::World* w = ResolveWorld(ctx);
                     if (w && ctx.Entity.IsValid() && w->IsValid(ctx.Entity))
-                        if (const Comp* c = w->GetComponent<Comp>(ctx.Entity); c && readouts->ExportStatus)
-                            readouts->ExportStatus->SetText(WriteExportFile(*c, false));
+                        if (const Comp* c = w->GetComponent<Comp>(ctx.Entity); c && state->ExportStatus)
+                            state->ExportStatus->SetText(WriteExportFile(*c, true));
                 }},
-                {"Export 51-Joint JSON", "Write a 51-joint JSON clip to Exports/AjianMotion", [ctx, readouts] {
+                {"Export BVH", "Write a BVH clip under Assets/Exports/AjianMotion/", [ctx, state] {
                     ECS::World* w = ResolveWorld(ctx);
                     if (w && ctx.Entity.IsValid() && w->IsValid(ctx.Entity))
-                        if (const Comp* c = w->GetComponent<Comp>(ctx.Entity); c && readouts->ExportStatus)
-                            readouts->ExportStatus->SetText(WriteExportFile(*c, true));
+                        if (const Comp* c = w->GetComponent<Comp>(ctx.Entity); c && state->ExportStatus)
+                            state->ExportStatus->SetText(WriteExportFile(*c, false));
+                }},
+                {"Copy Prompt Summary", "Copy structured motion prompt summary to clipboard", [ctx, state] {
+                    ECS::World* w = ResolveWorld(ctx);
+                    if (w && ctx.Entity.IsValid() && w->IsValid(ctx.Entity))
+                    {
+                        if (const Comp* c = w->GetComponent<Comp>(ctx.Entity))
+                        {
+                            const std::string prompt = BuildAjianPromptSummary(*c);
+                            Platform::SetClipboardText(prompt.c_str());
+                            if (state->PromptSummary)
+                                state->PromptSummary->SetText(prompt);
+                            if (state->ExportStatus)
+                                state->ExportStatus->SetText("Copied prompt summary to clipboard.");
+                        }
+                    }
                 }},
             });
+
+        state->PromptSummary = InspectorUI::AddReadoutRow(
+            body, "Prompt Summary", nullptr, BuildAjianPromptSummary(comp), nullptr);
+        state->ExportStatus = InspectorUI::AddReadoutRow(body, "I/O Status", nullptr, "Ready", nullptr);
         refresh();
     }
 }

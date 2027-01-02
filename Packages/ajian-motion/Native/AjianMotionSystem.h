@@ -18,8 +18,9 @@ class RenderServices;
 namespace GameEngine::AjianMotion
 {
 
-/// Evaluates procedural locomotion or an assigned AjianMotionClip per entity and writes
-/// CompactSkinMatrices + ExternalPoseActive = true into SkeletonStore.
+/// Evaluates procedural locomotion, Skills65 presets, sparse 7/13/21-pose reconstruction,
+/// or an imported AjianMotionClip per entity and writes CompactSkinMatrices + ExternalPoseActive = true
+/// into SkeletonStore.
 class AjianMotionSystem : public ECS::ISystem
 {
   public:

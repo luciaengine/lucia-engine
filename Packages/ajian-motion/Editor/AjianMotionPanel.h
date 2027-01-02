@@ -8,8 +8,19 @@
 #include "UndoRedo/UndoRedoService.h"
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
+
+namespace GameEngine
+{
+class Label;
+class UIElement;
+namespace EditorUI
+{
+class CollapsibleInfoCard;
+}
+} // namespace GameEngine
 
 namespace GameEngine::AjianMotion
 {
@@ -30,6 +41,7 @@ class AjianMotionPanel final : public Editor::AssetBoundDockPanel, public Editor
     void SetUndoRedoService(Editor::UndoRedoService* undo) override { m_Undo = undo; }
 
   private:
+    struct PanelEditTarget;
     struct SpawnCommand;
     struct ClearCommand;
 
@@ -37,10 +49,22 @@ class AjianMotionPanel final : public Editor::AssetBoundDockPanel, public Editor
     void OnLayoutReconciled() override;
     void SpawnDemoRig();
     void ClearDemoRig();
+    void RestartPlayback();
+    void StepFrame(int deltaFrames);
     void TogglePlayPause();
+    void ToggleLooping();
+    void SelectSkillPreset(std::int32_t skillIndex);
+    void SetFreeformGaitMode();
+    void LoadMotionFromPath(const std::string& rawPath);
+    void ClearLoadedMotion();
     void ExportClip(bool asJson);
+    void CopyPromptSummary();
     void SetStatus(const std::string& message);
+    void SyncDraftFromEntity();
+    void RefreshTransportChrome();
+    void PopulateMotionList();
     void RebuildControls();
+    void ScheduleRebuild();
     ECS::EntityHandle ResolveTargetEntity(ECS::World* world);
     void ApplyParamEdit(const std::string& label,
                         const std::function<void(Components::AjianMotion&)>& mutate,
@@ -51,6 +75,19 @@ class AjianMotionPanel final : public Editor::AssetBoundDockPanel, public Editor
     ECS::EntityHandle m_SpawnedRoot{};
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
+
+    std::string m_SearchQuery;
+    std::string m_CategoryFilter = "all";
+    std::string m_OpenPathDraft;
+    std::map<std::string, bool, std::less<>> m_SectionExpanded;
+
+    UIElement* m_MotionListHost = nullptr;
+    EditorUI::CollapsibleInfoCard* m_MotionNoteCard = nullptr;
+    Label* m_ElapsedReadout = nullptr;
+    Label* m_MappedBonesReadout = nullptr;
+    Label* m_SolverReadout = nullptr;
+    Label* m_PromptReadout = nullptr;
+    Label* m_ExportStatusReadout = nullptr;
 };
 
 } // namespace GameEngine::AjianMotion

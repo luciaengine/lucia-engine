@@ -5,6 +5,7 @@
 #include "Mathematics/Vector3.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
@@ -34,9 +35,21 @@ bool ImportClipFromBvh(std::string_view bvhText,
 /// Serializes an AjianMotionClip into the 51-joint JSON schema (meters, local quaternion [x,y,z,w]).
 std::string ExportClipToJson51(const AjianMotionClip& clip, float fps = 30.0f);
 
-/// Parses a 51-joint JSON payload back into an AjianMotionClip.
+/// Parses a 51-joint JSON payload (Lucia json51 or upstream MIT 207-float poses track) into an AjianMotionClip.
 bool ImportClipFromJson51(std::string_view jsonText,
                           AjianMotionClip& outClip,
                           std::string* outError = nullptr);
+
+/// Loads a `.json` (51-joint) or `.bvh` motion clip from disk.
+bool LoadAjianClipFromFile(const std::filesystem::path& filePath,
+                           AjianMotionClip& outClip,
+                           std::string* outError = nullptr);
+
+/// Saves an AjianMotionClip as `.json` (51-joint) or `.bvh` to disk, creating parent directories.
+bool SaveAjianClipToFile(const AjianMotionClip& clip,
+                         const std::filesystem::path& filePath,
+                         bool asJson,
+                         float fps = 30.0f,
+                         std::string* outError = nullptr);
 
 } // namespace GameEngine::AjianMotion

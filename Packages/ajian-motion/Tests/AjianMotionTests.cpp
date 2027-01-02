@@ -13,10 +13,15 @@
 #include "ECS/World.h"
 #include "ECSModules/Rendering/SkeletonStore.h"
 #include "Scene/SceneSchemaRegistry.h"
+#include "Types/StringUtils.h"
 
 #include <cmath>
+#include <filesystem>
 #include <limits>
+#include <set>
+#include <string>
 #include <type_traits>
+#include <vector>
 
 using namespace GameEngine;
 using namespace GameEngine::AjianMotion;
@@ -299,4 +304,233 @@ TEST(AjianMotionTests, AutoImportedHumanoidStaysUprightWithLegsDown)
 
     AjianMotionSystem::ReleaseEntity(world.GetWorldId(), entity);
     skStore.ReleaseRuntime(rtId);
+}
+
+TEST(AjianMotionTests, SkillLibraryCoversAllCategoriesAndEvaluatesDeterministically)
+{
+    const auto lib = GetAjianSkillLibrary();
+    ASSERT_GE(lib.size(), 30u);
+
+    std::set<std::string> ids;
+    std::set<int> categories;
+    for (std::size_t i = 0; i < lib.size(); ++i)
+    {
+        const AjianSkillPreset& p = lib[i];
+        EXPECT_EQ(p.Index, static_cast<std::int32_t>(i));
+        EXPECT_TRUE(ids.insert(p.Id).second) << "Duplicate skill ID: " << p.Id;
+        EXPECT_GT(std::string_view(p.Title).size(), 0u);
+        EXPECT_GT(std::string_view(p.Caption).size(), 0u);
+        EXPECT_GT(std::string_view(p.Note).size(), 0u);
+        EXPECT_GT(p.DurationSeconds, 0.5f);
+        categories.insert(static_cast<int>(p.Category));
+
+        Animation::CanonicalHumanoidPose poseA;
+        Animation::CanonicalHumanoidPose poseB;
+        EvaluateSkillPreset(p, p.DefaultParams, p.DurationSeconds * 0.4f, poseA);
+        EvaluateSkillPreset(p, p.DefaultParams, p.DurationSeconds * 0.4f, poseB);
+        EXPECT_TRUE(poseA.HasRootTranslation);
+        EXPECT_TRUE(std::isfinite(poseA.RootTranslation.y));
+        EXPECT_NEAR(poseA.RootTranslation.y, poseB.RootTranslation.y, 1e-6f);
+    }
+
+    EXPECT_EQ(categories.size(), 7u);
+    ASSERT_NE(FindAjianSkillById("kitchen/WristLedChop"), nullptr);
+    ASSERT_NE(FindAjianSkillById("flight/RailDash"), nullptr);
+
+    const AjianSkillPreset* chop = FindAjianSkillById("kitchen/WristLedChop");
+    const AjianMotionClip chopClip = BuildClipFromSkill(*chop, chop->DefaultParams, 15.0f);
+    EXPECT_GE(chopClip.Frames.size(), 30u);
+    EXPECT_NEAR(chopClip.GetDurationSeconds(), chop->DurationSeconds, 1e-3f);
+}
+
+TEST(AjianMotionTests, TravelSteeringAndEditableGesturesProduceDistinctPoses)
+{
+    AjianGaitController ctrl;
+    AjianGaitParams straight;
+    straight.TravelDirection = AjianTravelDirection::Straight;
+    AjianGaitParams left = straight;
+    left.TravelDirection = AjianTravelDirection::TurnLeft;
+    AjianGaitParams right = straight;
+    right.TravelDirection = AjianTravelDirection::TurnRight;
+
+    Animation::CanonicalHumanoidPose pStraight, pLeft, pRight;
+    ctrl.Evaluate(AjianGaitMode::Walk, straight, 0.8f, 0.5f, pStraight);
+    ctrl.Evaluate(AjianGaitMode::Walk, left, 0.8f, 0.5f, pLeft);
+    ctrl.Evaluate(AjianGaitMode::Walk, right, 0.8f, 0.5f, pRight);
+
+    EXPECT_GT(pLeft.RootTranslation.x, pStraight.RootTranslation.x);
+    EXPECT_LT(pRight.RootTranslation.x, pStraight.RootTranslation.x);
+
+    const AjianGestureKind gestures[] = {
+        AjianGestureKind::Wave, AjianGestureKind::Point, AjianGestureKind::Beckon,
+        AjianGestureKind::Salute, AjianGestureKind::ChopCut, AjianGestureKind::Cheer,
+        AjianGestureKind::Think,
+    };
+    Animation::CanonicalHumanoidPose basePose;
+    ctrl.Evaluate(AjianGaitMode::Idle, straight, 0.0f, 0.0f, basePose);
+    const glm::quat baseRightArm = basePose.GetRotation(Animation::HumanBone::RightUpperArm).GetGLM();
+
+    for (AjianGestureKind g : gestures)
+    {
+        AjianGaitParams gp = straight;
+        gp.Gesture = g;
+        gp.GestureWeight = 1.0f;
+        gp.GestureSpeed = 1.4f;
+        Animation::CanonicalHumanoidPose posed;
+        ctrl.Evaluate(AjianGaitMode::Idle, gp, 0.0f, 0.35f, posed);
+        const glm::quat armQ = posed.GetRotation(Animation::HumanBone::RightUpperArm).GetGLM();
+        EXPECT_LT(std::abs(glm::dot(baseRightArm, armQ)), 0.995f)
+            << "Gesture did not articulate RightUpperArm: " << AjianGestureKindToString(g);
+    }
+}
+
+TEST(AjianMotionTests, SparsePoseDensities7_13_21AndSystemSparseModeWork)
+{
+    AjianSparseTargets targets;
+    targets.HasHeadTarget = true;
+    targets.HeadTarget = Mathematics::Vector3(0.06f, 1.58f, 0.14f);
+    targets.HasLeftHandTarget = true;
+    targets.LeftHandTarget = Mathematics::Vector3(-0.32f, 1.32f, 0.38f);
+    targets.HasRightHandTarget = true;
+    targets.RightHandTarget = Mathematics::Vector3(0.36f, 1.44f, 0.32f);
+    targets.HasLeftFootTarget = true;
+    targets.LeftFootTarget = Mathematics::Vector3(-0.10f, 0.16f, 0.14f);
+    targets.HasRightFootTarget = true;
+    targets.RightFootTarget = Mathematics::Vector3(0.10f, 0.06f, -0.08f);
+
+    Animation::CanonicalHumanoidPose pose7, pose13, pose21;
+    targets.InputPoseCount = 7u;
+    ReconstructPoseFromSparseTargets(targets, pose7);
+    targets.InputPoseCount = 13u;
+    ReconstructPoseFromSparseTargets(targets, pose13);
+    targets.InputPoseCount = 21u;
+    ReconstructPoseFromSparseTargets(targets, pose21);
+
+    // 13-pose and 21-pose add clavicle/ankle/wrist conditioning beyond 7-pose core IK.
+    EXPECT_EQ(pose7.HasRotation[static_cast<std::size_t>(Animation::HumanBone::RightHand)], 0u);
+    EXPECT_EQ(pose21.HasRotation[static_cast<std::size_t>(Animation::HumanBone::RightHand)], 1u);
+    EXPECT_EQ(pose13.HasRotation[static_cast<std::size_t>(Animation::HumanBone::LeftFoot)], 1u);
+
+    // Wire SparseReconstructionMode directly through AjianMotionSystem.
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::AjianMotion comp{};
+    comp.SparseReconstructionMode = true;
+    comp.SparsePoseCount = Components::AjianSparseInputDensity::Poses13;
+    comp.SparseRightHandTarget = Mathematics::Vector3(0.42f, 1.50f, 0.35f);
+    comp.RequestSeek(1.25f);
+    world.AddComponentImmediate(entity, comp);
+
+    AjianMotionSystem system;
+    system.Update(world, 0.016f);
+
+    const auto* updated = world.GetComponent<Components::AjianMotion>(entity);
+    ASSERT_NE(updated, nullptr);
+    EXPECT_NEAR(updated->ElapsedSeconds, 1.266f, 0.02f);
+
+    AjianMotionSystem::ReleaseEntity(world.GetWorldId(), entity);
+}
+
+TEST(AjianMotionTests, SceneSchemaRoundTripsFullUpstreamFeatureSetAndPromptSummary)
+{
+    RegisterAjianMotionSceneSchemas();
+    const Scene::ISceneComponentSchema* schema = Scene::SceneSchemaRegistry::Find("AjianMotion");
+    ASSERT_NE(schema, nullptr);
+
+    ECS::World world;
+    const ECS::EntityHandle src = world.CreateEntity();
+    Components::AjianMotion orig{};
+    orig.Looping = false;
+    orig.UseSkillPreset = true;
+    orig.SkillPresetIndex = 21;
+    orig.TravelDirection = Components::AjianTravelDirection::TurnLeft;
+    orig.GesturePreset = Components::AjianGesturePreset::ChopCut;
+    orig.GestureWeight = 0.75f;
+    orig.SparseReconstructionMode = true;
+    orig.SparsePoseCount = Components::AjianSparseInputDensity::Poses13;
+    orig.SparseRightHandTarget = Mathematics::Vector3(0.41f, 1.33f, 0.29f);
+    orig.ShowSkeleton = true;
+    orig.ShowActor = false;
+    orig.ShowSceneryPath = true;
+    orig.ShowPropTrail = true;
+    orig.FocusMode = true;
+    orig.CameraPreset = Components::AjianCameraPreset::Side90;
+    orig.SetClipPath("Exports/AjianMotion/test_clip.json");
+    world.AddComponentImmediate(src, orig);
+
+    std::vector<std::string> lines;
+    const Scene::SceneWriteContext writeCtx = Scene::SceneWriteContext::WithoutWorld();
+    schema->Serialize(world, src, writeCtx, lines);
+    ASSERT_FALSE(lines.empty());
+
+    const ECS::EntityHandle dst = world.CreateEntity();
+    Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t eq = line.find('=');
+        const std::size_t dot = line.find('.');
+        ASSERT_NE(eq, std::string::npos);
+        ASSERT_NE(dot, std::string::npos);
+        const std::string prop = TrimWhitespace(line.substr(dot + 1u, eq - dot - 1u));
+        const std::string val = TrimWhitespace(line.substr(eq + 1u));
+        std::string err;
+        ASSERT_TRUE(schema->ApplyProperty(world, dst, readCtx, prop, val, &err)) << prop << ": " << err;
+    }
+
+    const auto* loaded = world.GetComponent<Components::AjianMotion>(dst);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_FALSE(loaded->Looping);
+    EXPECT_TRUE(loaded->UseSkillPreset);
+    EXPECT_EQ(loaded->SkillPresetIndex, 21);
+    EXPECT_EQ(loaded->TravelDirection, Components::AjianTravelDirection::TurnLeft);
+    EXPECT_EQ(loaded->GesturePreset, Components::AjianGesturePreset::ChopCut);
+    EXPECT_TRUE(loaded->SparseReconstructionMode);
+    EXPECT_EQ(loaded->SparsePoseCount, Components::AjianSparseInputDensity::Poses13);
+    EXPECT_NEAR(loaded->SparseRightHandTarget.x, 0.41f, 1e-4f);
+    EXPECT_FALSE(loaded->ShowActor);
+    EXPECT_TRUE(loaded->ShowPropTrail);
+    EXPECT_EQ(loaded->CameraPreset, Components::AjianCameraPreset::Side90);
+    EXPECT_EQ(loaded->GetClipPathView(), "Exports/AjianMotion/test_clip.json");
+
+    const std::string prompt = BuildAjianPromptSummary(*loaded);
+    EXPECT_NE(prompt.find("Ajian Motion"), std::string::npos);
+    EXPECT_NE(prompt.find("13 input poses"), std::string::npos);
+    EXPECT_NE(prompt.find("Turn Left"), std::string::npos);
+}
+
+TEST(AjianMotionTests, FileImportExportAndUpstreamFlatPosesJsonWork)
+{
+    AjianGaitParams params;
+    const AjianMotionClip clip = BuildClipFromGait(AjianGaitMode::Walk, params, 0.4f, 10.0f, "FileRoundTrip");
+    const std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "lucia_ajian_motion_test";
+    const std::filesystem::path jsonPath = tmpDir / "roundtrip.json";
+    const std::filesystem::path bvhPath = tmpDir / "roundtrip.bvh";
+
+    std::string err;
+    ASSERT_TRUE(SaveAjianClipToFile(clip, jsonPath, true, 10.0f, &err)) << err;
+    ASSERT_TRUE(SaveAjianClipToFile(clip, bvhPath, false, 10.0f, &err)) << err;
+
+    AjianMotionClip loadedJson;
+    ASSERT_TRUE(LoadAjianClipFromFile(jsonPath, loadedJson, &err)) << err;
+    EXPECT_EQ(loadedJson.Frames.size(), clip.Frames.size());
+
+    AjianMotionClip loadedBvh;
+    ASSERT_TRUE(LoadAjianClipFromFile(bvhPath, loadedBvh, &err)) << err;
+    EXPECT_EQ(loadedBvh.Frames.size(), clip.Frames.size());
+
+    // Upstream MIT 207-float flat pose track format compatibility.
+    std::string upstreamRow = "[0.0, 0.96, 0.0";
+    for (int j = 0; j < 51; ++j)
+        upstreamRow += ", 0.0, 0.0, 0.0, 1.0";
+    upstreamRow += "]";
+    const std::string upstreamJson =
+        "{\"preset\":\"move/firstwalk\",\"duration\":1.0,\"poses\":[" + upstreamRow + "," + upstreamRow + "]}";
+    AjianMotionClip upstreamClip;
+    ASSERT_TRUE(ImportClipFromJson51(upstreamJson, upstreamClip, &err)) << err;
+    EXPECT_EQ(upstreamClip.Name, "move/firstwalk");
+    EXPECT_EQ(upstreamClip.Frames.size(), 2u);
+    EXPECT_NEAR(upstreamClip.GetDurationSeconds(), 1.0f, 1e-4f);
+
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
 }

@@ -2,13 +2,14 @@
 
 #include "Mathematics/Angle.h"
 #include "Mathematics/Quaternion.h"
+#include "Types/StringUtils.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
+#include <fstream>
 #include <iomanip>
 #include <sstream>
 #include <vector>
@@ -24,6 +25,7 @@ using Mathematics::Vector3;
 using Json = nlohmann::json;
 
 constexpr std::size_t kJointCount51 = 51u;
+constexpr std::size_t kUpstreamPoseRowFloats = 3u + kJointCount51 * 4u; // 207 floats
 
 // 21 body bones + 30 finger bones = 51 canonical export joints.
 const std::array<AjianJointDescriptor, kJointCount51>& JointTable51()
@@ -110,8 +112,6 @@ Vector3 QuaternionToZxyDegrees(const Quaternion& qRaw)
 {
     const Quaternion q = qRaw.Normalized();
     const glm::mat3 m = glm::mat3_cast(q.GetGLM());
-    // R = Rz(z) * Rx(x) * Ry(y)
-    // m[1][2] = sin(x) (column-major: m[col][row], so row 2 col 1 is m[1][2])
     const float sx = std::clamp(m[1][2], -1.0f, 1.0f);
     const float x = std::asin(sx);
     float z = 0.0f;
@@ -177,6 +177,58 @@ struct ParsedBvhJoint
     HumanBone Bone = HumanBone::None;
     std::vector<std::string> Channels;
 };
+
+bool ImportUpstreamPosesJson(const Json& doc, AjianMotionClip& outClip, std::string* outError)
+{
+    const auto& poses = doc["poses"];
+    if (!poses.is_array() || poses.empty())
+    {
+        if (outError) *outError = "Upstream JSON poses array is empty.";
+        return false;
+    }
+
+    const auto& table = JointTable51();
+    const float duration = doc.value("duration", 0.0f);
+    const std::size_t count = poses.size();
+    const float safeDuration = (std::isfinite(duration) && duration > 0.0f)
+                                   ? duration
+                                   : static_cast<float>(std::max<std::size_t>(1u, count - 1u)) / 60.0f;
+    const float dt = (count > 1u) ? (safeDuration / static_cast<float>(count - 1u)) : 0.0f;
+
+    outClip.Name = doc.value("preset", doc.value("name", "ImportedUpstreamJson"));
+    outClip.Looping = true;
+    outClip.Frames.reserve(count);
+
+    for (std::size_t f = 0; f < count; ++f)
+    {
+        const Json& row = poses[f];
+        if (!row.is_array() || row.size() < kUpstreamPoseRowFloats)
+        {
+            if (outError) *outError = "Upstream pose row must contain at least 207 numeric values.";
+            return false;
+        }
+        AjianMotionFrame frame;
+        frame.TimeSeconds = static_cast<float>(f) * dt;
+        frame.Pose.Reset();
+        if (row[0].is_number() && row[1].is_number() && row[2].is_number())
+            frame.Pose.SetRootTranslation(Vector3(row[0].get<float>(), row[1].get<float>(), row[2].get<float>()));
+
+        for (std::size_t j = 0; j < kJointCount51; ++j)
+        {
+            const std::size_t base = 3u + j * 4u;
+            if (!row[base + 0u].is_number() || !row[base + 1u].is_number() ||
+                !row[base + 2u].is_number() || !row[base + 3u].is_number())
+                continue;
+            frame.Pose.SetRotation(
+                table[j].Bone,
+                Quaternion(row[base + 3u].get<float>(), row[base + 0u].get<float>(),
+                           row[base + 1u].get<float>(), row[base + 2u].get<float>()));
+        }
+        frame.Pose.Sanitize();
+        outClip.Frames.push_back(std::move(frame));
+    }
+    return true;
+}
 
 } // namespace
 
@@ -451,7 +503,17 @@ bool ImportClipFromJson51(std::string_view jsonText,
         return false;
     }
 
-    if (!doc.is_object() || !doc.contains("joints") || !doc["joints"].is_array() ||
+    if (!doc.is_object())
+    {
+        if (outError) *outError = "Root JSON value must be an object.";
+        return false;
+    }
+
+    // Support upstream MIT 207-float flat poses tracks alongside Lucia's json51 schema.
+    if (doc.contains("poses") && doc["poses"].is_array() && !doc.contains("frames"))
+        return ImportUpstreamPosesJson(doc, outClip, outError);
+
+    if (!doc.contains("joints") || !doc["joints"].is_array() ||
         !doc.contains("frames") || !doc["frames"].is_array())
     {
         if (outError) *outError = "Missing joints or frames array in 51-joint JSON.";
@@ -523,6 +585,77 @@ bool ImportClipFromJson51(std::string_view jsonText,
     }
 
     outClip.SortFrames();
+    return true;
+}
+
+bool LoadAjianClipFromFile(const std::filesystem::path& filePath,
+                           AjianMotionClip& outClip,
+                           std::string* outError)
+{
+    outClip = {};
+    if (filePath.empty())
+    {
+        if (outError) *outError = "Motion file path is empty.";
+        return false;
+    }
+
+    std::ifstream in(filePath, std::ios::binary);
+    if (!in.is_open())
+    {
+        if (outError) *outError = "Could not open motion file: " + filePath.string();
+        return false;
+    }
+
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    const std::string payload = buffer.str();
+    const std::string ext = filePath.extension().string();
+
+    bool ok = false;
+    if (EndsWithIgnoreCase(ext, ".bvh"))
+        ok = ImportClipFromBvh(payload, outClip, outError);
+    else if (EndsWithIgnoreCase(ext, ".json"))
+        ok = ImportClipFromJson51(payload, outClip, outError);
+    else
+    {
+        if (outError) *outError = "Unsupported motion extension (expected .json or .bvh): " + ext;
+        return false;
+    }
+
+    if (ok && (outClip.Name.empty() || outClip.Name == "ImportedBvh" || outClip.Name == "ImportedJson51"))
+        outClip.Name = filePath.stem().string();
+    return ok;
+}
+
+bool SaveAjianClipToFile(const AjianMotionClip& clip,
+                         const std::filesystem::path& filePath,
+                         bool asJson,
+                         float fps,
+                         std::string* outError)
+{
+    if (filePath.empty())
+    {
+        if (outError) *outError = "Export file path is empty.";
+        return false;
+    }
+
+    std::error_code ec;
+    if (filePath.has_parent_path())
+        std::filesystem::create_directories(filePath.parent_path(), ec);
+
+    const std::string payload = asJson ? ExportClipToJson51(clip, fps) : ExportClipToBvh(clip, fps);
+    std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open())
+    {
+        if (outError) *outError = "Could not open export file for writing: " + filePath.string();
+        return false;
+    }
+    out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    if (!out.good())
+    {
+        if (outError) *outError = "Write error while saving " + filePath.string();
+        return false;
+    }
     return true;
 }
 
