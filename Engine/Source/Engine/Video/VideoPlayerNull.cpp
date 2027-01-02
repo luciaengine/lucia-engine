@@ -51,6 +51,13 @@ bool VideoPlayer::ExtractAudioWaveformPeaks(const std::string&, int, std::vector
     outDurationSeconds = 0.0f;
     return false;
 }
+bool VideoPlayer::ExtractAudioMonoPcm(const std::string&, int, float, std::vector<float>& outSamples,
+                                      float& outDurationSeconds)
+{
+    outSamples.clear();
+    outDurationSeconds = 0.0f;
+    return false;
+}
 bool VideoPlayer::ExtractEmbeddedSubtitles(const std::string&, std::vector<VideoSubtitleTrack>& outTracks)
 {
     outTracks.clear();

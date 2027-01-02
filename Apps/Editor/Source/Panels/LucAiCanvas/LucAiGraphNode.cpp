@@ -504,11 +504,23 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
             waveHost->SetId({});
             auto wave = std::make_unique<AudioWaveformBar>([resolved](float ratio) {
                 auto& player = BoardAudioPreviewPlayer::Get();
-                if (!player.IsLoaded(resolved))
-                    player.TogglePlay(resolved);
-                const float dur = player.GetDuration();
+                if (player.IsPlaying(resolved))
+                {
+                    const float dur = player.GetDuration();
+                    if (dur > 0.0f)
+                        player.Seek(ratio * dur);
+                    return;
+                }
+                const float dur = player.IsLoaded(resolved)
+                    ? player.GetDuration()
+                    : BoardAudioWaveformCache::Get().QueryOrRequest(resolved, 96).DurationSeconds;
                 if (dur > 0.0f)
-                    player.Seek(ratio * dur);
+                {
+                    const float target = ratio * dur;
+                    if (player.IsLoaded(resolved))
+                        player.Seek(target);
+                    player.ScrubAudio(resolved, target);
+                }
             });
             wave->Style().Set(Style::Width, StyleLength::Percent(100.0f));
             wave->Style().Set(Style::Height, StyleLength::Percent(100.0f));

@@ -939,7 +939,7 @@ bool ExtractThumbnailFrameRgbaFfmpeg(const std::string& path, int maxLongEdge,
 
 namespace
 {
-float ReadSampleAbs(const AVFrame* frame, int channel, int sample)
+float ReadSampleSigned(const AVFrame* frame, int channel, int sample)
 {
     const auto fmt = static_cast<AVSampleFormat>(frame->format);
     const bool planar = av_sample_fmt_is_planar(fmt) != 0;
@@ -953,38 +953,43 @@ float ReadSampleAbs(const AVFrame* frame, int channel, int sample)
     {
     case AV_SAMPLE_FMT_U8:
     case AV_SAMPLE_FMT_U8P:
-        return std::abs((static_cast<float>(ptr[idx]) - 128.0f) / 128.0f);
+        return (static_cast<float>(ptr[idx]) - 128.0f) / 128.0f;
     case AV_SAMPLE_FMT_S16:
     case AV_SAMPLE_FMT_S16P:
     {
         int16_t v = 0;
         std::memcpy(&v, ptr + idx * sizeof(int16_t), sizeof(int16_t));
-        return std::abs(static_cast<float>(v) / 32768.0f);
+        return static_cast<float>(v) / 32768.0f;
     }
     case AV_SAMPLE_FMT_S32:
     case AV_SAMPLE_FMT_S32P:
     {
         int32_t v = 0;
         std::memcpy(&v, ptr + idx * sizeof(int32_t), sizeof(int32_t));
-        return std::abs(static_cast<float>(static_cast<double>(v) / 2147483648.0));
+        return static_cast<float>(static_cast<double>(v) / 2147483648.0);
     }
     case AV_SAMPLE_FMT_FLT:
     case AV_SAMPLE_FMT_FLTP:
     {
         float v = 0.0f;
         std::memcpy(&v, ptr + idx * sizeof(float), sizeof(float));
-        return std::isfinite(v) ? std::abs(v) : 0.0f;
+        return std::isfinite(v) ? v : 0.0f;
     }
     case AV_SAMPLE_FMT_DBL:
     case AV_SAMPLE_FMT_DBLP:
     {
         double v = 0.0;
         std::memcpy(&v, ptr + idx * sizeof(double), sizeof(double));
-        return std::isfinite(v) ? static_cast<float>(std::abs(v)) : 0.0f;
+        return std::isfinite(v) ? static_cast<float>(v) : 0.0f;
     }
     default:
         return 0.0f;
     }
+}
+
+float ReadSampleAbs(const AVFrame* frame, int channel, int sample)
+{
+    return std::abs(ReadSampleSigned(frame, channel, sample));
 }
 
 std::string CleanSubtitleText(std::string_view raw, bool isAss)
@@ -1237,6 +1242,166 @@ bool ExtractAudioWaveformPeaksFfmpeg(const std::string& path, int maxBuckets,
     return true;
 }
 
+bool ExtractAudioMonoPcmFfmpeg(const std::string& path, int targetSampleRate,
+                               float maxDurationSeconds,
+                               std::vector<float>& outSamples,
+                               float& outDurationSeconds)
+{
+    outSamples.clear();
+    outDurationSeconds = 0.0f;
+    if (path.empty())
+        return false;
+
+    const int targetRate = std::clamp(targetSampleRate, 8000, 48000);
+    const float maxDur = std::clamp(maxDurationSeconds, 1.0f, 300.0f);
+    const size_t maxOutSamples = static_cast<size_t>(static_cast<double>(maxDur) * static_cast<double>(targetRate));
+
+    AVFormatContext* formatCtx = nullptr;
+    if (avformat_open_input(&formatCtx, path.c_str(), nullptr, nullptr) < 0)
+        return false;
+    auto cleanupFormat = [&] {
+        if (formatCtx)
+            avformat_close_input(&formatCtx);
+    };
+    if (avformat_find_stream_info(formatCtx, nullptr) < 0)
+    {
+        cleanupFormat();
+        return false;
+    }
+
+    int streamIndex = kNoStream;
+    for (unsigned int i = 0; i < formatCtx->nb_streams; ++i)
+    {
+        if (formatCtx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
+        {
+            streamIndex = static_cast<int>(i);
+            break;
+        }
+    }
+    if (streamIndex == kNoStream)
+    {
+        cleanupFormat();
+        return false;
+    }
+
+    AVStream* stream = formatCtx->streams[streamIndex];
+    const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
+    if (!codec)
+    {
+        cleanupFormat();
+        return false;
+    }
+    AVCodecContext* codecCtx = avcodec_alloc_context3(codec);
+    if (!codecCtx || avcodec_parameters_to_context(codecCtx, stream->codecpar) < 0 ||
+        avcodec_open2(codecCtx, codec, nullptr) < 0)
+    {
+        if (codecCtx)
+            avcodec_free_context(&codecCtx);
+        cleanupFormat();
+        return false;
+    }
+
+    const double timeBase = av_q2d(stream->time_base);
+    double duration = 0.0;
+    if (stream->duration != AV_NOPTS_VALUE && stream->duration > 0 && timeBase > 0.0)
+        duration = static_cast<double>(stream->duration) * timeBase;
+    else if (formatCtx->duration != AV_NOPTS_VALUE && formatCtx->duration > 0)
+        duration = static_cast<double>(formatCtx->duration) / static_cast<double>(AV_TIME_BASE);
+
+    const int srcRate = std::max(1, codecCtx->sample_rate);
+    const double step = static_cast<double>(srcRate) / static_cast<double>(targetRate);
+    double srcPos = 0.0;
+    int64_t totalSourceSamples = 0;
+    float prevSample = 0.0f;
+    bool hasPrevSample = false;
+
+    if (duration > 0.0)
+        outSamples.reserve(std::min(maxOutSamples, static_cast<size_t>(duration * targetRate) + 64u));
+
+    AVFrame* frame = av_frame_alloc();
+    AVPacket* packet = av_packet_alloc();
+
+    auto consumeFrame = [&](const AVFrame* f) {
+        if (!f || f->nb_samples <= 0 || outSamples.size() >= maxOutSamples)
+            return;
+        const int channels = std::max(1, f->ch_layout.nb_channels);
+        const int64_t frameStart = totalSourceSamples;
+        const int64_t frameEnd = frameStart + f->nb_samples;
+        while (outSamples.size() < maxOutSamples && srcPos < static_cast<double>(frameEnd))
+        {
+            const double localPos = srcPos - static_cast<double>(frameStart);
+            float sample = 0.0f;
+            if (localPos < 0.0 && hasPrevSample)
+            {
+                const float frac = static_cast<float>(localPos + 1.0);
+                float cur0 = 0.0f;
+                for (int c = 0; c < channels; ++c)
+                    cur0 += ReadSampleSigned(f, c, 0);
+                cur0 /= static_cast<float>(channels);
+                sample = Math::Lerp(prevSample, cur0, Math::Clamp01(frac));
+            }
+            else
+            {
+                const int idx0 = std::clamp(static_cast<int>(localPos), 0, f->nb_samples - 1);
+                const int idx1 = std::min(idx0 + 1, f->nb_samples - 1);
+                const float frac = Math::Clamp01(static_cast<float>(localPos - static_cast<double>(idx0)));
+                float s0 = 0.0f;
+                float s1 = 0.0f;
+                for (int c = 0; c < channels; ++c)
+                {
+                    s0 += ReadSampleSigned(f, c, idx0);
+                    s1 += ReadSampleSigned(f, c, idx1);
+                }
+                const float invCh = 1.0f / static_cast<float>(channels);
+                sample = s0 * invCh + (s1 - s0) * invCh * frac;
+            }
+            outSamples.push_back(std::clamp(sample, -1.0f, 1.0f));
+            srcPos += step;
+        }
+        float last = 0.0f;
+        for (int c = 0; c < channels; ++c)
+            last += ReadSampleSigned(f, c, f->nb_samples - 1);
+        prevSample = last / static_cast<float>(channels);
+        hasPrevSample = true;
+        totalSourceSamples = frameEnd;
+    };
+
+    if (frame && packet)
+    {
+        while (outSamples.size() < maxOutSamples && av_read_frame(formatCtx, packet) >= 0)
+        {
+            if (packet->stream_index != streamIndex)
+            {
+                av_packet_unref(packet);
+                continue;
+            }
+            const int sent = avcodec_send_packet(codecCtx, packet);
+            av_packet_unref(packet);
+            if (sent < 0 && sent != AVERROR(EAGAIN))
+                continue;
+            while (avcodec_receive_frame(codecCtx, frame) == 0)
+                consumeFrame(frame);
+        }
+        avcodec_send_packet(codecCtx, nullptr);
+        while (outSamples.size() < maxOutSamples && avcodec_receive_frame(codecCtx, frame) == 0)
+            consumeFrame(frame);
+    }
+
+    if (packet)
+        av_packet_free(&packet);
+    if (frame)
+        av_frame_free(&frame);
+    avcodec_free_context(&codecCtx);
+    cleanupFormat();
+
+    if (outSamples.empty())
+        return false;
+    if (duration <= 0.0 && totalSourceSamples > 0)
+        duration = static_cast<double>(totalSourceSamples) / static_cast<double>(srcRate);
+    outDurationSeconds = static_cast<float>(std::max(0.0, duration));
+    return true;
+}
+
 bool ExtractEmbeddedSubtitlesFfmpeg(const std::string& path,
                                     std::vector<VideoSubtitleTrack>& outTracks)
 {
@@ -1410,6 +1575,13 @@ bool VideoPlayer::ExtractAudioWaveformPeaks(const std::string& path, int maxBuck
                                             float& outDurationSeconds)
 {
     return ExtractAudioWaveformPeaksFfmpeg(path, maxBuckets, outPeaks, outDurationSeconds);
+}
+bool VideoPlayer::ExtractAudioMonoPcm(const std::string& path, int targetSampleRate,
+                                      float maxDurationSeconds,
+                                      std::vector<float>& outSamples,
+                                      float& outDurationSeconds)
+{
+    return ExtractAudioMonoPcmFfmpeg(path, targetSampleRate, maxDurationSeconds, outSamples, outDurationSeconds);
 }
 bool VideoPlayer::ExtractEmbeddedSubtitles(const std::string& path,
                                            std::vector<VideoSubtitleTrack>& outTracks)

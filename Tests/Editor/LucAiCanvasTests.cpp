@@ -2767,6 +2767,62 @@ TEST(LucAiCanvasTests, AudioWaveformExtractionReadsPcmWavPeaks)
     BoardAudioWaveformCache::Get().Shutdown();
 }
 
+TEST(LucAiCanvasTests, BoardAudioScrubExtractsMonoPcmAndTriggersGrain)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("lucai-scrub-audio"));
+    const auto wav = temp.Path() / "tone.wav";
+    constexpr uint32_t kRate = 16000;
+    constexpr uint32_t kSamples = kRate / 2;
+    std::vector<int16_t> pcm(kSamples, 0);
+    for (uint32_t i = kSamples / 2; i < kSamples; ++i)
+        pcm[i] = static_cast<int16_t>((i % 20 < 10) ? 20000 : -20000);
+    const uint32_t dataBytes = kSamples * sizeof(int16_t);
+    const uint32_t riffSize = 36 + dataBytes;
+    std::ofstream out(wav, std::ios::binary);
+    out.write("RIFF", 4);
+    out.write(reinterpret_cast<const char*>(&riffSize), 4);
+    out.write("WAVEfmt ", 8);
+    constexpr uint32_t kFmtSize = 16;
+    constexpr uint16_t kPcm = 1, kCh = 1, kAlign = 2, kBits = 16;
+    constexpr uint32_t kByteRate = kRate * kAlign;
+    out.write(reinterpret_cast<const char*>(&kFmtSize), 4);
+    out.write(reinterpret_cast<const char*>(&kPcm), 2);
+    out.write(reinterpret_cast<const char*>(&kCh), 2);
+    out.write(reinterpret_cast<const char*>(&kRate), 4);
+    out.write(reinterpret_cast<const char*>(&kByteRate), 4);
+    out.write(reinterpret_cast<const char*>(&kAlign), 2);
+    out.write(reinterpret_cast<const char*>(&kBits), 2);
+    out.write("data", 4);
+    out.write(reinterpret_cast<const char*>(&dataBytes), 4);
+    out.write(reinterpret_cast<const char*>(pcm.data()), dataBytes);
+    out.close();
+
+    std::vector<float> samples;
+    float duration = 0.0f;
+    ASSERT_TRUE(BoardAudioPreviewPlayer::ExtractMonoPcmSync(wav, 24000, 30.0f, samples, duration));
+    EXPECT_NEAR(duration, 0.5f, 0.05f);
+    EXPECT_NEAR(static_cast<double>(samples.size()), 12000.0, 200.0);
+
+    float earlyPeak = 0.0f;
+    for (size_t i = 0; i < 1000 && i < samples.size(); ++i)
+        earlyPeak = std::max(earlyPeak, std::abs(samples[i]));
+    float latePeak = 0.0f;
+    for (size_t i = 8000; i < samples.size(); ++i)
+        latePeak = std::max(latePeak, std::abs(samples[i]));
+    EXPECT_LT(earlyPeak, 0.05f);
+    EXPECT_GT(latePeak, 0.5f);
+
+    auto& player = BoardAudioPreviewPlayer::Get();
+    player.ScrubAudio(wav, 0.35f);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!player.IsScrubGrainActive() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT_TRUE(player.IsScrubGrainActive());
+    player.StopScrubAudio();
+    EXPECT_FALSE(player.IsScrubGrainActive());
+    player.Stop();
+}
+
 TEST(LucAiCanvasTests, VerticalStripArrangesPromptsLeftAssetsMiddleAndVideosRight)
 {
     Graph::Model graph;

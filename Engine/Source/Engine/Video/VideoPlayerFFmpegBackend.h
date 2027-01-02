@@ -72,6 +72,11 @@ bool ExtractAudioWaveformPeaksFfmpeg(const std::string& path, int maxBuckets,
                                      std::vector<float>& outPeaks,
                                      float& outDurationSeconds);
 
+bool ExtractAudioMonoPcmFfmpeg(const std::string& path, int targetSampleRate,
+                               float maxDurationSeconds,
+                               std::vector<float>& outSamples,
+                               float& outDurationSeconds);
+
 bool ExtractEmbeddedSubtitlesFfmpeg(const std::string& path,
                                     std::vector<VideoSubtitleTrack>& outTracks);
 

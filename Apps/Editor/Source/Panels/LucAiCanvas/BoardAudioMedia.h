@@ -68,6 +68,16 @@ public:
     void Stop();
     void Seek(float timeSeconds);
 
+    /// Plays a brief fade-windowed audio grain around `timeSeconds` for scrub feedback.
+    void ScrubAudio(const std::filesystem::path& path, float timeSeconds);
+    void StopScrubAudio();
+    bool IsScrubGrainActive() const;
+
+    /// Synchronously extracts resampled mono float PCM (used by scrub jobs and unit tests).
+    static bool ExtractMonoPcmSync(const std::filesystem::path& path, int targetSampleRate,
+                                   float maxDurationSeconds, std::vector<float>& outSamples,
+                                   float& outDurationSeconds);
+
     bool IsLoaded(const std::filesystem::path& path) const;
     bool IsPlaying(const std::filesystem::path& path) const;
     bool IsPlayingAny() const;

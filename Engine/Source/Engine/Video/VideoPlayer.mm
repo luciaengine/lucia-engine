@@ -1224,6 +1224,23 @@ bool VideoPlayer::ExtractAudioWaveformPeaks(const std::string& path, int maxBuck
 #endif
 }
 
+bool VideoPlayer::ExtractAudioMonoPcm(const std::string& path, int targetSampleRate,
+                                      float maxDurationSeconds,
+                                      std::vector<float>& outSamples,
+                                      float& outDurationSeconds)
+{
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    return ExtractAudioMonoPcmFfmpeg(path, targetSampleRate, maxDurationSeconds, outSamples, outDurationSeconds);
+#else
+    (void)path;
+    (void)targetSampleRate;
+    (void)maxDurationSeconds;
+    outSamples.clear();
+    outDurationSeconds = 0.0f;
+    return false;
+#endif
+}
+
 bool VideoPlayer::ExtractEmbeddedSubtitles(const std::string& path,
                                            std::vector<VideoSubtitleTrack>& outTracks)
 {

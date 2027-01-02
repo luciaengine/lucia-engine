@@ -117,6 +117,14 @@ public:
                                           std::vector<float>& outPeaks,
                                           float& outDurationSeconds);
 
+    /// Extracts a mono float PCM track resampled to `targetSampleRate` (capped at
+    /// `maxDurationSeconds`) from the first audio stream of `path`, plus the decoded
+    /// duration in seconds.
+    static bool ExtractAudioMonoPcm(const std::string& path, int targetSampleRate,
+                                    float maxDurationSeconds,
+                                    std::vector<float>& outSamples,
+                                    float& outDurationSeconds);
+
     /// Extracts text-based embedded subtitle tracks from `path`. Returns false when none
     /// exist or subtitle decoding is unavailable.
     static bool ExtractEmbeddedSubtitles(const std::string& path,

@@ -1,5 +1,7 @@
+#include "Panels/LucAiCanvas/BoardAudioMedia.h"
 #include "Panels/LucAiCanvas/BoardLayout.h"
 #include "Panels/VideoPlayerModal.h"
+#include "Types/PathUtils.h"
 
 #include "Core/Engine.h"
 #include "Editor/Assets/EditorAssetActions.h"
@@ -49,6 +51,12 @@ constexpr const char* kVideoPlayerFrameTextureName = "video_player_frame";
 constexpr const char* kVideoPlayerSplitFrameTextureName = "video_player_frame_b";
 constexpr const char* kLayoutAssetPath = "UI/controls/VideoPlayerModal/VideoPlayerModal.uxml";
 constexpr const char* kStyleAssetPath = "UI/controls/VideoPlayerModal/VideoPlayerModal.css";
+
+void TriggerScrubAudio(const std::string& path, const Video::VideoPlayer& player, float timeSeconds)
+{
+    if (!path.empty() && !player.IsPlaying() && !player.IsMuted())
+        Editor::LucAi::BoardAudioPreviewPlayer::Get().ScrubAudio(PathFromUtf8(path), timeSeconds);
+}
 // The ids BuildUI requires. A layout that lacks one does not load.
 constexpr std::array<std::string_view, 11> kRequiredIds = {
     "vpm-window",
@@ -399,6 +407,7 @@ void VideoPlayerModal::BuildUI()
                 const float dur = target.GetDuration();
                 if (dur > 0.0f && target.GetCurrentTime() >= dur - 0.05f)
                     target.Seek(0.0f);
+                Editor::LucAi::BoardAudioPreviewPlayer::Get().StopScrubAudio();
                 focusSplitAudio(side);
                 target.Play();
             }
@@ -519,6 +528,7 @@ void VideoPlayerModal::BuildUI()
                     return;
                 const float targetTime = std::clamp(m_VideoScrubStartTime + (dx / areaW) * duration, 0.0f, duration);
                 target.Seek(targetTime);
+                TriggerScrubAudio(side == 1 ? m_SplitVideoPath : m_VideoPath, target, targetTime);
                 if (side == 0)
                 {
                     if (m_SeekFill)
@@ -572,6 +582,7 @@ void VideoPlayerModal::BuildUI()
                 const float step = wheel > 0.0f ? kFrameStepSeconds : -kFrameStepSeconds;
                 const float targetTime = std::clamp(target.GetCurrentTime() + step, 0.0f, duration);
                 target.Seek(targetTime);
+                TriggerScrubAudio(side == 1 ? m_SplitVideoPath : m_VideoPath, target, targetTime);
                 if (side == 0)
                 {
                     SyncAnnotationOverlay();
@@ -602,6 +613,7 @@ void VideoPlayerModal::BuildUI()
             const float ratio = Math::Clamp01((pointerX - m_SeekBar->GetLayoutX()) / barW);
             const float targetTime = ratio * dur;
             Seek(targetTime);
+            TriggerScrubAudio(m_VideoPath, m_Player, targetTime);
             if (m_SeekFill)
                 m_SeekFill->Style().Set(Style::Width, StyleLength::Percent(ratio * 100.0f));
             if (m_TimeLabel)
@@ -1354,6 +1366,7 @@ void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button
         }
         m_Player.SetLoop(false);
         m_Player.SetMuted(false);
+        Editor::LucAi::BoardAudioPreviewPlayer::Get().StopScrubAudio();
         m_Player.Play();
         m_Open = true;
         LoadSubtitles(path, subtitleLang);
@@ -1429,6 +1442,7 @@ void VideoPlayerModal::Open(const std::string& videoPath, const std::string& tit
     m_Player.Load(videoPath);
     m_Player.SetLoop(loop);
     m_Player.SetMuted(false);
+    Editor::LucAi::BoardAudioPreviewPlayer::Get().StopScrubAudio();
     m_Player.Play();
     m_Open = true;
     LoadSubtitles(videoPath, {});
@@ -1466,6 +1480,7 @@ void VideoPlayerModal::Close()
 {
     if (m_Inline)
         ReleasePreview();
+    Editor::LucAi::BoardAudioPreviewPlayer::Get().StopScrubAudio();
     m_Open = false;
     m_SplitMode = false;
     m_AnnotateMode = false;
@@ -1551,6 +1566,7 @@ void VideoPlayerModal::ScrubPreview(const std::string& path, UIElement* image, B
     }
     const float targetTime = Math::Clamp01(ratio) * std::max(0.0f, m_Player.GetDuration());
     Seek(targetTime);
+    TriggerScrubAudio(path, m_Player, targetTime);
     UpdateSubtitleText(targetTime);
     UpdateControlState();
 }
@@ -1567,6 +1583,7 @@ void VideoPlayerModal::StepFrame(int deltaFrames)
     const float duration = std::max(0.0f, m_Player.GetDuration());
     const float targetTime = std::clamp(m_Player.GetCurrentTime() + static_cast<float>(deltaFrames) * kFrameStepSeconds, 0.0f, duration);
     Seek(targetTime);
+    TriggerScrubAudio(m_VideoPath, m_Player, targetTime);
     UpdateSubtitleText(targetTime);
     UpdateControlState();
 }
@@ -1675,6 +1692,7 @@ void VideoPlayerModal::PollGamepadInput()
                 m_SplitPlayer.Pause();
             const float target = std::clamp(m_Player.GetCurrentTime() + scrubAxis * std::max(1.0f, dur * 0.5f) * dt, 0.0f, dur);
             Seek(target);
+            TriggerScrubAudio(m_VideoPath, m_Player, target);
             UpdateSubtitleText(target);
             UpdateControlState();
         }
@@ -1855,6 +1873,7 @@ void VideoPlayerModal::TogglePlayback()
         {
             Seek(0.0f);
         }
+        Editor::LucAi::BoardAudioPreviewPlayer::Get().StopScrubAudio();
         m_Player.Play();
         if (m_SplitMode && m_SplitPlayer.IsLoaded())
             m_SplitPlayer.Play();
@@ -1869,6 +1888,7 @@ void VideoPlayerModal::StopPlayback()
         return;
 
     m_Player.Pause();
+    Editor::LucAi::BoardAudioPreviewPlayer::Get().StopScrubAudio();
     if (m_SplitMode && m_SplitPlayer.IsLoaded())
         m_SplitPlayer.Pause();
     Seek(0.0f);
