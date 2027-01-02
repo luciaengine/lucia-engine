@@ -1,7 +1,8 @@
 import type { Vector3 } from 'three'
 import type { FacadeMesh } from '../facade/index.js'
+import type { RoomMaterial, RoomOpening } from '../terrain/webgpu.js'
 
-export interface LogHouseOpening {
+export interface LogHouseOpening extends RoomOpening {
   /** Middle along the wall, seen from outside, from its left corner. */
   s: number
   /** Sill above the floor. */
@@ -12,6 +13,7 @@ export interface LogHouseOpening {
   door?: boolean
 }
 export interface LogHouseOptions {
+  rooms?: RoomMaterial
   /** Middle of the house at floor level. Default [0, 0, 0]. */
   position?: readonly [number, number, number]
   /** Turn about the vertical in radians. At 0 the front looks along +z. */

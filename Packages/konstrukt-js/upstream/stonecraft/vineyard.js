@@ -486,8 +486,8 @@ function buttress(site, station, width, adjacent, index, jointEnd) {
   for (let i = 0; i < count; i++) {
     const y = mix(baseY, topY, i / count), top = mix(baseY, topY, (i + 1) / count)
     const cap = i === count - 1
-    const trim = cap ? .022 : (random(key + i * 19)() - .5) * .022
-    const lo = reach(i) + trim, hi = reach(i + 1) + trim
+    const jitter = cap ? .022 : (random(key + i * 19)() - .5) * .022
+    const lo = reach(i) + jitter, hi = reach(i + 1) + jitter
     const corners = [[station - lo, y], [station + lo, y], [station + hi, top], [station - hi, top]]
     const palette = cap ? trim : site.colors?.stone ?? (plan.finish === 'rubble' ? rubble : sandstone)
     block(support, cap ? 'buttress-cap' : 'buttress', corners, [half - .082, cap ? h => face(h) + .038 : face],

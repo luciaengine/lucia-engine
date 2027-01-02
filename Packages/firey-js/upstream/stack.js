@@ -1,7 +1,7 @@
 import {
   BackSide, BufferGeometry, BufferAttribute, Color, DynamicDrawUsage, Group, Matrix3, Matrix4, Mesh, Vector3, Vector4
 } from 'three'
-import { choice, clamp, number, random, TAU, vector } from './math.js'
+import { choice, clamp, number, random, sortDescending, TAU, vector } from './math.js'
 import { qualities } from './presets.js'
 import { makeMaterial } from './shader.js'
 import { relief } from './ash-field.js'
@@ -89,13 +89,17 @@ export async function createStackPlume({
     }
   })
   const order=outlets.map((_,i)=>({i,d:0}))
-  let drawn=''
+  const drawn=new Int32Array(n).fill(-1)
   function arrange(){
-    const key=order.map(o=>o.i).join()
-    if(key===drawn)return
-    drawn=key
-    order.forEach(({i},k)=>faces.forEach((f,j)=>{index.array[k*faces.length+j]=f+i*corners}))
-    index.needsUpdate=true
+    let changed=false
+    for(let k=0;k<n;k++){
+      const i=order[k].i
+      if(drawn[k]===i)continue
+      drawn[k]=i
+      changed=true
+      for(let j=0;j<faces.length;j++)index.array[k*faces.length+j]=faces[j]+i*corners
+    }
+    if(changed)index.needsUpdate=true
   }
   arrange()
 
@@ -156,7 +160,7 @@ export async function createStackPlume({
     fyGround.set(ground.r*fill,ground.g*fill,ground.b*fill,0)
     fyTint.set(t.r,t.g,t.b,0)
     fySmoke.set(state.density*base.depth/2,base.thinning,base.clearing?1/base.clearing:0,base.scatter)
-    fyForm.set(state.exit,state.lift,state.life,0)
+    fyForm.set(state.exit,state.lift,state.life,fyForm.w)
     if(moved){
       const wind=Math.hypot(breeze[0],breeze[2])
       fyAir.set(wind>1e-6?breeze[0]/wind:1,wind>1e-6?breeze[2]/wind:0,wind,breeze[1])
@@ -213,7 +217,7 @@ export async function createStackPlume({
         const p=outlets[o.i].at
         o.d=(p[0]-eye.x)**2+(p[1]-eye.y)**2+(p[2]-eye.z)**2
       }
-      order.sort((a,b)=>b.d-a.d)
+      sortDescending(order,'d')
       arrange()
     }
   }

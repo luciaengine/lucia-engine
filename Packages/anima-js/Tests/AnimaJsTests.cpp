@@ -27,8 +27,8 @@ TEST(AnimaJsCatalogTest, TaxonomyCountsAndUniquenessMatchUpstream)
     const auto packs = GetPacks();
     const auto species = GetSpeciesCatalog();
 
-    EXPECT_EQ(packs.size(), 53u);
-    EXPECT_EQ(species.size(), 318u);
+    EXPECT_EQ(packs.size(), 55u);
+    EXPECT_EQ(species.size(), 329u);
 
     FlatSet<std::string_view> seenKeys;
     int birdCount = 0;
@@ -39,6 +39,9 @@ TEST(AnimaJsCatalogTest, TaxonomyCountsAndUniquenessMatchUpstream)
     int fishCount = 0;
     int molluscCount = 0;
     int annelidCount = 0;
+    int cnidarianCount = 0;
+    int crustaceanCount = 0;
+    int echinodermCount = 0;
     int farmCount = 0;
     int regionalCount = 0;
 
@@ -67,20 +70,26 @@ TEST(AnimaJsCatalogTest, TaxonomyCountsAndUniquenessMatchUpstream)
             case AnimalKind::Fish: ++fishCount; break;
             case AnimalKind::Mollusc: ++molluscCount; break;
             case AnimalKind::Annelid: ++annelidCount; break;
+            case AnimalKind::Cnidarian: ++cnidarianCount; break;
+            case AnimalKind::Crustacean: ++crustaceanCount; break;
+            case AnimalKind::Echinoderm: ++echinodermCount; break;
             default: FAIL() << "Unexpected AnimalKind for " << sp.Key;
         }
     }
 
     EXPECT_EQ(birdCount, 82);
     EXPECT_EQ(insectCount, 88);
-    EXPECT_EQ(mammalCount, 132);
+    EXPECT_EQ(mammalCount, 133);
     EXPECT_EQ(amphibianCount, 5);
     EXPECT_EQ(reptileCount, 6);
-    EXPECT_EQ(fishCount, 2);
+    EXPECT_EQ(fishCount, 9);
     EXPECT_EQ(molluscCount, 2);
     EXPECT_EQ(annelidCount, 1);
+    EXPECT_EQ(cnidarianCount, 1);
+    EXPECT_EQ(crustaceanCount, 1);
+    EXPECT_EQ(echinodermCount, 1);
     EXPECT_EQ(farmCount, 98);
-    EXPECT_EQ(regionalCount, 265);
+    EXPECT_EQ(regionalCount, 276);
 }
 
 TEST(AnimaJsCatalogTest, FindByKeyAndArchetypeProportionsValid)
@@ -189,7 +198,9 @@ TEST(AnimaJsMeshBuilderTest, BuildsValidAnimatedMeshesAcrossKindsAndDetailLevels
     const char* samples[] = {
         "robin", "mallard", "dragonfly", "ground-beetle",
         "horse", "red-fox", "common-frog", "grass-snake",
-        "roach", "roman-snail", "earthworm"
+        "roach", "roman-snail", "earthworm",
+        "brown-trout", "common-stingray", "moon-jellyfish",
+        "shore-crab", "common-starfish", "harbour-seal"
     };
 
     for (const char* key : samples)

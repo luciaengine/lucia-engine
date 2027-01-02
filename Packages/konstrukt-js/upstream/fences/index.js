@@ -371,7 +371,8 @@ export function build(kind, points, options = {}, heightAt = flat) {
     if (!result) throw new RangeError('The fence path is too short.');
     const { geometry, bauteile, ...summary } = result;
     add(group, geometry, hedge ? 'foliage' : 'wood', hedge ? 0x4f662f : 0xd8b794);
-    if (hedge) leafCover(group, geometry, seed);
+    // At distance the seeded, closed crown carries the whole silhouette.
+    if (hedge && options.detail !== 'low') leafCover(group, geometry, seed);
     if (hedge) {
       const bounds = new THREE.Box3().setFromObject(group);
       parts.push({ id: 'hedge', role: 'hedge', material: 'foliage', species: result.species, bounds });

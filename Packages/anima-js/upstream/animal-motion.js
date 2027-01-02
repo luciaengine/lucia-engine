@@ -5,6 +5,8 @@ import { makeMammal } from './mammals.js'
 import { makeCarnivore } from './carnivores.js'
 import { makeTwilight } from './twilight.js'
 import { makeFreshwater } from './freshwater.js'
+import { makeSwimmer } from './swim.js'
+import { makeCoast } from './coast.js'
 import { makeGastropod } from './gastropods.js'
 import { makeWoodland } from './woodland.js'
 import { makeBankMammal } from './riverbank.js'
@@ -30,7 +32,9 @@ export function makeAnimalMotion(options={}) {
   if (motion==='hoof') return makeUngulate(options)
   if (kind==='bird') return makeBird(options)
   if (pack==='twilight') return makeTwilight(options)
-  if (pack==='freshwater') return makeFreshwater(options)
+  if (key==='roach'||key==='stickleback') return makeFreshwater(options)
+  if (kind==='fish'||key==='harbour-seal') return makeSwimmer(options)
+  if (pack==='coast') return makeCoast(options)
   if (pack==='gastropods') return makeGastropod(options)
   if (motion==='stride') return makeCarnivore(options)
   if (pack==='woodlandEdge'||motion==='bound') return makeWoodland(options)

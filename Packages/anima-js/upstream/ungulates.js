@@ -1,5 +1,5 @@
 import {Matrix4,Vector2,Vector3} from 'three'
-import {clamp,makeFrame,makeSurface,mod,offset,orient,smooth,TAU} from './frame.js'
+import {clamp,followPath,makeFrame,makeSurface,mod,offset,orient,smooth,TAU} from './frame.js'
 import {greater,solver} from './joints.js'
 import {makeRepose} from './stock-repose.js'
 import {gallopLength,hoofMeasures,trotLength} from './wildlife-gaits.js'
@@ -202,7 +202,7 @@ export function makeUngulate({model,ground=makeSurface(),path,activity='walk',ph
   // The study travels around a loop. A host path replaces horizontal
   // motion entirely, including the launch and landing points of a jump.
   function route(t,out) {
-    if(path){path(t,out);return out}
+    if(path)return followPath(path,t,out)
     if(leap) {
       const yaw=launchAt==null?Math.floor(t/CYCLE)*PI/2:heading
       const elapsed=launchAt==null?mod(t,CYCLE)-LAUNCH:t-launchAt

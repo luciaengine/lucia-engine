@@ -19,6 +19,7 @@ function batch() {
 // Keep the blade bases and summer colours. Reversible growth never moves a bud.
 const seasons = ['spring','summer','autumn','winter']
 function calendar(leaves, bases, season, bladeCount) {
+  leaves.userData.species='willow'
   const { position, color } = leaves.attributes, summer = color.array.slice(), rest = position.array.slice()
   const gold = new Color(0xffad1a), lime = new Color(0xa5d733)
   leaves.computeBoundingBox(); leaves.computeBoundingSphere()

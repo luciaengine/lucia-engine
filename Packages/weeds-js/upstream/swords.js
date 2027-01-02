@@ -2,6 +2,7 @@
 // gardens. CPU only: no renderer, shader or DOM. Metres, y up, stem base at the origin.
 import * as THREE from 'three'
 import { build, stream } from './branching.js'
+import {treeOptics} from './leaf-optics.js'
 
 /**
  * `stem` is the height of the bare stem, `girth` its radius, `heads` the number of rosettes, `fork` the share of the stem below
@@ -85,5 +86,5 @@ export function growSwordPlant(form = 'dracaena', { seed = 1, lean = 0.2, form: 
     }
   }
   if (!wood.p.length) { const o = V(0, 1, 0); for (const p of [V(-0.01, 0, 0), V(0.01, 0, 0), V(0, 0.01, 0)]) put(wood, p, o, 0, 0, bark, 1) }   // hosts expect both geometries
-  return { wood: build(wood.p, wood.n, wood.u, wood.c), leaves: build(leaf.p, leaf.n, leaf.u, leaf.c) }
+  return treeOptics({ wood: build(wood.p, wood.n, wood.u, wood.c), leaves: build(leaf.p, leaf.n, leaf.u, leaf.c) },typeof form==='string'?form:'thick')
 }

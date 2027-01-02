@@ -1,3 +1,4 @@
+import { stitches, quads, ring } from '../still.js'
 import { signs } from '../geometry.js'
 import { TAU, mix, path, curve, smooth } from '../skin.js'
 import { crafted, beam, block, turned, wheel, tone, oak, iron } from '../craft.js'
@@ -19,7 +20,7 @@ function pouch(w,id,name,color,rows,{e=.32,n=w.detail(44,28,18),...o}={}) {
   },{seam:true,...o})
   for (const k of [0,1]) {
     const [y,x,z]=rows[k?rows.length-1:0]
-    w.skin(id+(k?'.top':'.base'),name,color,n,1,(u,v)=>{const [p,q]=squircle(u,x*v,z*v,e);return [p,y,-q,p/.28,q/.28,.95]},{centre:true,seam:true,reverse:!k,...o})
+    w.skin(id+(k?'.top':'.base'),name,color,n,1,(u,v)=>{const [p,q]=squircle(u,x*v,z*v,e);return [p,y,-q,p/.28,q/.28,.95]},{centre:true,seam:true,reverse:!!k,...o})
   }
 }
 
@@ -103,7 +104,7 @@ const emitters={
     for (const [id,z,c,o] of [['back',z0,paint,0],['dash',z1,black,0]]) w.skin(id,'paint',c,w.detail(12,8,4),2,(u,v)=>{const y=mix(low(z),top(z),v),x=mix(-1,1,u)*wide(z,v);return [x,y,z+(id==='dash'?.05*v:-.03*v)*(1-o),x/.28,y/.28,1]},{reverse:id==='back'})
     w.skin('back.lining','cloth',cloth,w.detail(12,8,4),2,(u,v)=>{const y=mix(low(z0),top(z0),v),x=mix(-1,1,u)*(wide(z0,v)-.01);return [x,y,z0+.012-.03*v,x/.28,y/.28,.8]})
     // The underside follows the same line as the sides.
-    w.skin('belly','paint',black,2,nz,(u,v)=>{const z=mix(z0,z1,v);return [mix(-1,1,u)*wide(z,0),low(z),z,u*3,z/.28,.8]},{reverse:true})
+    w.skin('belly','paint',black,2,nz,(u,v)=>{const z=mix(z0,z1,v);return [mix(-1,1,u)*wide(z,0),low(z),z,u*3,z/.28,.8]})
     b.box('floor','wood',[0,m.floor-.012,.02],[.86,.024,.46],{color:tone(w,20,oak)})
     b.box('seat.riser','cloth',[0,(.66+m.floor)/2,-.46],[.88,.68-m.floor+.02,.024],{color:cloth})
     cushions(w,m,cloth)
@@ -177,8 +178,8 @@ const emitters={
     const flat=y=>wide(z0,y),nb=w.detail(10,6,3)
     w.skin('back','paint',paint,nb,w.detail(6,3,2),(u,v)=>{const y=mix(low(z0),T,v);return [mix(-1,1,u)*flat(y),y,z0,u*3,y/.28,1]},{reverse:true,wear:.1})
     w.skin('back.lining','cloth',cloth,nb,2,(u,v)=>{const y=mix(low(z0),T-.01,v);return [mix(-1,1,u)*(wide(z0+.028,y)-.02),y,z0+.028,u*3,y/.28,.8]},{dirt:0})
-    turned(w,'back.light','window',0x9fb0b0,[[.12,-.004],[0,-.004]].map(([q,z])=>[q,z]),{at:[0,1.56,z0],axis:'z',n:w.detail(28,18,10),wear:0})
-    turned(w,'back.ring','paint',trim,[[.112,-.012],[.132,-.012],[.132,.002]],{at:[0,1.56,z0],axis:'z',n:w.detail(28,18,10),wear:0,dirt:0,reverse:true})
+    turned(w,'back.light','window',0x9fb0b0,[[0,-.004],[.12,-.004]],{at:[0,1.56,z0],axis:'z',n:w.detail(28,18,10),wear:0})
+    turned(w,'back.ring','paint',trim,[[.112,-.012],[.132,-.012],[.132,.002]],{at:[0,1.56,z0],axis:'z',n:w.detail(28,18,10),wear:0,dirt:0})
     const wx=.35,wy=[B+.05,T-.12],full=y=>wide(z1,y)
     for (const [side,z,name,color,flip] of [['out',z1,'paint',paint,false],['in',z1-.026,'cloth',cloth,true]]) {
       const plate=(id,f)=>w.skin('front.'+side+'.'+id,name,color,w.detail(6,4,2),2,(u,v)=>{const [x,y]=f(u,v);return [x,y,z,x/.28,y/.28,name==='cloth'?.8:1]},{reverse:flip,wear:.1,dirt:0})
@@ -198,19 +199,19 @@ const emitters={
       return [wide(q[2],T)+over,q[2]+(k>=3.999?over:0)]
     }
     const nr=w.detail(64,40,24),ze=(z0+z1)/2
-    w.skin('roof','cloth',black,nr,w.detail(8,5,3),(u,v)=>{const [x,z]=edge(u);return [x*v,T+.012+.085*(1-v**2.4),mix(ze,z,v),x*v/.28,z*v/.28,1]},{centre:true,reverse:true,wear:.15})
-    w.skin('roof.front','cloth',black,w.detail(16,10,6),w.detail(8,5,3),(u,v)=>{const x=mix(-1,1,u)*(wide(z1,T)+over);return [x*v,T+.012+.085*(1-v**2.4),mix(ze,z1+over,v),x*v/.28,v,1]},{centre:true,wear:.15})
+    w.skin('roof','cloth',black,nr,w.detail(8,5,3),(u,v)=>{const [x,z]=edge(u);return [x*v,T+.012+.085*(1-v**2.4),mix(ze,z,v),x*v/.28,z*v/.28,1]},{centre:true,wear:.15})
+    w.skin('roof.front','cloth',black,w.detail(16,10,6),w.detail(8,5,3),(u,v)=>{const x=mix(-1,1,u)*(wide(z1,T)+over);return [x*v,T+.012+.085*(1-v**2.4),mix(ze,z1+over,v),x*v/.28,v,1]},{centre:true,reverse:true,wear:.15})
     w.sweep('gutter','paint',black,path(nr,t=>{const [x,z]=edge(Math.min(t,.9999));return [x,T+.004,z]}),[.012,.016],{n:w.detail(8,6,4)})
     w.sweep('gutter.front','paint',black,[[-(wide(z1,T)+over),T+.004,z1+over],[wide(z1,T)+over,T+.004,z1+over]],[.012,.016],{n:w.detail(8,6,4)})
     w.skin('ceiling','cloth',cloth,2,2,(u,v)=>[mix(-1,1,u)*(X-.06),T-.012,mix(z0+.04,z1-.02,v),u*3,v*5,.8],{dirt:0})
-    w.skin('belly','paint',black,2,w.detail(30,18,9),(u,v)=>{const z=mix(z0,z1,v),y=low(z);return [mix(-1,1,u)*wide(z,y),y,z,u*3,z/.28,.8]},{reverse:true})
+    w.skin('belly','paint',black,2,w.detail(30,18,9),(u,v)=>{const z=mix(z0,z1,v),y=low(z);return [mix(-1,1,u)*wide(z,y),y,z,u*3,z/.28,.8]})
     b.box('floor','wood',[0,F-.012,-.12],[.84,.024,.62],{color:tone(w,20,oak)})
     b.box('seat.riser','cloth',[0,(.70+F)/2,-.46],[.86,.70-F,.024],{color:cloth})
     cushions(w,m,cloth,{back:-1.02,half:.425})
     coachBox(w,b,m,paint)
   },
   suitcase(w,b,m) {
-    const [L,H,B]=m.body,skin=tone(w,1,hide),d=B/2,n=w.detail(44,28,18)
+    const [L,H,B]=m.body,skin=m.cane?tone(w,1,[0xc39860,0xb28958]):tone(w,1,hide),d=B/2,n=w.detail(44,28,18)
     // The case stands on its long edge; the shell is a rounded slab lying along Z.
     const y0=.008,slab=(id,za,zb,g=0,color=skin,name='cloth')=>{
       const at=(u,z,k=1)=>{const [p,q]=squircle(u,L/2+g,H/2+g,.16);return [p*k,y0+H/2+q*k,z]}
@@ -227,11 +228,28 @@ const emitters={
     for (const s of signs) {
       // Straps run round the case and buckle on the front.
       w.sweep('strap.'+s,'cloth',hide[2],curve([[s*.18,y0-.002,0],[s*.18,y0-.002,d-.02],[s*.18,y0+.02,d+.004],[s*.18,y0+H/2,d+.004],[s*.18,y0+H-.02,d+.004],[s*.18,y0+H+.003,d-.02],[s*.18,y0+H+.003,-d+.02],[s*.18,y0+H-.02,-d-.004],[s*.18,y0+H/2,-d-.004],[s*.18,y0+.02,-d-.004],[s*.18,y0-.002,-d+.02],[s*.18,y0-.002,0]],w.detail(44,26,16)),[.015,.0022],{normal:[1,0,0],n:w.detail(6,4,4),closed:true,wear:.35})
+      if (b.near) for (const j of signs) {
+        const x=s*.18+j*.01
+        quads(w,'stitch.'+s+j,'cloth',0xbd9866,stitches([[x,.052,d+.006],[x,H-.034,d+.006]],[0,0,1]))
+      }
+      for (const j of signs) b.ball('boss.'+s+j,'brass',[s*.18+j*.013,y0+H*.66,d+.011],[.003,.003,.0015],{color:0xe0c07b})
       b.box('buckle.'+s,'brass',[s*.18,y0+H*.66,d+.008],[.040,.030,.005],{color:brass,radius:.002})
       b.box('lock.'+s,'brass',[s*.25,y0+H-.030,.034+.02],[.034,.066,.050],{color:brass,radius:.002})
       b.box('stud.'+s,'brass',[s*.075,y0+H+.004,0],[.030,.010,.026],{color:brass,radius:.002})
     }
     w.sweep('handle','cloth',hide[2],curve([[-.076,y0+H+.004,0],[-.068,y0+H+.032,0],[-.035,m.handle-.002,0],[.035,m.handle-.002,0],[.068,y0+H+.032,0],[.076,y0+H+.004,0]],w.detail(20,12,7)),t=>mix(.007,.011,sin(t*Math.PI)),{n:w.detail(10,7,5),wear:.6})
+    if (m.cane) {
+      // Split cane over the two convex panels. Alternate the weft at each warp.
+      if (!b.far) for (const s of signs) {
+        const n=w.detail(72,36,16),rows=n*2/3
+        w.skin('cane.'+s,'wood',skin,n*2,rows*2,(u,v,i,j)=>{
+          const x=(u-.5)*.599,y=(v-.5)*.371
+          const cross=cos(Math.PI*i/2)*cos(Math.PI*j/2),r=Math.max(Math.abs(x)*2/L,Math.abs(y)*2/H)
+          return [x,y0+H/2+y,s*(d+.0015-.007*r**6+.0007*cross),u*2,v,.9+.2*cross-.14*(i%2)]
+        },{reverse:s<0,wear:.28})
+      }
+      return
+    }
     // Paste-on labels of past journeys.
     if (w.lod!=='far') for (const [i,[x,y,q,c]] of [[-.06,.30,.10,0xb9a878],[.085,.14,-.16,0x8a4a3c],[-.07,.13,.06,0x5a7277]].entries()) beam(w,'label.'+i,[x-.048*cos(q),y-.048*sin(q),d+.0015],[x+.048*cos(q),y+.048*sin(q),d+.0015],[.0024,.058],{name:'paper',color:c,rough:0,cut:0,wear:.5})
   },
@@ -244,6 +262,11 @@ const emitters={
     const g=R+.0085
     w.sweep('strap','cloth',strap,curve([[-g,.01,0],[-g,H*.5,0],[-g-.001,H+.02,0],[-g+.012,H+.042,0],[-.10,H+.046,0],[.10,H+.046,0],[g-.012,H+.042,0],[g+.001,H+.02,0],[g,H*.5,0],[g,.01,0]],w.detail(36,22,14)),[.014,.0022],{normal:[0,0,1],n:w.detail(6,4,4),wear:.4})
     w.sweep('handle','cloth',strap,curve([[-.085,H+.046,0],[-.066,H+.082,0],[-.028,m.handle+.006,0],[.028,m.handle+.006,0],[.066,H+.082,0],[.085,H+.046,0]],w.detail(20,12,7)),t=>[mix(.012,.0085,sin(t*Math.PI)),mix(.0024,.0085,sin(t*Math.PI))],{normal:[0,0,1],n:w.detail(10,7,5),wear:.5})
+    for (const s of signs) {
+      b.box('tab.'+s,'cloth',[s*.084,H+.048,0],[.033,.006,.036],{color:strap,radius:.002})
+      b.ball('rivet.'+s,'brass',[s*.093,H+.052,0],[.005,.002,.005],{color:brass})
+    }
+    if (b.near) for (const y of [.018,H-.059]) ring(w,'welt.'+y,'cloth',strap,[0,y,0],R,.0014,{n})
     b.box('buckle','brass',[R+.012,H*.5,0],[.005,.030,.038],{color:brass,radius:.002})
   },
   gladstoneBag(w,b,m) {
@@ -295,7 +318,7 @@ const emitters={
     b.box('coin.lip','brass',[sx+.029,sy+.03,f+.017],[.022,.056,.014],{color:brass,radius:.003})
     b.box('coin.slot','paint',[sx+.029,sy+.03,f+.0246],[.004,.036,.0014],{color:ink})
     turned(w,'coin.return','brass',brass,[[.010,-.006],[.022,-.002],[.024,.012],[.019,.012],[.016,.002],[0,.001]],{at:[sx+.029,sy-.045,f+.012],axis:'z',n:w.detail(20,14,8)})
-    // Enamel plate and six drawers, the lowest one moves.
+    // Enamel plate and four drawers, the lowest one moves.
     b.box('plate','enamel',[0,1.612-.0,f+.004],[.36,.045,.008],{color:0xe9e2cd,radius:.003})
     if (w.lod!=='far') for (const y of [1.602,1.612,1.622]) b.box('plate.line.'+y,'paint',[0,y,f+.0084],[y===1.612?.28:.20,.003,.0008],{color:paint})
     for (let i=0;i<4;i++) {

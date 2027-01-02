@@ -38,4 +38,16 @@ function face(batch,a,b,c,d,u,v,tone,u0=0,v0=0) {
   }
 }
 
+// Add the rear and four returns of an oriented quad. Keep the same diagonal
+// on a warped bed so the underside cannot cross the walking surface.
+export function backAndEdges(batch, front, offset) {
+  const back = front.map(p => p.clone().add(offset))
+  const [a, b, c, d] = back
+  face(batch, a, d, c, b, a.distanceTo(d), a.distanceTo(b), .76)
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4
+    face(batch, front[i], back[i], back[j], front[j], offset.length(), front[i].distanceTo(front[j]), .87)
+  }
+}
+
 export { rowAt, point, verifyRoute, face }

@@ -2,6 +2,7 @@
 // on the CPU: no renderer, shader or DOM. Metres, y up.
 import * as THREE from 'three'
 import { build, stream } from './branching.js'
+import {leafTransmittance,patchLeafShader} from './transmission.js'
 
 const need = (ok, text) => { if (!ok) throw new RangeError(text) }, sat = x => Math.min(1, Math.max(0, x))
 /** Height of the point where the leaflets meet, as part of the card. Below it runs the stalk. */
@@ -102,7 +103,7 @@ export function growPalmateLeaves(shoots, { seed = 1, keep = 1, scale = 1, face 
     const m = across.length
     for (let j = 0; j < along.length - 1; j++) for (let k = 0; k < m - 1; k++) { const a = j * m + k, turn = (k < (m - 1) / 2) === (j > 0) ? [a, a + 1, a + m, a + 1, a + m + 1, a + m] : [a, a + 1, a + m + 1, a, a + m + 1, a + m]; for (const t of turn) { const [P, N, U, C] = grid[t]; leaf.p.push(...P); leaf.n.push(...N); leaf.u.push(...U); leaf.c.push(...C) } index.push(i, i) }
   })
-  const g = build(leaf.p, leaf.n, leaf.u, leaf.c); g.userData.shootIndex = index; return g
+  const g = build(leaf.p, leaf.n, leaf.u, leaf.c); g.userData.shootIndex = index; g.userData.species='horseChestnut'; return g
 }
 
 const winds = new WeakMap()
@@ -114,7 +115,8 @@ const winds = new WeakMap()
  */
 export function createPalmateWind(material, options = {}) {
   if (!material?.isMaterial) throw new TypeError('material must be a material')
-  const { strength = 0.5, lift = 0.045, direction = [1, 0] } = options ?? {}, given = key => options != null && Object.hasOwn(options, key)
+  const { strength = 0.5, lift = 0.045, direction = [1, 0], translucency=1 } = options ?? {}, given = key => options != null && Object.hasOwn(options, key)
+  const pass=leafTransmittance('horseChestnut',translucency)
   need(Number.isFinite(strength) && strength >= 0 && strength <= 2, 'strength must be from 0 to 2'); need(Number.isFinite(lift) && lift >= 0 && lift <= 0.5, 'lift must be from 0 to 0.5')
   need(Array.isArray(direction) && direction.length === 2 && direction.every(Number.isFinite), 'direction must be two finite numbers')
   const l = Math.hypot(...direction); need(l > 0, 'direction must not be zero')
@@ -124,9 +126,11 @@ export function createPalmateWind(material, options = {}) {
     if (given('strength')) v.z = strength
     if (given('lift')) v.w = lift
     if (given('direction')) v.x = direction[0] / l, v.y = direction[1] / l
+    if (given('translucency')) wind.uniforms.uPalmPass.value.fromArray(pass)
     return wind
   }
   const uniforms = { uPalmTime: { value: 0 }, uPalmWind: { value: new THREE.Vector4(direction[0] / l, direction[1] / l, strength, lift) } }, before = material.onBeforeCompile, key = material.customProgramCacheKey
+  uniforms.uPalmPass={value:new THREE.Vector3(...pass)}
   material.onBeforeCompile = function (shader, renderer) {
     before?.call(this, shader, renderer); Object.assign(shader.uniforms, uniforms)
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float uPalmTime; uniform vec4 uPalmWind;').replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -137,8 +141,17 @@ export function createPalmateWind(material, options = {}) {
       float palmTip = smoothstep(${HUB}, 1., uv.y), palmRun = dot(palmAt.xz, uPalmWind.xy), palmGust = .35 + .65 * smoothstep(-.3, 1., sin(uPalmTime * .8 - palmRun * .45) + .5 * sin(uPalmTime * 1.7 - palmRun * .9 + palmAt.y * .6)),
         palmPhase = dot(palmAt, vec3(2.3, 1.9, 2.7)), palmTurn = sin(uPalmTime * 5.3 + palmPhase) + .5 * sin(uPalmTime * 8.9 + palmPhase * 1.7);
       transformed += (normal * palmTurn + vec3(uPalmWind.x, .25, uPalmWind.y) * .6) * palmTip * palmGust * uPalmWind.z * uPalmWind.w; }`)
+    if(shader.fragmentShader.includes('#include <lights_fragment_begin>')){
+      shader.fragmentShader='uniform vec3 uPalmPass;\n'+shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+        #ifdef USE_MAP
+          weedsVein=(sampledDiffuseColor.r-sampledDiffuseColor.g)*12.;
+        #endif`)
+      patchLeafShader(shader,{pass:'uPalmPass'})
+    }
   }
-  material.customProgramCacheKey = function () { return (key ? key.call(this) : '') + '/palmate-wind' }
+  // Without a key of its own the material is told apart by the hook it had. The default key would read this wrapper.
+  const plain = key === THREE.Material.prototype.customProgramCacheKey ? String(before ?? '') : null
+  material.customProgramCacheKey = function () { return (plain ?? (key ? key.call(this) : '')) + '/palmate-wind' }
   material.needsUpdate = true
   const handle = { uniforms, update(seconds, force) { uniforms.uPalmTime.value = seconds; if (force !== undefined) uniforms.uPalmWind.value.z = force } }
   winds.set(material, handle)

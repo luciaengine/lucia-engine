@@ -14,7 +14,7 @@ function basis(axis) {
 
 function rod(site, basket, a, b, heavy) {
   const radius = rodRadius(heavy);
-  const count = site.plan.detail === 'low' ? 4 : 6;
+  const count = site.plan.detail === 'low' ? (heavy ? 4 : 3) : 6;
   const axis = b.clone().sub(a).normalize();
   const [u, v] = basis(axis);
   const start = [], end = [];
@@ -153,42 +153,42 @@ function cleanFaces(cell) {
 }
 
 function fillStone(site, basket, world, seed, faces, key) {
-  const compact = site.plan.detail === 'low';
   const batch = site.member('rubble', { basket: basket.index, center: world(seed.x, seed.y, seed.z),
     contacts: faces.length }, swatch(rubble, key));
   const rng = random(key);
   const inset = 0.14 + 0.16 * rng();
-  if (compact) {
-    // Omit the face fans but keep one real contact on every interface.
-    // Hashing coordinates rather than polygon order picks the same bearing
-    // corner for the two oppositely wound cells sharing the plane.
-    for (const face of faces) {
-      let minimum = Infinity, contact;
-      for (const p of face) {
-        p.rank ??= hash(Math.imul(Math.round(p.x * 1e5), 673) ^
-          Math.imul(Math.round(p.y * 1e5), 1831) ^ Math.imul(Math.round(p.z * 1e5), 4591));
-        if (p.rank < minimum) { minimum = p.rank; contact = p; }
-      }
-      contact.bearing = true;
-    }
-  }
   for (const face of faces) {
     for (const p of face) {
       if (!p.cut) {
-        const q = new Vector3().lerpVectors(p, seed, p.bearing ? 0 : inset);
+        const q = new Vector3().lerpVectors(p, seed, inset);
         p.cut = world(q.x, q.y, q.z);
-        p.cut.tone = p.bearing ? 1.03 : 0.67 + 0.20 * rng();
+        p.cut.tone = 0.67 + 0.20 * rng();
       }
     }
-    if (compact) {
-      for (let i = 1; i < face.length - 1; i++) batch.tri(face[0].cut, face[i].cut, face[i + 1].cut);
-    } else {
-      const c = centroid(face);
-      const peak = world(c.x, c.y, c.z);
-      peak.tone = 1.07;
-      for (let i = 0; i < face.length; i++) batch.tri(peak, face[i].cut, face[(i + 1) % face.length].cut);
-    }
+    const c = centroid(face);
+    const peak = world(c.x, c.y, c.z);
+    peak.tone = 1.07;
+    for (let i = 0; i < face.length; i++) batch.tri(peak, face[i].cut, face[(i + 1) % face.length].cut);
   }
+}
+
+// Keep every stone and its seed, but skip Voronoi clipping in the distance.
+// Opposite corners with equal global parity bear on the neighbours. Each
+// interface has exactly one such point and no coincident faces.
+function coarseStone(site, basket, world, seed, key, x, y, z, step, margin) {
+  const batch = site.member('rubble', { basket: basket.index, center: world(seed.x, seed.y, seed.z),
+    contacts: 6 }, swatch(rubble, key));
+  const rng = random(key);
+  const corners = Array.from({ length: 8 }, (_, id) => {
+    const i = x + (id & 1), j = y + ((id >> 1) & 1), k = z + (id >> 2);
+    const bearing = !(((i ^ j) | (j ^ k)) & 1);
+    const p = new Vector3(margin + i * step.x, margin + j * step.y, margin + k * step.z);
+    if (!bearing) p.lerp(seed, .08 + .12 * rng());
+    const q = world(p.x, p.y, p.z);
+    q.tone = bearing ? 1.03 : .69 + .21 * rng();
+    return q;
+  });
+  for (const [a, b, c, d] of boxFaces) batch.quad(corners[a], corners[b], corners[c], corners[d]);
 }
 
 const neighbors = [];
@@ -203,6 +203,7 @@ function fill(site, basket, world) {
   const margin = 0.007;
   const [sx, sy, sz] = [basket.length, basket.height, basket.width].map(v => v - 2 * margin);
   const [nx, ny, nz] = [sx, sy, sz].map(v => Math.max(1, Math.round(v / plan.stoneSize)));
+  const step = new Vector3(sx / nx, sy / ny, sz / nz);
   const rng = random(hash(plan.seed + basket.index * 593));
   const seeds = [];
   basket.stones = nx * ny * nz;
@@ -213,6 +214,11 @@ function fill(site, basket, world) {
   for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
     const index = x + nx * (y + ny * z);
     const seed = seeds[index];
+    const key = hash(plan.seed + basket.index * 953 + index * 1597);
+    if (plan.detail === 'low') {
+      coarseStone(site, basket, world, seed, key, x, y, z, step, margin);
+      continue;
+    }
     const vertices = Array.from({ length: 8 }, (_, id) => {
       const p = new Vector3(margin + (id & 1 ? sx : 0), margin + (id & 2 ? sy : 0), margin + (id & 4 ? sz : 0));
       p.id = id;
@@ -224,7 +230,7 @@ function fill(site, basket, world) {
       if (i < 0 || i >= nx || j < 0 || j >= ny || k < 0 || k >= nz) continue;
       clip(cell, seed, seeds[i + nx * (j + ny * k)]);
     }
-    fillStone(site, basket, world, seed, cleanFaces(cell), hash(plan.seed + basket.index * 953 + index * 1597));
+    fillStone(site, basket, world, seed, cleanFaces(cell), key);
   }
 }
 

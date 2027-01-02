@@ -13,17 +13,18 @@ function upright(model, id, seat, topY, radius, color) {
 
 // At a stake the switch bears against its near or far face. The alternating
 // offset follows a half cosine, reaching zero halfway between stakes.
-function weave(model, {
-  name, stops, length, base, height, diameter, position, random, closed = false, panel = false
+export function weave(model, {
+  name, stops, length, base, height, diameter, position, random, closed = false, panel = false,
+  width = diameter, divisions
 }) {
   const last = stops.length - 1
-  const samples = model.low ? 3 : 6
+  const samples = divisions ? divisions.length - 1 : model.low ? 3 : 6
   const rows = Math.max(2, Math.floor(height / (diameter * 1.075)))
   const pitch = height / rows
   const palette = panel ? hazelBark : willowBark
   for (let row = 0; row < rows; row++) {
     const id = name + '-switch-' + row
-    const radius = diameter * random(.452, .498)
+    const radius = width * random(.452, .498)
     const phase = random(0, tau), turn = row % 2 ? -1 : 1
     const grain = palette[Math.floor(random() * palette.length)]
     const rise = (row + .5) * pitch
@@ -32,7 +33,8 @@ function weave(model, {
     for (let i = 0; i <= last * samples; i++) {
       const index = Math.min(last - 1, Math.floor(i / samples))
       const a = stops[index], b = stops[index + 1]
-      const t = (i - index * samples) / samples
+      const step = i - index * samples
+      const t = divisions ? divisions[step] : step / samples
       const station = mix(a.s, b.s, t)
       const w = .5 - .5 * Math.cos(Math.PI * t)
       const contact = pole => pole.socket ? 0 : pole.r + radius - .0015
@@ -58,7 +60,7 @@ function weave(model, {
       line.push(b)
     }
     model.rod(id, 'weaver', line, radius, {
-      color: grain, sides: 6, roughness: .024, closed, data: { course: row, weave: name }
+      color: grain, sides: 6, roughness: .024, closed, pitch, data: { course: row, weave: name }
     })
     model.contacts.push(...knots)
   }
@@ -83,6 +85,8 @@ export function wattle(model, track, settings) {
   if (closed) stops.push({...stops[0], s: length})
   const rows = weave(model, {
     name: 'wattle', stops, length, height, diameter, random: rng, closed,
+    // Keep samples near the turns, with one straight run through the middle.
+    divisions: model.low ? [0, .25, .75, 1] : undefined,
     base: s => track.at(s).y + .043,
     position: (s, offset, y) => {
       const p = track.frame(s)
@@ -156,7 +160,7 @@ export function hurdle(model, track, settings) {
     }
     const rows = weave(model, {
       name, stops, length: len, height: height - 4 * beam, diameter, random: rng,
-      base: () => base + 2 * beam, position, panel: true
+      base: () => base + 2 * beam, position, panel: true, divisions: model.low ? [0, .5, 1] : undefined
     })
     panels.push({ id: name, left: a.id, right: b.id, rails, rows, base, top, length: len })
   }

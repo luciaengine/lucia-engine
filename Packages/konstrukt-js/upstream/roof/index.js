@@ -262,7 +262,7 @@ export class TileRoof {
       const a = from + i / n * span, c = Math.cos(a), s = Math.sin(a), [p, q] = [profile[j - 1], profile[j]]
       if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue
       const sl = Math.atan2(q[1] - p[1], p[0] - q[0])
-      this.ridge([C[0] + c * p[0], C[1] + p[1], C[2] - s * p[0]], [C[0] + c * q[0], C[1] + q[1], C[2] - s * q[0]], { up: [c * Math.sin(sl), Math.cos(sl), -s * Math.sin(sl)], seed: seed + i * 7 + j, scale: ribScale, gauge: 0.34, mortar: null, lift: 0.015 })
+      this.ridge([C[0] + c * p[0], C[1] + p[1], C[2] - s * p[0]], [C[0] + c * q[0], C[1] + q[1], C[2] - s * q[0]], { up: [c * Math.sin(sl), Math.cos(sl), -s * Math.sin(sl)], seed: seed + i * 7 + j, scale: ribScale, gauge: 0.34, mortar: null, lift: 0.015, palette: palette ?? K.palette })
     }
     return this
   }

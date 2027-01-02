@@ -80,7 +80,9 @@ function settings(arbor, input) {
 // of the clear opening. A chord must stay outside the opening even on a bend.
 function stations(path, o, requestedStations) {
   const { at, length, closed } = path
-  const count = Math.max(closed ? 4 : 1, Math.round(length / o.bay))
+  // Nominal bays of a wall arbor must keep its brackets close enough for the ledger.
+  const fewest = o.mount === 'wall' && o.width ? Math.ceil(length / (o.bay * 1.35)) : 1
+  const count = Math.max(closed ? 4 : 1, fewest, Math.round(length / o.bay))
   const result = requestedStations ? [...requestedStations] : [0]
   function add(a, b) {
     const s = (a + b) / 2

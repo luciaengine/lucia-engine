@@ -32,6 +32,7 @@ export function townWall(s, { line, ground = 0, height = 7, t = 1.4, bay = 4.6, 
   const z = pts.map(p => y(...p)), rows = new Map(), row = d => { const k = d.toFixed(4); if (!rows.has(k)) rows.set(k, offset(pts, t / 2 - d, false)); return rows.get(k) }
   const A = arch && { w: 3.2, rise: 1.15, depth: .45, ring: .24, crown: .55, ...arch }, B = buttress && { w: .75, d: .45, every: 2, drop: 1.2, ...buttress }, L = loops && { w: .14, h: .75, high: 1.55, low: 2.6, ...loops }
   const C = coping && { rise: .42, over: .14, ...coping }, F = plinth && { h: .45, d: .07, ...plinth }, last = pts.length - 2
+  const shift = s.shift // the caller's offset of the textures along the wall
   let run = 0
   for (let i = 0; i <= last; i++) {
     const O = row(0), I = row(t), out = planeMap(O[i], O[i + 1], { slope: 0 }), rise = z[i + 1] - z[i], l = out.length, back0 = Math.hypot(I[i][0] - I[i + 1][0], I[i][1] - I[i + 1][1])
@@ -39,14 +40,14 @@ export function townWall(s, { line, ground = 0, height = 7, t = 1.4, bay = 4.6, 
     const at = (d, h, k) => { const p = row(d)[i + k]; return [p[0], (k ? b : a) + h, p[1]] }
     /** Strip along the bay between two edges at depth and height, both measured on the mitred lines. */
     const strip = (mat, d0, h0, d1, h1, hint, wear = [9, 9]) => { const h = Math.hypot(d1 - d0, h1 - h0), n = [face.normal()[0] * hint[0], hint[1], face.normal()[2] * hint[0]]; s.quad(mat, [at(d0, h0, 0), at(d0, h0, 1), at(d1, h1, 1), at(d1, h1, 0)], [[run, 0], [run + l, 0], [run + l, h], [run, h]], [wear, wear, wear, wear], [n]) }
-    s.shift = run
+    s.shift = shift + run
     // towards the field
     const slits = L && l > 2.4 ? [[l * .27, L.high], [l * .73, L.low]].map(([u, v]) => ({ u: u + (r() - .5) * .4, v: a + height - v, w: L.w, h: L.h, depth: .5, back: 'void' })) : []
     s.panel(wall, face, 0, l, a - deep, a + height, { openings: slits, foot: a, top: a + height + .6 })
     if (F) { strip(foot, -F.d, -deep, -F.d, F.h, [1, 0], [.2, 9]); strip(foot, -F.d, F.h, 0, F.h + F.d * .8, [.6, .8], [.5, 9]) }
     // towards the town
     const w = A ? Math.min(A.w, back0 - (B ? B.w : 0) - .5) : 0, h = walk - A?.crown, niche = w > 1.1 && h > 1.2, mid = back0 / 2
-    s.shift = -run
+    s.shift = shift - run
     s.panel(wall, back, 0, back0, b - deep, b + walk, { foot: b, top: b + walk + 1.4, openings: niche ? [{ u: mid, v: b - deep + .001, w, h: h + deep, head: 'segment', rise: Math.min(A.rise, w / 2, h - .6), depth: A.depth, set: A.depth, back: wall }] : [] })
     if (niche && A.ring) archRing(s, trim, back, { u: mid, w, top: b + h, rise: Math.min(A.rise, w / 2, h - .6), ring: A.ring, foot: b, high: b + walk + 1.4 })
     if (B && i < last && (i + 1) % B.every === 0) { // stands astride the joint of two bays
@@ -73,7 +74,7 @@ export function townWall(s, { line, ground = 0, height = 7, t = 1.4, bay = 4.6, 
     const P = row(parapet.t); walks.push({ poly: [P[i], P[i + 1], I[i + 1], I[i]], y: [a + walk + .02, b + walk + .02, b + walk + .02, a + walk + .02] })
     run += l
   }
-  s.shift = 0
+  s.shift = shift
   return walks
 }
 
@@ -100,7 +101,13 @@ export function halfTower(s, { c, r = 4, facing = 0, ground = 0, height = 15, ro
   if (!(r > 1.5) || !(height > 7)) throw new RangeError('A half tower needs r above 1.5 and a height above 7')
   const y = level(ground), z = y(...c), top = z + height, map = roundMap(c, r, facing - Math.PI / 2, facing + Math.PI / 2, { segment: .2 }), l = map.length, gun = z + height - 2.7
   const spread = n => Array.from({ length: n }, (_, i) => l * (i + .5) / n), openings = []
-  for (let k = 0; k < rows; k++) for (const [i, u] of spread(slits).entries()) openings.push({ u, v: z + 2.4 + (gun - z - 4.4) * k / Math.max(1, rows - 1) * .85 + (i % 2) * .8, w: .16, h: 1.1, depth: .7, back: 'void' })
+  // Slits end below the cut under the lights; a row that would run into the one beneath is left out.
+  const taken = []
+  for (let k = 0; k < rows; k++) for (const [i, u] of spread(slits).entries()) {
+    const v = Math.min(gun - .7 - 1.1 - .05, z + 2.4 + (gun - z - 4.4) * k / Math.max(1, rows - 1) * .85 + (i % 2) * .8)
+    if (taken[i] !== undefined && v < taken[i] + 1.2) continue
+    taken[i] = v; openings.push({ u, v, w: .16, h: 1.1, depth: .7, back: 'void' })
+  }
   for (const u of spread(lights)) openings.push({ u, v: gun, w: .85, h: 1.55, head: 'segment', rise: .28, depth: .5, back: 'void' })
   // Courses of openings are cut one after the other, so that the round wall keeps few faces.
   const cuts = [z - deep, gun - .7, top]; for (let i = 0; i < 2; i++) s.panel(wall, map, 0, l, cuts[i], cuts[i + 1], { foot: z, top: top + 1, openings: openings.filter(o => o.v > cuts[i] && o.v < cuts[i + 1]) })

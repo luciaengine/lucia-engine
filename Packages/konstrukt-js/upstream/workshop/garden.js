@@ -58,6 +58,8 @@ export function pavilion(f,o) {
   const top=y+h+.16,l=L-.24,d=w-.24
   floor(f,0,0,y,L,w)
   const stationsX=stations(-l/2,l/2,Math.ceil(l/2.95)),stationsZ=stations(-d/2,d/2,d>3.5?3:1)
+  // Half-lap the joists into the cross bearers between each column pair.
+  for(const x of stationsX)f.beam('cross-bearer',[x,y-.158,-d/2],[x,y-.158,d/2],.094,.115,walnut)
   for(const sign of signs) {
     const z=sign*d/2
     for(const x of stationsX) {

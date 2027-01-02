@@ -8,7 +8,7 @@
     "name": "WateryJS",
     "url": "https://github.com/maxliebscher/WateryJS.git",
     "ref": "HEAD",
-    "commit": "650551bb4cb1cf0032b1c7b107a3aa0a3a06396f",
+    "commit": "93e2b6f4452339f45f83230300f4d4af21786fb6",
     "track": "ref"
   },
   "description": "Procedural rivers, lakes, breaking waves, optical refraction/absorption, caustics, buoyancy, Kelvin wakes, and seasonal ice sheets for native scenes and Three.js web exports. Includes MIT-licensed code adapted from WateryJS; not affiliated with its upstream authors.",

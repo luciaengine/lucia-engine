@@ -29,9 +29,9 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const upstreamDir = path.resolve(__dirname, '../upstream');
 
-test('vendored upstream contains all 88 runtime JS modules, package.json, and MIT license', () => {
+test('vendored upstream contains all 106 runtime JS modules, package.json, and MIT license', () => {
   const jsFiles = fs.readdirSync(upstreamDir).filter((f) => f.endsWith('.js'));
-  assert.equal(jsFiles.length, 88);
+  assert.equal(jsFiles.length, 106);
   assert.ok(fs.existsSync(path.join(upstreamDir, 'LICENSE.txt')));
   assert.ok(fs.existsSync(path.join(upstreamDir, 'package.json')));
   const pkg = JSON.parse(fs.readFileSync(path.join(upstreamDir, 'package.json'), 'utf8'));
@@ -52,14 +52,14 @@ test('vendored upstream contains all 88 runtime JS modules, package.json, and MI
 
 test('species taxonomy matches upstream animaJS 0.7.1 counts and pack mappings', () => {
   const all = listAnimaSpecies();
-  assert.equal(all.length, 318);
-  assert.equal(Object.keys(animalSpecies).length, 318);
+  assert.equal(all.length, 329);
+  assert.equal(Object.keys(animalSpecies).length, 329);
   assert.equal(Object.keys(insectSpecies).length, 84);
   assert.equal(Object.keys(insectPacks).length, 11);
-  assert.equal(Object.keys(animalPacks).length, 53);
+  assert.equal(Object.keys(animalPacks).length, 55);
   assert.equal(birdKeys.length, 82);
   assert.equal(farmAnimalKeys.length, 98);
-  assert.equal(regionalAnimalKeys.length, 265);
+  assert.equal(regionalAnimalKeys.length, 276);
   assert.ok(centralEuropeanKeys.length >= 25);
 
   const byKind = {};
@@ -72,12 +72,15 @@ test('species taxonomy matches upstream animaJS 0.7.1 counts and pack mappings',
   assert.deepEqual(byKind, {
     insect: 88,
     annelid: 1,
-    mammal: 132,
+    mammal: 133,
     amphibian: 5,
     bird: 82,
     reptile: 6,
     mollusc: 2,
-    fish: 2,
+    fish: 9,
+    cnidarian: 1,
+    crustacean: 1,
+    echinoderm: 1,
   });
 
   const coreFiles = packFiles('core');
@@ -95,6 +98,10 @@ test('ecology biome suitability filter selects valid diurnal, nocturnal, and wet
   const pondDay = filterSpeciesForBiome({ biome: 'pond', hour: 12, season: 'summer', weather: 'sun', nearWater: true });
   assert.ok(pondDay.some((s) => s.key === 'mallard'));
   assert.ok(pondDay.some((s) => s.key === 'dragonfly'));
+
+  const seaDay = filterSpeciesForBiome({ biome: 'sea', hour: 12, season: 'summer', weather: 'sun' });
+  assert.ok(seaDay.some((s) => s.key === 'atlantic-herring'));
+  assert.ok(seaDay.some((s) => s.key === 'harbour-seal'));
 
   const glowNight = animalActivity('glow-worm', { biome: 'hedgerow', hour: 23, season: 'summer', weather: 'sun', artificialLight: false });
   assert.equal(glowNight.active, true);
@@ -118,6 +125,12 @@ test('archetype proportions and procedural phase animation evaluator cover every
     ['roach', 'default'],
     ['roman-snail', 'default'],
     ['earthworm', 'default'],
+    ['brown-trout', 'default'],
+    ['common-stingray', 'default'],
+    ['moon-jellyfish', 'default'],
+    ['shore-crab', 'default'],
+    ['common-starfish', 'default'],
+    ['harbour-seal', 'default'],
   ];
 
   for (const [key, activity] of samples) {

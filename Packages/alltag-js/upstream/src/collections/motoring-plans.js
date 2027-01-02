@@ -18,7 +18,7 @@ export const specs = {
   deliveryVan: {family:'street',size:[2.34,2.37,5.42],state:{roll:0},
     measures:{radius:.34,axles:[-1.62,1.72],track:.86,belt:1.24,roof:2.36,half:.99,seat:.98,tail:-2.66,nose:2.66}},
   // Step-through motor scooter on its centre stand.
-  motorScooter: {family:'street',size:[0.67,1.10,1.81],state:{roll:0},
+  motorScooter: {family:'street',size:[0.67,1.10,1.77],state:{roll:0},
     measures:{radius:.215,axles:[-.62,.62],track:0,seat:.80,grip:[.30,.98,.42]}},
 }
 export function pose(plan,state,{rigs,anchor,contact,surface,box,access,spaces,result}) {

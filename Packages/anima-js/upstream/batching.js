@@ -3,6 +3,8 @@ import {
   Matrix4, Skeleton, SkinnedMesh, Uint16BufferAttribute,
 } from 'three'
 import { makeInsectGroup } from './group.js'
+import { makeAquaticInstances } from './aquatic-instances.js'
+import { animalSpecies } from './animals.js'
 
 // Optional for mixed, low-density scenes. A joint is one rigid bone and
 // every vertex has exactly one weight. Reuse the matrices the instanced
@@ -57,7 +59,6 @@ function farBatch(group,rows) {
   skin.bindMode=DetachedBindMode
   skin.bind(skeleton,new Matrix4())
   skin.visible=skin.frustumCulled=false
-  skin.receiveShadow=true
   group.root.add(skin)
   function submit(stats) {
     let calls=0,changed=false
@@ -70,6 +71,11 @@ function farBatch(group,rows) {
       for(let j=0;j<mesh.count;j++) mesh.getMatrixAt(j,bones[offset+j].matrixWorld)
     }
     skin.visible=calls>0
+    // Hosts switch shadows on the listed meshes, so follow them.
+    let cast=false,receive=false
+    for(const {mesh} of layout) {cast||=mesh.castShadow;receive||=mesh.receiveShadow}
+    skin.castShadow=cast
+    skin.receiveShadow=receive
     if(!calls) return
     // A second camera can submit a different set of slots in the same
     // display frame. The renderer's once-per-frame update is insufficient.
@@ -94,10 +100,15 @@ function farBatch(group,rows) {
   return {submit,dispose(){skin.removeFromParent();g.dispose();skeleton.dispose()}}
 }
 
-export function makeAnimalGroup(parent,model,capacity,{batchFar=false}={}) {
+export function makeAnimalGroup(parent,model,capacity,{batchFar=false,instanced=false}={}) {
+  if(instanced&&model?.anchors?.aquatic)return makeAquaticInstances(parent,model,capacity)
   const group=makeInsectGroup(parent,model,capacity,batchFar)
   if(model.anchors?.skin||!batchFar||(!model.distant&&model.lod!==1)) return group
   const materials=new Map()
+  // Flying waterfowl and owls reshape these parts unevenly.
+  const profile=model.kind==='bird'&&!model.anchors.young&&animalSpecies[model.key].profile
+  const stretched=new Set(['duck','goose','grebe'].includes(profile)?['body','neck','head']:
+    profile==='owl'?['body']:[])
   for(const row of group.parts) {
     const mat=row.mesh.material
     if(!row.coarse||mat.transparent||!mat.isMeshStandardMaterial||mat.map) continue
@@ -105,6 +116,7 @@ export function makeAnimalGroup(parent,model,capacity,{batchFar=false}={}) {
     // differently. Keep the swan's display and webbed feet instanced.
     if((model.anchors.airHead&&(row.part==='neck'||row.part==='mantle'))||
       (model.anchors.webbed&&row.part==='feet')) continue
+    if(stretched.has(row.part)) continue
     if(!materials.has(mat)) materials.set(mat,[])
     materials.get(mat).push(row)
   }

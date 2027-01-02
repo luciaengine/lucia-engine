@@ -76,7 +76,7 @@ export function makeSkinGroup(parent,model,capacity,batchFar=false,packNear=1) {
   function place(pose) {
     if(!open) throw new Error('Call reset() before place()')
     if(!pose||pose.visible===false) return null
-    if(view&&!view.visible(pose.position,model.radius)) {stats.culled++;return null}
+    if(view&&!view.visible(pose.position,model.radius*(pose.scale??1)*Math.max(1,pose.aspect??1))) {stats.culled++;return null}
     if(stats.visible>=capacity) throw new RangeError(model.key+' capacity exceeded')
     if(!Number.isFinite(pose.position.lengthSq()+pose.forward.lengthSq()+pose.up.lengthSq())||
         pose.skin&&pose.skin.length!==size) throw new TypeError('Invalid skinned pose')

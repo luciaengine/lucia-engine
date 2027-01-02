@@ -35,10 +35,10 @@ function wing(w,id,s,x,pts,half,color) {
   const line=curve(pts,w.detail(26,13,7)),n=w.detail(9,6,4)
   const bow=(u,down)=>{const a=2*u-1;return [a*half,-(1-Math.sqrt(Math.max(0,1-(a*.93)**2)))*half*.72-down]}
   for (const [k,d] of [['top',0],['under',.012]]) w.skin(id+'.'+k,k==='top'?'lacquer':'rubber',k==='top'?color:black,n,line.length-1,(u,v,i,j)=>{
-    const p=line[j],a=line[Math.max(0,j-1)],b=line[Math.min(line.length-1,j+1)],L=Math.hypot(b[1]-a[1],b[2]-a[2]),N=[(b[2]-a[2])/L,-(b[1]-a[1])/L],[q,h]=bow(u,d)
+    const p=line[j],a=line[Math.max(0,j-1)],b=line[Math.min(line.length-1,j+1)],L=Math.hypot(b[1]-a[1],b[2]-a[2]),N=[(a[2]-b[2])/L,(b[1]-a[1])/L],[q,h]=bow(u,d)
     return [x+q,p[1]+h*N[0],p[2]+h*N[1],u*2,v*6,1]
   },{reverse:k!=='top',wear:.06,dirt:.2})
-  for (const u of [0,1]) w.sweep(id+'.edge.'+u,'lacquer',color,line.map((p,j)=>{const a=line[Math.max(0,j-1)],b=line[Math.min(line.length-1,j+1)],L=Math.hypot(b[1]-a[1],b[2]-a[2]),[q,h]=bow(u,.004);return [x+q,p[1]+h*(b[2]-a[2])/L,p[2]-h*(b[1]-a[1])/L]}),.008,{n:w.detail(6,4,3),wear:.06})
+  for (const u of [0,1]) w.sweep(id+'.edge.'+u,'lacquer',color,line.map((p,j)=>{const a=line[Math.max(0,j-1)],b=line[Math.min(line.length-1,j+1)],L=Math.hypot(b[1]-a[1],b[2]-a[2]),[q,h]=bow(u,.004);return [x+q,p[1]-h*(b[2]-a[2])/L,p[2]+h*(b[1]-a[1])/L]}),.008,{n:w.detail(6,4,3),wear:.06})
 }
 /** Upright radiator with a bright shell and thin bars. */
 function radiator(w,b,z,[half,y0,y1],color) {
@@ -55,7 +55,8 @@ const emitters={
       top:track([[m.tail,.66],[-1.30,.84],[-1.02,m.belt],[.42,m.belt],[.60,.90],[1.18,.865]]),
       half:track([[m.tail,.36],[-1.25,.48],[-.6,m.half],[.25,m.half],[.60,.42],[1.18,.245]]),
       waist:track([[m.tail,.54],[-1.1,.66],[.4,.70],[1.18,.68]])})
-    cabin(w,b,{paint,belt:m.belt-.012,roof:m.roof-.075,foot:[-1.10,.44],crown:[-.72,.20],wide:[.495,.43],bays:[[0,.13,true],[.13,.40],[.40,1]],rear:'solid',post:.040,bulge:.035,crownRise:.065,lining:0x6a5a44,
+    const belt=m.belt-.012,roof=m.roof-.075,bulge=.035
+    const {P}=cabin(w,b,{paint,belt,roof,foot:[-1.10,.44],crown:[-.72,.20],wide:[.495,.43],bays:[[0,.13,true],[.13,.40],[.40,1]],rear:'solid',post:.040,bulge,crownRise:.065,lining:0x6a5a44,
       seats:[[-.23,-.22,.22,.19],[.23,-.22,.22,.19],[0,-.80,.16,.38]]});helm(w,[-.23,m.belt+.03,.10],.18)
     for (const s of signs) {
       H.line('door.front.'+s,s,[[.36,.05],[.36,.62]]);H.line('door.rear.'+s,s,[[-.52,.05],[-.52,.62]]);H.line('door.sill.'+s,s,[[-.52,.05],[.36,.05]]);H.line('bonnet.'+s,s,[[.50,.72],[1.17,.72]]);H.line('bonnet.back.'+s,s,[[.50,.10],[.50,1]])
@@ -70,7 +71,14 @@ const emitters={
       w.sweep('wiper.'+s,'steel',dark,[[s*.12,m.belt+.03,.455],[s*.20,m.belt+.20,.405]],.005,{n:4})
     }
     // Small rear window in the painted back.
-    b.box('rear.pane','window',[0,1.17,-.955],[.42,.15,.01],{color:0x2c3432,rotation:[0,0,0],radius:.01});w.sweep('rear.frame','rubber',black,[[-.22,1.09,-1.012],[.22,1.09,-1.012],[.22,1.25,-.915],[-.22,1.25,-.915],[-.22,1.09,-1.012]],.010,{closed:true,n:5})
+    // Pane and frame follow the slope and bulge of the panel behind them.
+    const rear=(x,y,off)=>{
+      const v=(y-belt)/(roof-belt),[half,,z]=P(1,0,v),q=x/half,h=(v+.04)/1.06
+      return [x,y,z-bulge*.7*((1-q*q)*.6+.4*(1-(2*h-1)**2))-off]
+    }
+    w.skin('rear.pane','window',0x2c3432,w.detail(8,4,2),w.detail(4,2,1),(u,v)=>{const x=mix(-.21,.21,u),y=mix(1.095,1.245,v);return [...rear(x,y,.006),x,y,1]},{reverse:true,wear:0,dirt:0})
+    const along=(a,c)=>path(w.detail(6,4,2),t=>rear(mix(a[0],c[0],t),mix(a[1],c[1],t),.008)),lo=[-.22,1.09],hi=[.22,1.25]
+    w.sweep('rear.frame','rubber',black,[...along(lo,[hi[0],lo[1]]),...along([hi[0],lo[1]],hi).slice(1),...along(hi,[lo[0],hi[1]]).slice(1),...along([lo[0],hi[1]],lo).slice(1)],.010,{closed:true,n:5})
     radiator(w,b,1.20,[.235,.42,.885],chrome)
     for (const [k,z] of [['front',1.55],['rear',-1.62]]) w.sweep('bumper.'+k,'steel',chrome,curve([[-.62,.42,z-Math.sign(z)*.10],[-.40,.42,z],[.40,.42,z],[.62,.42,z-Math.sign(z)*.10]],w.detail(18,10,6)),[.034,.010],{n:w.detail(9,6,4),normal:[0,1,0]})
     w.sweep('mascot','steel',chrome,[[0,.885,1.19],[0,.92,1.20]],[.016,.03],{n:8});plate(b,'plate.front',[0,.45,1.60],[.30,.085]);plate(b,'plate.rear',[.32,.52,-1.52],[.24,.17])

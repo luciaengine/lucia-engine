@@ -150,6 +150,9 @@ const turned = [
   [.909,.91,1],[.92,1,1],[.989,1,1],[1,.92,1]
 ];
 const simple = [0,2,4,6,9,10,13,16,18,19,21,24,27,30,31,33].map(i=>turned[i]);
+// Keep the square beds, foot, belly, neck and head. The narrow decorative
+// rings read as one shoulder in the distance.
+const distant = [0,2,4,9,13,16,19,22,24,27,30,33].map(i=>turned[i]);
 
 function turning(batch, axis, low, profile, radius, height, point, sphere=false) {
   const count=low ? 8 : 12;
@@ -363,7 +366,7 @@ function infill(make, span, begin, finish, index, spec, low, compact, jointEnd) 
     for(let i=0;i<count;i++) {
       const s=x0+pitch*(i+.62);
       const part=make('baluster',{...fields,position:span.at(s,foot,0),radius});
-      turning(part,span.d,compact,compact ? simple : turned,radius,head-foot,(x,y,z)=>span.at(s+x,foot+y,z));
+      turning(part,span.d,compact,low ? distant : compact ? simple : turned,radius,head-foot,(x,y,z)=>span.at(s+x,foot+y,z));
     }
   }
   spec.bays.push({from:endData.from,to:endData.to,width:w,count});

@@ -220,7 +220,12 @@ function turned(m,role,colour,profile,at,sides){
           const p=at(r*Math.cos(a),r*Math.sin(a),y)
           return batch.vertex(p,out.multiplyScalar(nr).setY(ny),tau*Math.max(r,.05)*i/sides,run+e*cut.d,.9+.1*ny)
         }))
-      for(let i=0;i<sides;i++)batch.quad(rows[0][i],rows[1][i],rows[1][i+1],rows[0][i+1])
+      // The centre of a turned cap is a pole. Only one triangle of each
+      // strip has area there. Preserve the angular UV split on the fan.
+      for(let i=0;i<sides;i++){
+        if(profile[j+1][0])batch.indices.push(rows[0][i],rows[1][i],rows[1][i+1])
+        if(profile[j][0])batch.indices.push(rows[0][i],rows[1][i+1],rows[0][i+1])
+      }
       run+=cut.d
     }
   })

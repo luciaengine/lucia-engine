@@ -1,6 +1,7 @@
 import {
   BufferAttribute, BufferGeometry, Group, InstancedMesh, Matrix3, Matrix4, Mesh, ShapeUtils, Vector2, Vector3
 } from 'three'
+import { checkedRooms, instanceStep } from '../rooms/pane.js'
 
 const v = (x, y, z) => new Vector3(x, y, z)
 
@@ -88,7 +89,10 @@ const clean = o => ccw(o).filter((p, i, a) => { const q = a[(i + 1) % a.length];
 
 /** Collects triangles by material zone. UVs are in metres. */
 export class FacadeMesh {
-  constructor() { this.zones = new Map(); this.shared = new Map(); this.tint = null; this.shift = null }
+  constructor({ rooms } = {}) {
+    this.zones = new Map(); this.shared = new Map(); this.tint = null; this.shift = null
+    this.rooms = checkedRooms(rooms)
+  }
 
   /** Everything added by `build` gets the vertex colour `tint` [r, g, b], a factor on the colour of the material, and UVs moved by `shift` metres. */
   paint(tint, shift, build) {
@@ -298,15 +302,20 @@ export class FacadeMesh {
   /** Turns all repeated parts into plain triangles of this mesh. */
   bake() {
     const p = v(), n = v(), normals = new Matrix3()
-    for (const { mesh: part, matrices } of this.shared.values()) for (const [name, from] of part.bake().zones) for (const m of matrices) {
+    for (const { mesh: part, matrices } of this.shared.values()) for (const [name, from] of part.bake().zones) for (const [index, m] of matrices.entries()) {
       const to = this.zone(name), turn = m.determinant() < 0 ? [0, 2, 1] : [0, 1, 2]
       normals.getNormalMatrix(m)
       if (from.color && !to.color) to.color = new Array(to.position.length).fill(1)
+      if (from.roomPane) { to.roomPane ??= []; to.roomZone ??= from.roomZone }
       for (let i = 0; i < from.position.length; i += 9) for (const k of turn) {
         const j = i + 3 * k, u = j / 3 * 2
         p.fromArray(from.position, j).applyMatrix4(m); n.fromArray(from.normal, j).applyMatrix3(normals).normalize()
         to.position.push(p.x, p.y, p.z); to.normal.push(n.x, n.y, n.z); to.uv.push(from.uv[u], from.uv[u + 1])
         if (to.color) to.color.push(...(from.color ? from.color.slice(j, j + 3) : [1, 1, 1]))
+        if (from.roomPane) {
+          const a = from.roomPane, k = u * 2
+          to.roomPane.push(a[k], a[k + 1], (a[k + 2] + index * instanceStep) & 0xffffff, a[k + 3])
+        }
       }
     }
     this.shared.clear()
@@ -315,8 +324,9 @@ export class FacadeMesh {
 
   /** Builds a part once and places it many times. Parts repeated inside it become part of its own triangles. */
   repeat(name, build, matrix) {
-    let part = this.shared.get(name)
-    if (!part) { const mesh = new FacadeMesh(); build(mesh); mesh.bake(); this.shared.set(name, part = { mesh, matrices: [] }) }
+    const key = this.tint || this.shift ? name + '|' + [this.tint, this.shift].join('|') : name // painted parts are built apart
+    let part = this.shared.get(key)
+    if (!part) { const mesh = new FacadeMesh({ rooms: this.rooms }); mesh.tint = this.tint; mesh.shift = this.shift; build(mesh); mesh.bake(); this.shared.set(key, part = { mesh, matrices: [] }) }
     part.matrices.push(matrix.clone())
     return this
   }
@@ -337,18 +347,19 @@ export class FacadeMesh {
       g.setAttribute('position', new BufferAttribute(new Float32Array(z.position), 3).applyMatrix4(new Matrix4().makeScale(scale, scale, scale)))
       g.setAttribute('normal', new BufferAttribute(new Float32Array(z.normal), 3))
       g.setAttribute('uv', new BufferAttribute(Float32Array.from(z.uv, t => t * scale), 2))
+      if (z.roomPane) g.setAttribute('roomPane', new BufferAttribute(new Float32Array(z.roomPane), 4))
       if (z.color || tinted) g.setAttribute('color', new BufferAttribute(z.color ? new Float32Array(z.color) : new Float32Array(z.position.length).fill(1), 3))
       g.computeBoundingSphere()
       return g
     }
-    const material = zone => { const m = materials[zone]; if (!m) throw new RangeError('No material for zone ' + zone + '.'); return m }
+    const material = zone => { const m = zone?.isRoomMaterial ? zone : materials[zone]; if (!m) throw new RangeError('No material for zone ' + zone + '.'); return m }
     const finish = (mesh, zone) => { mesh.name = zone; mesh.castShadow = mesh.receiveShadow = true; group.add(mesh) }
-    for (const [zone, z] of this.zones) { const m = material(zone); finish(new Mesh(geometry(z, m.vertexColors), m), zone) }
+    for (const [zone, z] of this.zones) { const m = material(zone); finish(new Mesh(geometry(z, m.vertexColors), m), z.roomZone ?? zone) }
     for (const [part, { mesh, matrices }] of this.shared) for (const [zone, z] of mesh.zones) {
       const own = material(zone), m = new InstancedMesh(geometry(z, own.vertexColors), own, matrices.length)
       matrices.forEach((x, i) => m.setMatrixAt(i, scale === 1 ? x : x.clone().setPosition(v().setFromMatrixPosition(x).multiplyScalar(scale))))
       m.computeBoundingSphere()
-      finish(m, zone); m.name = part + ':' + zone
+      finish(m, part + ':' + (z.roomZone ?? zone))
     }
     return group
   }

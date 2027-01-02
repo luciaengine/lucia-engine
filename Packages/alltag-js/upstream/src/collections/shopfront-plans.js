@@ -34,6 +34,7 @@ export function fit(plan) {
   const m=plan.measures,[panel]=m.panels??[]
   if (plan.kind==='signBoard') {
     if (m.crest>m.height*.8) throw new RangeError('The crest leaves no board')
+    if (m.height-m.crest-.10<.0001) throw new RangeError('The crest leaves no room for lettering')
     plan.size=[m.width,m.height,.04]
     Object.assign(panel,{at:[0,(m.height-m.crest)/2,.0365],width:m.width-.11,height:m.height-m.crest-.10})
   } else if (plan.kind==='enamelSign') {
@@ -91,7 +92,7 @@ const poses = {
   },
   roadsterBicycle(m,state,{rigs,anchor,contact,box,access,spaces,result}) {
     const spin=state.roll*2*Math.PI,R=m.radius,low=m.headLow,top=m.headTop,axis=unit(sub(top,low))
-    rigs.steer=hinge(axis,(state.turn-.5)*2*m.lock,low)
+    rigs.steer=hinge(axis,(.5-state.turn)*2*m.lock,low)
     rigs.front=compose(rigs.steer,hinge(X,spin,[0,R,m.front]))
     rigs.rear=hinge(X,spin,[0,R,m.rear])
     rigs.crank=hinge(X,spin/m.gear,m.crank)

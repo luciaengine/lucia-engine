@@ -1,0 +1,37 @@
+AllWeatherJS cloud forms
+
+The generator, noise, volume files, lighting, renderer, exporter and offline
+experiments in this project are original implementations. No third-party
+cloud code, images, sky maps, density volumes or weights are distributed.
+
+Method references
+
+Andrew Schneider, SIGGRAPH Advances in Real-Time
+Rendering 2023. The method described in the talk informed the distance
+profile, material channels, cellular and curled detail, near-field folding,
+adaptive marching, cached optical depth, inner glow and skylight. We worked
+from notes on the slides and the published abstract.
+https://advances.realtimerendering.com/s2023/
+
+Kyle McDonald, Neural Clouds (MIT, copyright 2026 Kyle McDonald).
+Inspiration for multiscale solar visibility, stored slope and cover,
+separating direct transport from learned indirect sun and sky transfer,
+and comparing a small network against Monte Carlo transport.
+https://github.com/kylemcdonald/neural-clouds
+
+Michalogene, Cloud Atlas (MIT, copyright 2026 Cloud Atlas Contributors,
+CC0 simulated volumes and exported skies). Comparison reference for
+individual cloud forms, their shading and equirectangular sky export.
+We used none of the MIT implementation or CC0 assets.
+https://github.com/Michalogene/cloud-atlas
+
+John C. Hart, Sphere tracing (1996). Conservative distance-based advances.
+Jorge Jimenez, interleaved gradient noise. The display dither uses this
+pattern, already used in AllWeatherJS for sampling panoramic rays.
+Andrew Schneider and Nathan Vos, talk on real-time volumetric cloudscapes,
+SIGGRAPH Advances in Real-Time Rendering 2015. Layered procedural cloud and
+lighting reference. https://advances.realtimerendering.com/s2015/
+Sébastien Hillaire, A Scalable and Production Ready Sky and Atmosphere
+Rendering Technique (2020), and Eric Bruneton and Fabrice Neyret, Precomputed
+Atmospheric Scattering (2008). Comparisons for aerial perspective and
+atmospheric multiple scattering. See docs/cloud-forms.md for details.

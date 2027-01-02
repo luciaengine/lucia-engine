@@ -10,6 +10,25 @@ export function smooth(a, b, x) {
   return u * u * (3 - 2 * u)
 }
 
+// A host path may write into `out` or return a vector of its own.
+export function followPath(path, seconds, out) {
+  const result = path(seconds, out)
+  if (result !== out && typeof result === 'object' && result) out.copy(result)
+  return out
+}
+
+// Distance covered along a host path, for samplers given no pathDistance.
+// Exact at a steady speed, including after a seek in either direction.
+export function odometer() {
+  let last, rate, total
+  return (seconds, speed) => {
+    total = seconds >= last ? total + (speed + rate) * 0.5 * (seconds - last) : speed * seconds
+    last = seconds
+    rate = speed
+    return total
+  }
+}
+
 export function makeFrame() {
   return { position: new Vector3(), up: new Vector3(0, 1, 0), forward: X.clone(), across: Z.clone() }
 }

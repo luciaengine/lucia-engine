@@ -123,14 +123,14 @@ function paving(layout,make) {
     profile.push([r,y-.032],[r,y],[landing,y]);
     // A restrained inlaid ring frames the central paving. Keep the centre
     // free of fan-shaped colour changes and run the border under the bases.
-    if(deck)profile.push([landing-.049,y],[r-.65,y],[r-.684,y]);
+    if(deck && !low)profile.push([landing-.049,y],[r-.65,y],[r-.684,y]);
     profile.push([0,y]);
     const part=make(deck?'deck':'step',{bottomY:bottom,topY:y,radius:r,level:i+1},deck?1.01:.95);
-    revolve(part,center,angle,profile,segments,(s,j)=>{
+    revolve(part,center,angle,profile,low ? segments/2 : segments,(s,j)=>{
       const d=profile.length-2-j;
-      if(deck && (d===1 || d===3))return .7;
+      if(deck && (d===1 || (!low && d===3)))return .7;
       if(deck && !d)return .995;
-      return shade(plan.seed+i*1781+Math.floor(s/4),.15);
+      return shade(plan.seed+i*1781+Math.floor(s/(low ? 2 : 4)),.15);
     });
   }
 }
@@ -178,7 +178,8 @@ function cornice(layout,make) {
   const rings=low ? [0,1,2,5,6,9,11,13,14,16,17] : course.map((_,i)=>i);
   const profile=rings.map(i=>[course[i][0],lower+h*course[i][1],course[i][2]]);
   const part=make('cornice',{bottomY:lower,topY:lower+h,innerRadius:inside-.03,outerRadius:outside+.079});
-  revolve(part,center,angle,profile,segments,(i,j)=>shade(plan.seed+191+Math.floor(i/8),rings[j]===5?.15:.04));
+  revolve(part,center,angle,profile,low ? segments/2 : segments,
+    (i,j)=>shade(plan.seed+191+Math.floor(i/(low ? 4 : 8)),rings[j]===5?.15:.04));
 }
 
 function dome(layout,make) {

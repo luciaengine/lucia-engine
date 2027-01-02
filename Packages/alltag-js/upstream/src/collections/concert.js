@@ -129,9 +129,9 @@ const emitters={
     const l=Math.hypot(...dir),ny=-dir[0]/l,nz=dir[1]/l // points away from the strings
     const at=(v,x,d)=>[x,mix(A[0],B[0],v)+ny*d,mix(A[1],B[1],v)+nz*d]
     const wide=v=>mix(.205,.060,v)
-    w.skin('box','wood',c,n,run,(u,v)=>{const a=u*PI,q=wide(v);return [...at(v,-q*cos(a),q*.95*sin(a)),u*2,v*5,.85+.15*sin(a)]},{reverse:true,...o})
-    w.skin('board','wood',0xc79f63,w.detail(6,4,2),run,(u,v)=>[...at(v,mix(-1,1,u)*wide(v),-.004),u*1.4,v*5,1],{...o})
-    for (const v of [0,1]) w.skin('box.end.'+v,'wood',c,n,1,(u,k)=>{const a=u*PI,q=wide(v)*k;return [...at(v,-q*cos(a),q*.95*sin(a)),u,k,.8]},{reverse:v===0,centre:true})
+    w.skin('box','wood',c,n,run,(u,v)=>{const a=u*PI,q=wide(v);return [...at(v,-q*cos(a),q*.95*sin(a)),u*2,v*5,.85+.15*sin(a)]},{...o})
+    w.skin('board','wood',0xc79f63,w.detail(6,4,2),run,(u,v)=>[...at(v,mix(-1,1,u)*wide(v),-.004),u*1.4,v*5,1],{reverse:true,...o})
+    for (const v of [0,1]) w.skin('box.end.'+v,'wood',c,n,1,(u,k)=>{const a=u*PI,q=wide(v)*k;return [...at(v,-q*cos(a),q*.95*sin(a)),u,k,.8]},{reverse:v===1,centre:true})
     const neck=curve([[0,1.46,.405],[0,1.545,.36],[0,1.50,.18],[0,1.43,.0],[0,1.47,-.18],[0,1.63,-.34],[0,1.70,-.42]],w.detail(40,22,10))
     w.sweep('neck','wood',c,neck,t=>[.026,.050+.012*sin(PI*t)],{n:w.detail(14,10,6),normal:[1,0,0],...o})
     w.sweep('plate','brass',brass,neck.map(([x,y,z])=>[x-.028,y-.012,z]),[.003,.030],{n:w.detail(8,6,4),normal:[1,0,0]})

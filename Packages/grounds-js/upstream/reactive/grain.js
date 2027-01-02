@@ -35,6 +35,7 @@ export function grainMap(seed) {
   const map = new DataTexture(pixels, size, size)
   map.wrapS = map.wrapT = RepeatWrapping
   map.magFilter = LinearFilter; map.minFilter = LinearMipmapLinearFilter
-  map.generateMipmaps = true; map.needsUpdate = true
+  // The bed is mostly seen at a low angle.
+  map.anisotropy = 8; map.generateMipmaps = true; map.needsUpdate = true
   return map
 }

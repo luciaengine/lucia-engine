@@ -66,7 +66,10 @@ class Batch {
     this.part.bounds.expandByPoint(p);
     const n = this.normal;
     if (smooth && p.normal) {
-      this.edge.copy(n).lerp(p.normal, smooth).normalize().toArray(this.normalData, j);
+      // A tiny chipped edge can turn farther than the averaged shoulder
+      // normal. Keep that corner on the visible side of its own triangle.
+      this.edge.copy(n).lerp(p.normal, smooth).normalize();
+      (this.edge.dot(n) > 1e-4 ? this.edge : n).toArray(this.normalData, j);
     } else n.toArray(this.normalData, j);
     const shade = tint * (p.tone ?? 1);
     this.color[j] = this.base.r * shade;

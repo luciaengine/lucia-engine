@@ -12,5 +12,5 @@ export interface LaunderOptions { width?: number; depth?: number; /** Share of t
 export function launder(mesh: FacadeMesh, line: readonly WaterPoint[], options?: LaunderOptions): FacadeMesh
 export function waterFall(mesh: FacadeMesh, from: WaterPoint, direction: readonly [number, number], options?: { width?: number; speed?: number; to?: number; steps?: number; thick?: number }): FacadeMesh
 export interface PumpingWheelOptions extends WheelOptions { ground?: (x: number, z: number) => number; pump?: boolean; materials?: Partial<Record<WheelZone, Material>> }
-export interface PumpingWheel { group: Group; wheel: Group; end: number; /** Turns the wheel to an angle in radians and moves the pump with it. */ set(angle: number): PumpingWheel }
+export interface PumpingWheel { group: Group; wheel: Group; end: number; /** The rocking beam, the end of the crank pin and the places of the pumps; absent without `pump`. */ beam?: Group; pin?: number; pumps?: number[]; /** Releases the geometries and the own materials. */ dispose(): void; /** Turns the wheel to an angle in radians and moves the pump with it. */ set(angle: number): PumpingWheel }
 export function createPumpingWheel(options?: PumpingWheelOptions): PumpingWheel

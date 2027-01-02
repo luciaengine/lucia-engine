@@ -603,6 +603,8 @@ export function createFireSound({
     }
     try { voice.source.stop((context.currentTime ?? 0) + duration + .015) }
     catch { cleanup(voice) }
+    // A halted clock never reaches the end of a fade, so onended stays silent.
+    if(context.state!=='running')cleanup(voice)
   }
 
   function set(patch = {}) {
@@ -694,7 +696,11 @@ export function createFireSound({
         return
       }
       if (context.state !== 'closed') ramp(master.gain, context, 0, .025)
-      for (const voice of [...voices]) retire(voice, context.state === 'closed' ? 0 : .025)
+      for (const voice of [...voices]) {
+        retire(voice, context.state === 'closed' ? 0 : .025)
+        // Also drop voices which were still fading when the clock stopped.
+        if (context.state !== 'running') cleanup(voice)
+      }
       if (voices.size === 0) disconnectBus()
     },
     get streaming() {return loaded.has(context)},

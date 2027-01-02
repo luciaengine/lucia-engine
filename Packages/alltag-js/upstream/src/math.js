@@ -50,7 +50,7 @@ export const compose = (a,b) => ({x:dir(a,b.x),y:dir(a,b.y),z:dir(a,b.z),origin:
 export function checkFrame(f) {
   for (const key of ['origin','x','y','z']) vector(f[key],key)
   if ([f.x,f.y,f.z].some(v=>Math.abs(dot(v,v)-1)>1e-5) ||
-      Math.abs(dot(cross(f.x,f.y),f.z)-1)>1e-7) throw new RangeError('Expected a right-handed rigid frame')
+      Math.abs(dot(f.x,f.y))>5e-4 || Math.abs(dot(cross(f.x,f.y),f.z)-1)>2e-5) throw new RangeError('Expected a right-handed rigid frame')
   return f
 }
 export function toMatrix(f) {

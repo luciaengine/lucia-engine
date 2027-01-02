@@ -12,6 +12,19 @@ import { buildStonePath } from './stonecraft/stone-path.js'
 import { buildPlayFrame } from './workshop/play-frame.js'
 import { buildShelter } from './workshop/shelter.js'
 import { buildGreenhouse } from './workshop/greenhouse.js'
+import { buildQuay } from './river/quay.js'
+import { buildLandingStage } from './river/landing-stage.js'
+import { buildWeir } from './river/weir.js'
+import { buildFishWeir } from './river/fish-weir.js'
+import { buildRuinBridge } from './river/ruin-bridge.js'
+import { buildCapital } from './remains/capital.js'
+import { buildDrum } from './remains/drum.js'
+import { buildEntablature } from './remains/entablature.js'
+import { buildHouseHoist } from './machines/house-hoist.js'
+import { buildLineShaft } from './machines/line-shaft.js'
+import { buildTreadwheel } from './machines/treadwheel.js'
+import { buildSpringer } from './remains/springer.js'
+import { buildShipMill } from './river/ship-mill.js'
 import { buildWaterMill } from './workshop/water-mill.js'
 import { build as wildwood } from './wildwood/index.js'
 import { build as stonecraft } from './stonecraft/index.js'
@@ -37,6 +50,8 @@ import { buildDriveway } from './paths/driveway.js'
 import { buildDrain } from './paths/drain.js'
 import { build as stone } from './stone/index.js'
 import { readSite } from './terrain/site.js'
+import { compactAttributes, indexMembers } from './compact.js'
+import { ownMaterial, releaseMaterials } from './resources.js'
 
 const factories = new Map()
 for (const [factory, names] of [
@@ -77,9 +92,27 @@ for (const [factory, names] of [
   [buildDriveway, ['driveway']],
   [buildDrain, ['drain']],
   [fences, ['worm','stake','post-rail','skigard','hybrid','chestnut','palisade',
-    'picket','pointed','privacy','ranch','rope','cross','horizontal','hedge']]
+    'picket','pointed','privacy','ranch','rope','cross','horizontal','hedge']],
+  [buildShipMill, ['shipMill']],
+  [buildRuinBridge, ['ruinBridge']],
+  [buildQuay, ['quay']],
+  [buildLandingStage, ['landingStage']],
+  [buildWeir, ['weir']],
+  [buildFishWeir, ['fishWeir']],
+  [buildCapital, ['fallenCapital']],
+  [buildDrum, ['columnDrum']],
+  [buildEntablature, ['entablature']],
+  [buildSpringer, ['archSpringer']],
+  [buildTreadwheel, ['treadwheelCrane']],
+  [buildLineShaft, ['lineShaft']],
+  [buildHouseHoist, ['houseHoist']]
 ]) for (const name of names) factories.set(name, factory)
 export const kinds = Object.freeze([...factories.keys()])
+
+const threeLevels = new Set([buildCapital, buildDrum, buildEntablature, buildSpringer, buildTreadwheel, buildLineShaft, buildHouseHoist])
+const standard = Object.freeze(['full', 'low'])
+const extended = Object.freeze(['full', 'medium', 'low'])
+export const detailLevels = kind => threeLevels.has(factories.get(kind)) ? extended : standard
 
 function pathOf(points) {
   if (!Array.isArray(points) || points.length < 2 || points.length > 3000)
@@ -105,7 +138,8 @@ function pathOf(points) {
 const panelKinds = new Set(['picket','pointed','privacy','ranch','rope','cross','horizontal'])
 function settingsFor(kind, options) {
   const settings = {...options}
-  if(settings.detail!==undefined&&!['full','low'].includes(settings.detail)) throw new TypeError('Expected full or low detail.')
+  if(settings.detail!==undefined&&!detailLevels(kind).includes(settings.detail))
+    throw new TypeError('Expected '+detailLevels(kind).join(' or ')+' detail.')
   for (const [key,value] of Object.entries(settings)) {
     if (value === undefined) continue
     if (typeof value === 'number' && !Number.isFinite(value))
@@ -148,8 +182,18 @@ export function buildStructure(kind, points, options = {}, terrain) {
   group.traverse(mesh => {
     if (!mesh.isMesh) return
     const g = mesh.geometry
-    geometries.add(g)
-    for (const m of [mesh.material].flat()) materials.add(m)
+    if (!geometries.has(g)) {
+      // The factory has finished applying wear, moisture and per-member tint.
+      // Reposing a leaf must agree with rotating the original normals. The
+      // surveyed masonry arch and coping also expose precise unit normals.
+      const hinged = plan.gates?.some(gate => gate.leaves) && mesh.name !== 'stone'
+      // The cover rig copies each slat's colour into a Float32 instance.
+      if (mesh.name !== 'cover') compactAttributes(g, hinged || plan.arch || plan.copingStyle === 'flat')
+      if (!g.index && mesh.name === 'metal' && (kind === 'gabion' || kind === 'rotunda'))
+        indexMembers(g, plan.parts.filter(p => p.material === mesh.name))
+      geometries.add(g)
+    }
+    ownMaterial(mesh, materials)
     triangles += (g.index?.count ?? g.attributes.position.count) / 3
     vertices += g.attributes.position.count
     batches++
@@ -160,7 +204,7 @@ export function buildStructure(kind, points, options = {}, terrain) {
     released = true
     group.removeFromParent()
     for (const g of geometries) g.dispose()
-    for (const m of materials) m.dispose()
+    releaseMaterials(materials)
   }
   const bounds = new Box3().setFromObject(group)
   if (!triangles || bounds.isEmpty() || ![...bounds.min,...bounds.max].every(Number.isFinite)) {

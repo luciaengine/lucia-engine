@@ -34,7 +34,7 @@ const gray={
  */
 export async function createAshFlow({
   renderer,quality='balanced',seed=6138,path=[[0,10,-16],[-1,6,-9],[1,1.3,1],[0,0,13]],
-  width=9,duration=8,wind=[1.6,.1],intensity=1,debug='final',ground,sceneDepth
+  width=9,duration=8,wind=[1.6,.1],intensity=1,smoke=1,debug='final',ground,sceneDepth
 }={}) {
   choice(quality,qualities,'quality')
   number(width,'width',.001,1e5)
@@ -55,7 +55,7 @@ export async function createAshFlow({
     }
     intensity=power;mode=next;dust=soot
   }
-  set({wind,intensity,debug})
+  set({wind,intensity,smoke,debug})
   const tier=qualities[quality]
   const medium=ashField(track,width,quality)
   const count=quality==='preview'?30:quality==='balanced'?54:83

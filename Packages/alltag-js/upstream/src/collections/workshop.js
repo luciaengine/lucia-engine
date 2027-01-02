@@ -181,8 +181,8 @@ function handDrill(b,plan) {
   for (const x of [.011,.112]) b.box('frame.bearing.'+x,'paint',[x,0,-.0055],[.011,.014,.017],{...cast,radius:.002})
   b.rod('frame.stud','paint',[xw,.0065,0],[xw,yw,0],.0058,{...cast,n:b.detail(16,10,6)})
   b.rod('side.stud','steel',[xk,0,-.0045],[xk,0,-.031],.004,{color:0x77797a,n:b.detail(12,8,6)})
-  b.lathe('side.knob','wood',[[.006,-.03],[.0095,-.033],[.012,-.045],[rk*.94,-.06],[rk,-.075],[rk*.97,-.09],
-    [rk*.86,-.105],[rk*.6,-.113],[0,-.1155]],{axis:Z,at:[xk,0,0],n:b.detail(32,16,8),color:0xa06a3e,
+  b.lathe('side.knob','wood',[[0,-.1155],[rk*.6,-.113],[rk*.86,-.105],[rk*.97,-.09],
+    [rk,-.075],[rk*.94,-.06],[.012,-.045],[.0095,-.033],[.006,-.03]],{axis:Z,at:[xk,0,0],n:b.detail(32,16,8),color:0xa06a3e,
     wear:(x,y,z)=>clamp(.2+.45*Math.exp(-(((z+.075)/.025)**2))),dirt:.15})
   b.ring('side.ferrule','brass',[xk,0,-.031],.0065,.0011,{axis:Z,n:b.detail(16,10,6),color:metal.brass})
   b.rig='wheel'

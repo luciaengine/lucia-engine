@@ -54,11 +54,11 @@ void ExpectValidMesh(const KonstruktCpuMesh& built, const char* context)
 
 } // namespace
 
-TEST(KonstruktJsCatalog, MatchesAll95UpstreamEntriesAndUniqueKeys)
+TEST(KonstruktJsCatalog, MatchesAll108UpstreamEntriesAndUniqueKeys)
 {
     const auto catalog = GetStructureCatalog();
-    EXPECT_EQ(GetPresetCount(), 95u);
-    EXPECT_EQ(catalog.size(), 95u);
+    EXPECT_EQ(GetPresetCount(), 108u);
+    EXPECT_EQ(catalog.size(), 108u);
 
     FlatSet<std::string> keys;
     for (std::size_t i = 0u; i < catalog.size(); ++i)
@@ -129,7 +129,7 @@ TEST(KonstruktJsTerrainFit, FenceFollowsGroundSlopeWithZeroLift)
     EXPECT_NEAR(fit.Stations[2].DeckY, 0.72f, 1e-5f);
 }
 
-TEST(KonstruktJsMeshBuilder, All95KindsBuildValidMeshes)
+TEST(KonstruktJsMeshBuilder, All108KindsBuildValidMeshes)
 {
     for (const StructurePreset& preset : GetStructureCatalog())
     {

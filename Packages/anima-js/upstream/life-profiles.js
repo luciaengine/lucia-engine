@@ -98,6 +98,19 @@ assign('adder smooth-snake',herp,{speed:0.144,dash:0.537,vision:1.84,alarm:0.942
   reach:0.239,hit:0.091,stealth:0.29,bask:true,food:''})
 assign(fish,herp,{speed:0.251,dash:0.712,vision:1.51,alarm:0.537,water:true,submerged:true,social:0.68,
   food:'plankton larvae',prey:flies,refuge:'reed water',nursery:'water reed',reach:0.056,hit:0.031})
+const swimmer={...herp,water:true,submerged:true,prey:'',food:'plankton',refuge:'water stone',nursery:'water',
+  vision:2.5,alarm:.81,speed:.25,dash:.99,reach:.065,hit:.039}
+assign('brown-trout',swimmer,{prey:'stickleback '+flies,food:'larvae',speed:.38,dash:1.32})
+assign('european-eel',swimmer,{prey:fish,food:'larvae',speed:.5,dash:1.1,refuge:'stone reed'})
+assign('atlantic-herring',swimmer,{social:1.26,clearance:.26})
+assign('atlantic-mackerel',swimmer,{social:1.46,clearance:.355,speed:.418,dash:1.76})
+assign('atlantic-cod european-sea-bass',swimmer,{prey:'atlantic-herring shore-crab',food:'shrimp',speed:.48,dash:1.61})
+assign('common-stingray',swimmer,{prey:'shore-crab',food:'shrimp',speed:.43,dash:1.34})
+assign('harbour-seal',swimmer,{prey:'atlantic-herring atlantic-mackerel atlantic-cod',food:'squid',speed:1.1,dash:2.16,
+  vision:6.4,alarm:1.8,clearance:.64,reach:.81,hit:.19})
+assign('moon-jellyfish',swimmer,{speed:.033,dash:.044,vision:.03,alarm:.012})
+assign('shore-crab',herp,{speed:.053,dash:.23,prey:'',food:'mussel',refuge:'stone',nursery:'water',vision:.52,alarm:.21})
+assign('common-starfish',herp,{speed:.00112,dash:.0016,prey:'',food:'mussel',refuge:'stone',nursery:'water',vision:.045,alarm:.02})
 
 // Distances, acceleration and reaction radii are game conventions. For
 // adult coat variants use a shared family and explicit sexes. Young can

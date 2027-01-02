@@ -32,7 +32,12 @@ export const offset = (plan, d) => plan.map((p, i) => {
 
 /** Side profile [[d, y], ...] pushed along the front from s0 to s1. */
 export function prism(mesh, f, s0, s1, profile, zone = 'stone', { edge = 0 } = {}) {
-  const p = f.at(s0, 0, 0), g = new Frame([p.x, p.z], [p.x - f.uz, p.z + f.ux], f.y)
+  let p = f.at(s0, 0, 0), ux = f.ux, uz = f.uz
+  if (f.axes) { // a straight block on a curved front stands on the tangent at its middle
+    const s = (s0 + s1) / 2, m = f.at(s, 0, 0), half = (s1 - s0) / 2
+    ;[ux, uz] = f.axes(s); p = m.set(m.x - ux * half, m.y, m.z - uz * half)
+  }
+  const g = new Frame([p.x, p.z], [p.x - uz, p.z + ux], f.y)
   mesh.slab(g, profile, -(s1 - s0), 0, zone, { back: true, edge, backEdge: edge, turned: true })
 }
 
@@ -53,6 +58,10 @@ const segDist = (p, a, b) => {
 }
 const toOutline = (p, o, closed = true) => { let best = Infinity; for (let i = 0; i < o.length - (closed ? 0 : 1); i++) best = Math.min(best, segDist(p, o[i], o[(i + 1) % o.length])); return best }
 const headAt = (o, x) => {
+  if (o.head === 'round' || o.head === 'segment') { // the same arcs as openingOutline
+    const rise = o.rise ?? o.w * .18, R = o.head === 'round' ? o.w / 2 : (o.w * o.w / 4 + rise * rise) / (2 * rise)
+    return o.y + o.h - R + Math.sqrt(Math.max(0, R * R - x * x))
+  }
   if (!heads[o.head]) return o.y + o.h
   const rise = o.rise ?? o.w * .87, pts = heads[o.head](o.w / 2, rise)
   for (let i = 1; i < pts.length; i++) if (pts[i][0] >= x) { const [a, b] = [pts[i - 1], pts[i]]; return o.y + o.h - rise + lerp(a[1], b[1], (x - a[0]) / (b[0] - a[0] || 1)) }
@@ -75,6 +84,7 @@ export function traceryWindow(mesh, f, o, { lights = 2, transoms = [], bar = Mat
     // the light must stay clear of the main arch at both shoulders and at the crown
     let ls = pointed ? spring + rise * (lights > 2 ? .12 : 0) - lr * .35 : o.y + o.h - bar * .7 - lr
     if (pointed) for (const [x, y] of heads[light](lw / 2, lr)) ls = Math.min(ls, headAt(o, c + x) - bar * .75 - y)
+    else if (o.head === 'round' || o.head === 'segment') for (const [x, y] of heads[light](lw / 2, lr)) ls = Math.min(ls, headAt(o, c + x) - bar * .7 - y)
     const cuts = [o.y + bar * .6, ...transoms.map(t => o.y + o.h * t), null]
     for (let k = 0; k < cuts.length - 1; k++) {
       const a = o.s + c - lw / 2, b = o.s + c + lw / 2, y0 = cuts[k] + (k ? bar * .4 : 0)
@@ -265,6 +275,7 @@ export function blindPanels(mesh, f, s0, s1, y0, y1, { count = 5, bar = .14, dep
   const p = (s1 - s0) / count, w = p - bar, r = Math.min(w, (y1 - y0) * .4), holes = []
   for (let i = 0; i < count; i++) holes.push(openingOutline({ s: s0 + p * (i + .5), y: y0 + bar, w, h: y1 - y0 - bar * 2.2, head, rise: r }))
   const c = Math.min(bar * .3, depth * .4); mesh.slab(f, [[s0, y0], [s1, y0], [s1, y1], [s0, y1]], d, d + depth, zone, { holes, holeEdge: [[c, 0], [c * .8, depth * .08], [c * .4, depth * .28], [c * .12, depth * .5], [0, depth * .62]] })
+  if (field !== zone) for (const hole of holes) mesh.face(f, hole, field, { d })
   if (loop) for (const i of loops) {
     const q = { s: s0 + p * (i + .5), y: loop.y, w: Math.min(loop.w, w * .8), h: loop.h, head: loop.head ?? 'pointed' }
     mesh.face(f, openingOutline(q), glass, { d: d + .012 })
@@ -301,7 +312,7 @@ export function portal(mesh, f, o, { orders = 5, step = .28, depth = .3, zone = 
 }
 
 /** Bay window on a polygonal plan with a corbelled foot. `plan` runs left to right, starting and ending on the wall. */
-export function oriel(mesh, plan, y0, y1, { corbel = 1.2, windows = null, parapet = .7, zone = 'stone', reach = .15, crownOptions = {} } = {}) {
+export function oriel(mesh, plan, y0, y1, { corbel = 1.2, windows = null, parapet = .7, zone = 'stone', reach = .15, roof = 'lead', crownOptions = {} } = {}) {
   measures({ corbel, parapet, reach })
   const n = plan.length, a = plan[0], b = plan[n - 1], fs = plan.slice(0, -1).map((p, i) => new Frame(p, plan[i + 1]))
   const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
@@ -312,7 +323,7 @@ export function oriel(mesh, plan, y0, y1, { corbel = 1.2, windows = null, parape
   const steps = 9
   mesh.loft(plan.map(([x, z]) => Array.from({ length: steps + 1 }, (_, i) => { const t = i / steps, k = lerp(reach, 1, 1 - Math.sqrt(Math.max(0, 1 - t * t))); return new Vector3(lerp(mid[0], x, k), y0 - corbel * (1 - t) - .2, lerp(mid[1], z, k)) })), zone, { crease: 30 })
   if (parapet) fs.forEach(f => battlement(mesh, f, 0, f.length, y1 + .05, { solid: parapet * .5, merlon: parapet * .5, width: .4, gap: .26, thickness: .16, string: false, zone, ...crownOptions }))
-  floor(mesh, [...plan], y1 + .1, 'lead')
+  floor(mesh, [...plan], y1 + .1, roof)
 }
 
 /**

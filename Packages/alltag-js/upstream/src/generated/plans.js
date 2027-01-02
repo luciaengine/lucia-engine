@@ -19,6 +19,7 @@ import * as c_enamel from '../collections/enamel-plans.js'
 import * as c_excavation from '../collections/excavation-plans.js'
 import * as c_exhibition from '../collections/exhibition-plans.js'
 import * as c_farmstead from '../collections/farmstead-plans.js'
+import * as c_festival from '../collections/festival-plans.js'
 import * as c_hall from '../collections/hall-plans.js'
 import * as c_handcraft from '../collections/handcraft-plans.js'
 import * as c_hardware from '../collections/hardware-plans.js'
@@ -33,11 +34,13 @@ import * as c_newsstand from '../collections/newsstand-plans.js'
 import * as c_orangery from '../collections/orangery-plans.js'
 import * as c_packing from '../collections/packing-plans.js'
 import * as c_pastime from '../collections/pastime-plans.js'
+import * as c_period from '../collections/period-plans.js'
 import * as c_platform from '../collections/platform-plans.js'
 import * as c_pottery from '../collections/pottery-plans.js'
 import * as c_potting from '../collections/potting-plans.js'
 import * as c_preserve from '../collections/preserve-plans.js'
 import * as c_quay from '../collections/quay-plans.js'
+import * as c_riverside from '../collections/riverside-plans.js'
 import * as c_seafaring from '../collections/seafaring-plans.js'
 import * as c_service from '../collections/service-plans.js'
 import * as c_shopfront from '../collections/shopfront-plans.js'
@@ -70,6 +73,7 @@ export default {
   'excavation':c_excavation,
   'exhibition':c_exhibition,
   'farmstead':c_farmstead,
+  'festival':c_festival,
   'hall':c_hall,
   'handcraft':c_handcraft,
   'hardware':c_hardware,
@@ -84,11 +88,13 @@ export default {
   'orangery':c_orangery,
   'packing':c_packing,
   'pastime':c_pastime,
+  'period':c_period,
   'platform':c_platform,
   'pottery':c_pottery,
   'potting':c_potting,
   'preserve':c_preserve,
   'quay':c_quay,
+  'riverside':c_riverside,
   'seafaring':c_seafaring,
   'service':c_service,
   'shopfront':c_shopfront,

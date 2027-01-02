@@ -1,5 +1,5 @@
 import {Matrix4,Quaternion,Vector2,Vector3} from 'three'
-import {makeFrame,orient,makeSurface,smooth,clamp,TAU} from './frame.js'
+import {makeFrame,orient,makeSurface,smooth,clamp,TAU,followPath} from './frame.js'
 import {solver} from './joints.js'
 import {emergeLength,feelerGuide,slugRecoil,trailPhase} from './mollusc-tracks.js'
 
@@ -19,7 +19,7 @@ export function makeGastropod({model,ground=makeSurface(),path,phase=0}={}) {
   const pivots=tentacles.map(p=>new Vector3().fromArray(p))
   const points=spine.map(x=>new Vector3(x,0,0))
   function cursor(t,out) {
-    if(path) path(t,out)
+    if(path) followPath(path,t,out)
     else {
       const turn=t*(slug?0.049:0.029)+phase
       out.set(0.155*Math.sin(turn),0.155*(1-Math.cos(turn)))

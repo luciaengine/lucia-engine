@@ -31,9 +31,9 @@ function samples(plan, at) {
   });
 }
 
-// Garden Designer's landscape-heptagon profile, with two shoulder points per
-// broken corner. Keep every radial ray on its own side of adjacent stones'
-// perpendicular bisectors. This also handles a neighbour across a bend.
+// Split each corner of the irregular polygon into two shoulder points.
+// Keep each radial ray on its own side of adjacent stones' perpendicular
+// bisectors. This also handles a neighbour across a bend.
 function footprint(part, stones) {
   const { center, yaw, formSeed: seed, width, depth } = part;
   const cos = Math.cos(yaw), sin = Math.sin(yaw);

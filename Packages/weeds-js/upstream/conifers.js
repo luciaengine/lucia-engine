@@ -2,6 +2,7 @@
 // the CPU: no renderer, shader or DOM. Metres, y up, stem base at the origin.
 import * as THREE from 'three'
 import { build, stream } from './branching.js'
+import {treeOptics} from './leaf-optics.js'
 
 /**
  * `foot` is the bare share of the stem, `whorls` rings of boughs per metre, `pitch` the rise of the boughs at the foot and at
@@ -126,7 +127,7 @@ export function growNeedleTree(form = 'spruce', { seed = 1, height, spread, deta
   }
   // leader
   for (let i = 0; i < 3; i++) { const a = i * 1.05; c.copy(tones[1]); spray(stem(0.965), V(0, 1, 0), V(Math.cos(a), 0, Math.sin(a)), H * 0.035 + 0.25, 0.2 * wide ** 0.5, 0, V(0, 1, 0), c, 0.9) }
-  return { wood: build(wood.p, wood.n, wood.u, wood.c), leaves: build(leaf.p, leaf.n, leaf.u, leaf.c) }
+  return treeOptics({ wood: build(wood.p, wood.n, wood.u, wood.c), leaves: build(leaf.p, leaf.n, leaf.u, leaf.c) },typeof form==='string'?form:'needle')
 }
 
 /**
@@ -160,5 +161,5 @@ export function growNeedleTufts(shoots, { seed = 1, planes = 3, keep = 1, scale 
       index.push(i)
     }
   })
-  const g = build(leaf.p, leaf.n, leaf.u, leaf.c); g.userData.shootIndex = index; return g
+  const g = build(leaf.p, leaf.n, leaf.u, leaf.c); g.userData.shootIndex = index; g.userData.species='needle'; return g
 }

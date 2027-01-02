@@ -24,6 +24,9 @@ export const specs = {
   flagPole: {family:'garden',size:[1.84,4.04,1.16],measures:{height:4,cloth:[1.25,.72],top:3.86,foot:.58}},
 }
 export const adjust={logStack:{split:[0,1]}}
+export function fit(plan) {
+  if (plan.kind==='logStack'&&!Number.isInteger(plan.measures.split)) throw new RangeError('Expected split 0 or 1')
+}
 const poses = {
   ridgeTent(m,state,{rigs,anchor,contact,surface,box,access,spaces,result}) {
     for (const s of signs) {

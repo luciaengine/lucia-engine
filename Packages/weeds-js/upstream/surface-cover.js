@@ -1,6 +1,8 @@
 import * as T from 'three/webgpu'
 import {attribute,uniform,texture,vec3,float,dot,mix,smoothstep,normalLocal,normalView,transformNormalToView,positionGeometry,positionLocal} from 'three/tsl'
-import {positive} from './seed.js'
+import {positive,unit} from './seed.js'
+import {applyLeafTransmissionNode,leafTransmittance} from './transmission-node.js'
+import {uploadPrefix} from './foliage.js'
 import {point3} from './surface-net.js'
 import {requireStaticMesh} from './surface-proxy.js'
 import {createSurfaceField} from './surface-field.js'
@@ -46,7 +48,7 @@ export function grainNormal(slope,axis=normalLocal){
   return transformNormalToView(n.sub(tangent)).normalize()
 }
 
-function matMaterial(far,relief,tile,debug,fade){
+function matMaterial(far,relief,tile,debug,fade,translucency){
   const mat=new T.MeshStandardNodeMaterial({roughness:.899,metalness:0})
   mat.polygonOffset=true;mat.polygonOffsetFactor=-1;mat.polygonOffsetUnits=-1
   const root=attribute('root','vec3'),axis=attribute('baseNormal','vec3')
@@ -74,6 +76,12 @@ function matMaterial(far,relief,tile,debug,fade){
   mat.roughnessNode=rough
   mat.opacityNode=debug.equal(0).select(opacity,1)
   mat.alphaTest=.46
+  if(translucency){
+    // The mat is backed by the support. Only its sparse fringe is thin.
+    const colour=mix(vec3(...leafTransmittance('lichen')),vec3(...leafTransmittance('moss')),layer.w)
+    const fringe=debug.equal(0).select(mass.oneMinus().saturate().mul(.42),0)
+    applyLeafTransmissionNode(mat,{translucency,transmittance:colour.mul(fringe)})
+  }
   return mat
 }
 
@@ -165,9 +173,8 @@ function selectMounts(batch,part,eye,frustum,limit,ortho,refresh){
   if(refresh)slots.fill(0,n)
   part.count=n;part.visible=n>0
   if(changed){
-    for(const a of [m,c]){
-      a.clearUpdateRanges();a.addUpdateRange(0,n*a.itemSize);a.needsUpdate=true
-    }
+    const ranges=part.userData.ranges??=[{start:0,count:0},{start:0,count:0}]
+    uploadPrefix(m,ranges[0],n*m.itemSize);uploadPrefix(c,ranges[1],n*c.itemSize)
   }
   return n
 }
@@ -185,7 +192,8 @@ class SurfaceMount extends T.Group {
 // is baked into the metric sampling frame once and cancelled on the child.
 // Movement of a rigid host then carries every tuft and edit with it.
 export function createSurfaceCover(options={}){
-  const {surface,field:prepared,quality=1,castShadow=false,receiveShadow=true}=options
+  const {surface,field:prepared,quality=1,castShadow=false,receiveShadow=true,translucency=1}=options
+  unit(translucency,'translucency')
   if(surface)requireStaticMesh(surface)
   const matrix=new T.Matrix4(),group=new SurfaceMount()
   group.name='Surface vegetation'
@@ -238,7 +246,7 @@ export function createSurfaceCover(options={}){
     const farTier=base==='far'
     let mesh=coats.get(base)
     if(!mesh){
-      mesh=add(new T.Mesh(bufferGeometry(coat,farTier),matMaterial(farTier,relief,tile,debug,fade)),'Living mat')
+      mesh=add(new T.Mesh(bufferGeometry(coat,farTier),matMaterial(farTier,relief,tile,debug,fade,translucency)),'Living mat')
       coats.set(base,mesh)
     }
     const geo=mesh.geometry
@@ -259,6 +267,15 @@ export function createSurfaceCover(options={}){
       if(!tuftMat){
         tuftMat=new TuftMaterial({roughness:.851,side:T.DoubleSide,vertexColors:true})
         tuftMat.sprout=sprout
+        if(translucency){
+          const colours=new Map()
+          const pass=uniform(new T.Vector3()).onObjectUpdate(({object})=>{
+            const name=object.name
+            if(!colours.has(name))colours.set(name,new T.Vector3(...leafTransmittance(name)))
+            return colours.get(name)
+          })
+          applyLeafTransmissionNode(tuftMat,{translucency,transmittance:pass})
+        }
       }
       let part=parts.get(batch.species)
       if(!part||part.instanceMatrix.count!==batch.capacity){

@@ -10,7 +10,7 @@
 namespace GameEngine::KonstruktJs
 {
 
-inline constexpr std::string_view kUpstreamCommit = "05b9cf5c39d4513c89bf5618be7c2c1feae9a08b";
+inline constexpr std::string_view kUpstreamCommit = "a001d2e64f0cf53687af5adfb78845dc4a6143d3";
 inline constexpr std::string_view kUpstreamVersion = "0.12.1";
 
 /// Architectural families matching web/catalog.mjs `STRUCTURE_FAMILIES`.
@@ -28,7 +28,7 @@ enum class StructureFamily : uint8_t
     Count
 };
 
-/// Complete 95-structure catalog matching upstream/structure.js `kinds` order exactly.
+/// Complete 108-structure catalog matching upstream/structure.js `kinds` order exactly.
 enum class StructureKind : uint8_t
 {
     // 20 Workshop structures
@@ -53,7 +53,7 @@ enum class StructureKind : uint8_t
     BalanceBeam,
     Sandbox,
 
-    // 75 Structural & site generators
+    // 88 Structural & site generators
     Rotunda,
     Basin,
     RadialSteps,
@@ -129,6 +129,21 @@ enum class StructureKind : uint8_t
     Cross,
     Horizontal,
     Hedge,
+
+    // River bank constructions (6), ancient remains (4), and historical machines (3)
+    ShipMill,
+    RuinBridge,
+    Quay,
+    LandingStage,
+    Weir,
+    FishWeir,
+    FallenCapital,
+    ColumnDrum,
+    Entablature,
+    ArchSpringer,
+    TreadwheelCrane,
+    LineShaft,
+    HouseHoist,
 
     Count
 };

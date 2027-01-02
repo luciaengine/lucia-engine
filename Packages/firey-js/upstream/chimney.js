@@ -1,5 +1,5 @@
 import { Color, Group, Matrix4, Vector3 } from 'three'
-import { clamp, number, random, smooth, TAU, vector } from './math.js'
+import { clamp, number, random, smooth, TAU, vector, sortDescending } from './math.js'
 import { makeCloud } from './particles.js'
 
 // Domestic smoke without a visible fire. Any number of flues share one
@@ -47,7 +47,7 @@ export async function createChimneySmoke({
         const p=outlets[o.i].at
         o.d=(p[0]-eye.x)**2+(p[1]-eye.y)**2+(p[2]-eye.z)**2
       }
-      order.sort((a,b)=>b.d-a.d)
+      sortDescending(order,'d')
     }
     const {r,g,b}=colour,slow=life*.42
     if(load>0)for(const {i} of order){
@@ -58,7 +58,7 @@ export async function createChimneySmoke({
         slots[k].k=k;slots[k].age=turn-Math.floor(turn)
       }
       // Oldest first, so that fresh smoke at the flue covers thin smoke aloft.
-      slots.sort((a,b)=>b.age-a.age)
+      sortDescending(slots,'age')
       const gust=.8+.3*Math.sin(time*.31+f.swing)+.17*Math.sin(time*.83+f.swing*2.3)
       const w=Math.sqrt(f.width/.3)
       for(const {k,age} of slots){

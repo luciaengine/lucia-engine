@@ -233,6 +233,9 @@ export function buildBondedWall(kind,points,o={},heightAt=()=>0){
     }
   }
   const backed=f.backed&&tall-top>.075
+  // A rear leaf too low to lay leaves the rim as the top of the wall.
+  const crest=f.backed&&!backed?top:tall
+  plan.bond.topY=crest
   stack(f.base,top,false,f.coping)
   if(backed)stack(top,tall,true,f.coping)
   if(f.soil){
@@ -244,7 +247,7 @@ export function buildBondedWall(kind,points,o={},heightAt=()=>0){
   for(const sign of [-1,1]){
     const turn=corner&&(sign<0?start:end)
     const x=sign<0?0:L
-    const p=turn?at(x-sign*w/2,d,top):at(x,w/2,tall)
+    const p=turn?at(x-sign*w/2,d,top):at(x,w/2,crest)
     plan.connectors.push({id:sign<0?'start':'end',position:xyz(p),width:w,
       direction:xyz(turn?f.side:f.axis.clone().multiplyScalar(sign))})
   }

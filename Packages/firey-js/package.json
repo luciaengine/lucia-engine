@@ -8,7 +8,7 @@
     "name": "FireyJS",
     "url": "https://github.com/maxliebscher/FireyJS.git",
     "ref": "HEAD",
-    "commit": "d3d525f7a61bf79b019858e063eab95c5f26e527",
+    "commit": "9b89c5858d35d91600dbf154db921ae96ae3f1b9",
     "track": "ref"
   },
   "description": "Real-time procedural fire, embers, smoke plumes, burn fronts, molten rock, rocket exhaust, thermal material models, and synthesized stereo audio parameters across 32 scene presets and 14 color palettes. Dual-target native C++20 and Three.js web package. Includes MIT-licensed code adapted from FireyJS; not affiliated with its upstream authors.",

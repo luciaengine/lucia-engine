@@ -209,7 +209,82 @@ export function getAnimaArchetype(key) {
     };
   }
 
+  if (sp.kind === 'cnidarian') {
+    const bodyLength = 0.16;
+    return {
+      bodyLength,
+      bodyWidth: bodyLength,
+      bodyHeight: bodyLength * 0.50,
+      neckLength: 0,
+      headRadius: bodyLength * 0.31,
+      tailLength: bodyLength * 0.88,
+      wingSpan: 0,
+      wingChord: 0,
+      legLength: 0,
+      legCount: 0,
+      wingPairs: 0,
+      defaultBeatHz: 0.65,
+      defaultStrideHz: 0.65,
+    };
+  }
+
+  if (sp.kind === 'crustacean') {
+    const bodyLength = 0.065;
+    return {
+      bodyLength,
+      bodyWidth: bodyLength * 1.30,
+      bodyHeight: bodyLength * 0.46,
+      neckLength: 0,
+      headRadius: bodyLength * 0.28,
+      tailLength: 0,
+      wingSpan: 0,
+      wingChord: 0,
+      legLength: bodyLength * 0.85,
+      legCount: 6,
+      wingPairs: 0,
+      defaultBeatHz: 0,
+      defaultStrideHz: 2.8,
+    };
+  }
+
+  if (sp.kind === 'echinoderm') {
+    const bodyLength = 0.12;
+    return {
+      bodyLength,
+      bodyWidth: bodyLength,
+      bodyHeight: bodyLength * 0.21,
+      neckLength: 0,
+      headRadius: bodyLength * 0.21,
+      tailLength: 0,
+      wingSpan: 0,
+      wingChord: 0,
+      legLength: 0,
+      legCount: 0,
+      wingPairs: 0,
+      defaultBeatHz: 0,
+      defaultStrideHz: 0.35,
+    };
+  }
+
   // Mammal archetype scales by motion category.
+  if (sp.motion === 'swim') {
+    const bodyLength = 1.45;
+    return {
+      bodyLength,
+      bodyWidth: bodyLength * 0.28,
+      bodyHeight: bodyLength * 0.25,
+      neckLength: bodyLength * 0.16,
+      headRadius: bodyLength * 0.12,
+      tailLength: bodyLength * 0.28,
+      wingSpan: bodyLength * 0.33,
+      wingChord: bodyLength * 0.11,
+      legLength: 0,
+      legCount: 0,
+      wingPairs: 1,
+      defaultBeatHz: 1.6,
+      defaultStrideHz: 1.2,
+    };
+  }
   const isBat = sp.motion === 'hawking';
   const isHoof = sp.motion === 'hoof';
   const isLarge = ['horse', 'grey-horse', 'draft-horse', 'cow', 'bull', 'water-buffalo', 'european-bison', 'eurasian-elk'].includes(sp.key);
@@ -299,13 +374,14 @@ export function evaluateAnimaPhasePose(key, seconds, options = {}) {
       : 0;
     bodyHeave = arch.bodyHeight * 0.22 * Math.sin(stroke - 0.6);
     bodyPitch = 0.09 * Math.sin(p * 3.1);
-  } else if (sp.kind === 'fish' || sp.motion === 'dive') {
+  } else if (sp.kind === 'fish' || sp.motion === 'dive' || sp.motion === 'swim' || sp.motion === 'undulate' || sp.motion === 'pulse') {
     const hz = (arch.defaultBeatHz || 3.0) * wingbeatScale;
     swimWave = p * hz * TAU;
-    spineBend = 0.28 * Math.sin(swimWave) * strideAmp;
-    tailYaw = 0.48 * Math.sin(swimWave - 1.1) * tailSway;
+    spineBend = (sp.motion === 'pulse' ? 0 : 0.28) * Math.sin(swimWave) * strideAmp;
+    tailYaw = (sp.motion === 'pulse' ? 0.12 : 0.48) * Math.sin(swimWave - 1.1) * tailSway;
+    wingElevation = sp.motion === 'undulate' ? 0.35 * Math.sin(swimWave) * wingSpread : 0;
     wingSweep = 0.24 * Math.sin(swimWave * 1.5) * wingSpread;
-    bodyHeave = arch.bodyHeight * 0.06 * Math.sin(p * 2.1);
+    bodyHeave = arch.bodyHeight * (sp.motion === 'pulse' ? 0.22 : 0.06) * Math.sin(swimWave);
   } else if (sp.motion === 'slither' || sp.motion === 'burrow' || sp.motion === 'glide') {
     const hz = (arch.defaultStrideHz || 1.2);
     swimWave = p * hz * TAU;

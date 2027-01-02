@@ -626,7 +626,8 @@ export function compileHedge(THREE, plan) {
   // Feiner als bisher (0,15 Breiten): die kurzwellige Oktave braucht Stuetzstellen, sonst
   // schneidet das Gitter sie weg und es bleibt bei der glatten Wurst.
   const schritt = Math.max(0.045, Math.min(breite * 0.11, art.leafScaleM * 1.6));
-  const anzahl = Math.max(2, Math.ceil(gesamt / schritt));
+  const low = plan.settings.detail === 'low';
+  const anzahl = Math.max(2, Math.ceil(gesamt / (low ? Math.min(.18, schritt * 2.5) : schritt)));
 
   // Querschnitt als SUPERELLIPSE.
   //
@@ -635,7 +636,7 @@ export function compileHedge(THREE, plan) {
   // Zwischenstufen sind genau die Formen, die man im Garten sieht.
   const exponent = 2 + schnitt * 8;
   const kehrwert = 2 / exponent;
-  const ringPunkte = 23 + Math.round((art.crownRoundness + art.sprayBias) * 4);
+  const ringPunkte = low ? 13 : 23 + Math.round((art.crownRoundness + art.sprayBias) * 4);
   const querschnitt = [];
   for (let i = 0; i < ringPunkte; i += 1) {
     const winkel = Math.PI - (i / (ringPunkte - 1)) * Math.PI;
@@ -756,8 +757,11 @@ export function compileHedge(THREE, plan) {
       // Entfernung nicht mehr zu sehen.
       const staerke = (Math.max(0.032, art.leafScaleM * 0.46) + wuchs * (0.105 + art.leafScaleM * 0.38)) * kappe * (amBoden ? 0.42 : 1);
       const normale = normalen[k];
-      const versatzQuer = normale.quer * ballen * staerke;
-      const versatzHoch = amBoden ? 0 : normale.hoch * ballen * staerke;
+      // Include the typical outward reach of the omitted leaf layer, tapering
+      // it to zero at the end poles. Roots still use the local terrain.
+      const leaves = low ? (.045 + art.leafScaleM * .45) * .5 * kappe : 0;
+      const versatzQuer = normale.quer * (ballen * staerke + leaves);
+      const versatzHoch = amBoden ? 0 : normale.hoch * (ballen * staerke + leaves);
 
       const x = glattX - tangente.z * versatzQuer;
       const z = glattZ + tangente.x * versatzQuer;

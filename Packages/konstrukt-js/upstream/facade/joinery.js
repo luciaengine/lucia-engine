@@ -1,6 +1,7 @@
 import { counts, measures } from '../limits.js'
 import { Frame } from './mesh.js'
 import { openingOutline } from './ornament.js'
+import { glazedFace } from '../rooms/pane.js'
 
 const DEG = Math.PI / 180
 /** Plane of a leaf that hangs at s and has turned `angle` degrees out of the wall. Its tip lies `width` from the hinge. */
@@ -84,26 +85,34 @@ export function shutters(mesh, frame, o, { open = 174, leaves = 2, d = .045, ...
  * Timber window: a frame in the opening, `wings` side by side below a transom at the share `transom` of the height, glazing
  * bars and a curtain. `open` turns the wings into the room, in degrees.
  */
-export function casement(mesh, frame, o, { d = -.14, wings = 2, transom = .68, rows = 2, cols = 1, open = 0, frameWidth = .055, bar = .022, sash = 'sash', glass = 'glass', room = 'room', curtain = 'curtain', drawn = .3 } = {}) {
+export function casement(mesh, frame, o, { d = -.14, wings = 2, transom = .68, rows = 2, cols = 1, open = 0, frameWidth = .055, bar = .022, sash = 'sash', glass = 'glass', room = 'room', curtain = 'curtain', drawn = .3, rooms = mesh.rooms } = {}) {
   counts({ wings, rows, cols }, 1, 256)
   measures({ d, transom, frameWidth, bar, drawn })
   if (!(wings >= 1 && Number.isInteger(wings) && rows >= 1 && cols >= 1 && transom >= 0 && transom < 1)) throw new RangeError('Check wings, rows, cols and transom.')
   const f = frameWidth, a = o.s - o.w / 2, line = openingOutline(o), flat = (o.head ?? 'flat') === 'flat'
   const inner = openingOutline({ ...o, y: o.y + f, w: o.w - 2 * f, h: o.h - 2 * f, ...(o.rise && { rise: o.rise * (1 - 2 * f / o.w) }) })
   mesh.slab(frame, line, d - .06, d, sash, { holes: [inner], back: true })
-  mesh.loft([...line, line[0]].map(([s, y]) => [frame.at(s, y, d - .06), frame.at(s, y, d - .5)]), room); mesh.face(frame, line, room, { d: d - .5 })
   const top = o.y + o.h, yT = flat && !transom ? top : o.y + o.h * (transom || .68), w = (o.w - 2 * f) / wings
-  if (!flat || transom) { mesh.box(frame, a + f, a + o.w - f, yT - .035, yT + .035, d - .055, d + .02, sash); mesh.face(frame, clip(inner, a, yT + .035, a + o.w, top), glass, { d: d - .035 }) }
+  // A single stationary window behind all wings. An open leaf swings in
+  // front of the virtual room, never taking the room along on its hinges.
+  const back = rooms && open ? d - .07 - w * Math.max(0, Math.sin(open * DEG)) : d - .5
+  if (!rooms || open) mesh.loft([...line, line[0]].map(([s, y]) => [frame.at(s, y, d - .06), frame.at(s, y, back)]), room)
+  if (rooms) glazedFace(mesh, frame, o, line, glass, open ? back : d - .035, rooms, !!open)
+  else mesh.face(frame, line, room, { d: back })
+  if (!flat || transom) {
+    mesh.box(frame, a + f, a + o.w - f, yT - .035, yT + .035, d - .055, d + .02, sash)
+    if (!rooms) mesh.face(frame, clip(inner, a, yT + .035, a + o.w, top), glass, { d: d - .035 })
+  }
   const y0 = o.y + f, h = (yT === top ? top - f : yT - .035) - y0, r = .04
   for (let i = 0; i < wings; i++) {
     // Pairs open from the middle, a last odd wing hangs on the right.
     const side = i % 2 || i + 1 === wings && wings > 1 ? -1 : 1, s = a + f + (side > 0 ? i : i + 1) * w, leaf = hingedFrame(frame, s, y0, { width: w, side, angle: -open, d: d - .03 })
     mesh.slab(leaf, [[0, 0], [w, 0], [w, h], [0, h]], -.02, .02, sash, { holes: [[[r, r], [w - r, r], [w - r, h - r], [r, h - r]]], back: true })
-    mesh.face(leaf, [[r, r], [w - r, r], [w - r, h - r], [r, h - r]], glass)
+    if (!rooms) mesh.face(leaf, [[r, r], [w - r, r], [w - r, h - r], [r, h - r]], glass)
     for (let k = 1; k < cols; k++) mesh.box(leaf, w * k / cols - bar / 2, w * k / cols + bar / 2, r, h - r, -.012, .012, sash)
     for (let k = 1; k < rows; k++) mesh.box(leaf, r, w - r, h * k / rows - bar / 2, h * k / rows + bar / 2, -.012, .012, sash)
   }
-  if (curtain && drawn) for (const k of [0, 1]) {
+  if (!rooms && curtain && drawn) for (const k of [0, 1]) {
     const c = Math.min(.5, drawn) * (o.w - 2 * f), rings = []
     for (let i = 0; i <= 12; i++) rings.push([o.y + f, flat ? top - f : yT].map(y => frame.at(k ? a + o.w - f - c * (1 - i / 12) : a + f + c * i / 12, y, d - .16 + .025 * Math.sin(i * 1.9))))
     mesh.loft(rings, curtain, { crease: 60 })

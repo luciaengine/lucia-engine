@@ -66,6 +66,19 @@ function colliderInfo(collider) {
   }
 }
 
+// Outlines keep their own point order, so notches and bends stay open. A loop
+// that crosses itself or covers nothing falls back to its convex hull.
+function outline(points) {
+  const loop = points.filter(p => p.every(Number.isFinite))
+    .filter((p, i, all) => !i || Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) > EPS)
+  if (loop.length > 1 && Math.hypot(loop[0][0] - loop.at(-1)[0], loop[0][1] - loop.at(-1)[1]) <= EPS) loop.pop()
+  const crossed = loop.some((a, i) => loop.some((c, j) => {
+    const b = loop[(i + 1) % loop.length], d = loop[(j + 1) % loop.length]
+    return cross2(a, b, c) * cross2(a, b, d) < -EPS && cross2(c, d, a) * cross2(c, d, b) < -EPS
+  }))
+  return loop.length >= 3 && !crossed && Math.abs(area2(loop)) > EPS ? loop : hull(points)
+}
+
 function surfaceNormal(points) {
   const normal = [0, 0, 0]
   for (let i = 0; i < points.length; i++) {
@@ -86,7 +99,7 @@ function surfaceArea(surface) {
   const points = surface?.points
   if (!Array.isArray(points) || points.length < 3 || !points.every(p => finite3(xyz(p)))) return null
   const normal = surfaceNormal(points)
-  const area = hull(points.map(p => [p.x, p.z]))
+  const area = outline(points.map(p => [p.x, p.z]))
   if (!normal || Math.abs(normal[1]) < .08 || !area.length) return null
   return {area, normal, y: points.reduce((sum, p) => sum + p.y, 0) / points.length}
 }
@@ -111,9 +124,11 @@ function asSocket(source, fallbackId = 'connector', fallbackRole = 'connector') 
   if (!finite3(xyz(source?.position))) return null
   const id = typeof source.id === 'string' && source.id ? source.id : fallbackId
   const label = `${source.role ?? ''} ${id}`.toLowerCase()
-  const role = source.role ?? (/(tap|spout|bibcock|faucet|outlet|water|hose|irrigat)/.test(label)
-    ? 'water'
-    : fallbackRole)
+  // A role that names a water fitting counts as water. Without a role the id decides too.
+  const water = source.role == null
+    ? /(tap|spout|bibcock|faucet|outlet|water|hose|irrigat)/.test(label)
+    : /(^|[-_ ])(tap|spout|bibcock|faucet|outlet|water)($|[-_ ])/.test(String(source.role).toLowerCase())
+  const role = water ? 'water' : source.role ?? fallbackRole
   const socket = {id, role, position: xyz(source.position)}
   if (finite3(xyz(source.direction))) socket.direction = xyz(source.direction)
   if (Number.isFinite(source.width)) socket.width = source.width
@@ -138,8 +153,13 @@ function corridor(center, direction, width, depth, id) {
   return {id, area}
 }
 
+// One convex piece between each pair of neighbouring cross sections.
+const strip = (left, right) => left.slice(1)
+  .map((p, i) => hull([left[i], p, right[i + 1], right[i]]))
+  .filter(area => area.length)
+
 function corridorForLine(points, width, id) {
-  if (!Array.isArray(points) || points.length < 2 || !Number.isFinite(width) || width <= 0) return null
+  if (!Array.isArray(points) || points.length < 2 || !Number.isFinite(width) || width <= 0) return []
   const left = [], right = []
   points.forEach((p, i) => {
     const before = points[Math.max(0, i - 1)], after = points[Math.min(points.length - 1, i + 1)]
@@ -149,8 +169,7 @@ function corridorForLine(points, width, id) {
     left.push([p[0] + nx, p[1] + nz])
     right.push([p[0] - nx, p[1] - nz])
   })
-  const area = hull([...left, ...right])
-  return area.length ? {id, area} : null
+  return strip(left, right).map(area => ({id, area}))
 }
 
 function pointsArea(points) {
@@ -159,7 +178,7 @@ function pointsArea(points) {
     ? (p.length >= 3 ? [p[0], p[2]] : [p[0], p[1]])
     : [p?.x, p?.z])
     .filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]))
-  const area = hull(flat)
+  const area = outline(flat)
   return area.length ? area : null
 }
 
@@ -196,22 +215,23 @@ function pathRows(placement) {
       if (length < EPS) return []
       const radius = (road.overallWidth ?? road.width ?? 0) / 2
       const axis = [across[0] / length * radius, across[2] / length * radius]
-      return [[center[0] + axis[0], center[2] + axis[1]], [center[0] - axis[0], center[2] - axis[1]]]
+      return [[[center[0] + axis[0], center[2] + axis[1]], [center[0] - axis[0], center[2] - axis[1]]]]
     })
-    const area = hull(edges)
-    if (area.length) paths.push({id: 'road', area})
+    for (const area of strip(edges.map(e => e[0]), edges.map(e => e[1]))) paths.push({id: 'road', area})
   }
 
   const stone = placement.stonePath
-  if (Array.isArray(stone?.sections) && stone.sections.length > 1)
-    add('stone-path', [...stone.sections.map(s => xyz(s.left)), ...stone.sections.slice().reverse().map(s => xyz(s.right))])
+  if (Array.isArray(stone?.sections) && stone.sections.length > 1) {
+    const sections = stone.sections.map(s => [xyz(s.left), xyz(s.right)]).filter(s => s.every(finite3))
+      .map(s => s.map(p => [p[0], p[2]]))
+    for (const area of strip(sections.map(s => s[0]), sections.map(s => s[1]))) paths.push({id: 'stone-path', area})
+  }
 
   const driveway = placement.driveway
   if (Array.isArray(driveway?.sections) && driveway.sections.length > 1) {
     for (const side of ['left', 'right']) {
       const line = driveway.sections.map(s => xyz(s[side])).filter(finite3).map(p => [p[0], p[2]])
-      const path = corridorForLine(line, driveway.trackWidth ?? .24, `driveway-${side}`)
-      if (path) paths.push(path)
+      paths.push(...corridorForLine(line, driveway.trackWidth ?? .24, `driveway-${side}`))
     }
   }
 
@@ -230,13 +250,19 @@ function wallRows(colliders, infos) {
   const walls = []
   for (let i = 0; i < colliders.length; i++) {
     const collider = colliders[i], info = infos[i], elements = collider?.matrix?.elements
-    if (!info || elements?.length !== 16 || !/(wall|panel|cladding|fence|masonry|brick|rubble)/i.test(collider.role ?? '')) continue
-    const xAxis = [elements[0], elements[2]], zAxis = [elements[8], elements[10]]
+    if (!info || !/(wall|panel|cladding|fence|masonry|brick|rubble)/i.test(collider.role ?? '')) continue
+    // A collider given as center and size is axis aligned.
+    const framed = elements?.length === 16 && Array.from(elements).every(Number.isFinite)
+    const xAxis = framed ? [elements[0], elements[2]] : [Math.abs(collider.size.x), 0]
+    const zAxis = framed ? [elements[8], elements[10]] : [0, Math.abs(collider.size.z)]
     const xLength = Math.hypot(...xAxis), zLength = Math.hypot(...zAxis)
     const major = xLength >= zLength ? xAxis : zAxis
     const majorLength = Math.max(xLength, zLength), minorLength = Math.min(xLength, zLength)
     if (majorLength < .65 || minorLength > .4 || info.maxY - info.minY < .65 || Math.hypot(...major) < EPS) continue
-    const half = major.map(v => v / 2), x = info.center[0], z = info.center[2]
+    // The line runs along the face that leaning tools stand against, a
+    // centimetre clear of the footprint the wall itself occupies.
+    const half = major.map(v => v / 2), off = (minorLength / 2 + .01) / majorLength
+    const x = info.center[0] - major[1] * off, z = info.center[2] + major[0] * off
     walls.push({
       id: typeof collider.id === 'string' && collider.id ? collider.id : `wall-${walls.length + 1}`,
       a: [x - half[0], z - half[1]], b: [x + half[0], z + half[1]],

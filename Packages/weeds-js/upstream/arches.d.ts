@@ -1,6 +1,9 @@
 import type {Curve,Mesh,Vector3} from 'three'
 
 export interface ClimbingPlantOptions {
+  translucency?: number
+  castShadow?: boolean
+  receiveShadow?: boolean
   curves: Curve<Vector3>[]
   species?: 'houseVine' | 'climbingRose' | 'ivy'
   lod?: 'near' | 'mid' | 'far'

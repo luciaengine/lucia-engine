@@ -79,10 +79,10 @@ export function coffered(mesh, shape, s, width, { drop = .16, from = 0, to = sha
     for (let i = 0; i < 2 * n; i++) {
       const len = (i % 2 ? long : square) * f, w = width / 2 - .27, t = .07, box = (s0, s1, l0, l1) => vaultStrip(mesh, shape, k * l0, k * l1, k > 0 ? [[s1, drop], [s1, drop + .05], [s0, drop + .05], [s0, drop]] : [[s0, drop], [s0, drop + .05], [s1, drop + .05], [s1, drop]], frame)
       box(s - w, s - w + t, l, l + len); box(s + w - t, s + w, l, l + len); box(s - w, s + w, l, l + t); box(s - w, s + w, l + len - t, l + len)
-      if (!(i % 2)) mesh.repeat('rosette', q => q.lathe([0, 0, 0], [[.17, 0], [.19, .04], [.12, .07], [.13, .1], [.05, .12], [0, .15]], rosette, { sides: 10 }), onVault(shape, s, k * (l + len / 2), drop))
+      if (!(i % 2)) mesh.repeat('rosette-' + rosette, q => q.lathe([0, 0, 0], [[.17, 0], [.19, .04], [.12, .07], [.13, .1], [.05, .12], [0, .15]], rosette, { sides: 10 }), onVault(shape, s, k * (l + len / 2), drop))
       l += len + gap * f
     }
-    for (const e of [a + .1, b - .1]) for (let q = from + .07; q < to; q += .15) mesh.repeat('bead', m => m.lathe([0, 0, 0], [[.055, 0], [.05, .04], [.028, .062], [0, .07]], bead, { sides: 7 }), onVault(shape, e, k * q, drop))
+    for (const e of [a + .1, b - .1]) for (let q = from + .07; q < to; q += .15) mesh.repeat('bead-' + bead, m => m.lathe([0, 0, 0], [[.055, 0], [.05, .04], [.028, .062], [0, .07]], bead, { sides: 7 }), onVault(shape, e, k * q, drop))
   }
 }
 /** Matrix that stands an object, modelled upright, head down on the vault. */
@@ -94,7 +94,7 @@ export function onVault(shape, s, l, off = 0) {
 
 /** Framed wall panelling between two heights, `cols` a number or the edges of the fields. */
 export function panelling(mesh, frame, s0, s1, y0, y1, { cols = Math.max(1, Math.round((s1 - s0) / .8)), rows = [.28], d = 0, depth = .05, stile = .11, base = .16, cap = .1, zone = 'oak', field = zone } = {}) {
-  counts({ cols })
+  if (!Array.isArray(cols)) counts({ cols })
   measures({ d, depth, stile, base, cap })
   const xs = Array.isArray(cols) ? cols : Array.from({ length: cols + 1 }, (_, i) => s0 + (s1 - s0) * i / cols), top = y1 - (cap ? .05 : 0), ys = [y0 + base, ...rows.map(r => y0 + (y1 - y0) * r), top]
   mesh.face(frame, [[s0, y0], [s1, y0], [s1, y1], [s0, y1]], field, { d: d + .005 })
@@ -112,7 +112,7 @@ export function panelling(mesh, frame, s0, s1, y0, y1, { cols = Math.max(1, Math
 }
 
 /** Hanging cloth with folds. `head(s)` gives the upper edge, for example below an arch. */
-export function curtain(mesh, frame, s0, s1, y0, { head = () => y0 + 2, folds = Math.round((s1 - s0) / .28), depth = .09, d = 0, zone = 'drape', gather = 0, rows = 7 } = {}) {
+export function curtain(mesh, frame, s0, s1, y0, { head = () => y0 + 2, folds = Math.max(1, Math.round((s1 - s0) / .28)), depth = .09, d = 0, zone = 'drape', gather = 0, rows = 7 } = {}) {
   counts({ folds, rows }, 1, 512)
   measures({ depth, d, gather })
   const n = folds * 6, wave = i => Math.sin(tau * i * folds / n) + .35 * Math.sin(tau * i * folds / n * .37 + 1.3)
@@ -141,7 +141,7 @@ export function chandelier(mesh, p, { tiers = [{ r: 1.5, y: .85, arms: 12 }, { r
   const h = height
   mesh.lathe([p.x, p.y, p.z], [[0, 0], [.05, .03], [.03, .08], [.12, .16], [.24, .3], [.26, .42], [.16, .56], [.07, .66], [.07, h * .32], [.16, h * .36], [.17, h * .42], [.07, h * .48], [.05, h * .62], [.13, h * .67], [.12, h * .72], [.04, h * .78], [.09, h * .9], [.03, h], [.025, h + rod]], zone, { sides: 14 })
   for (const { r, y, arms, lights = 1, turn = 0 } of tiers) {
-    const key = 'arm' + [r, y, lights].join(), f = new Frame([0, 0], [1, 0])
+    const key = 'arm' + [r, y, lights, zone, candle, flame, thickness].join(), f = new Frame([0, 0], [1, 0])
     for (let i = 0; i < arms; i++) mesh.repeat(key, m => {
       const line = [], q = r * .34
       for (let j = 0; j <= 20; j++) { const t = j / 20; line.push([.06 + (r - .06) * t, -Math.sin(Math.PI * t * 1.02) * q * (1 - .25 * t) + t * q * .1]) }

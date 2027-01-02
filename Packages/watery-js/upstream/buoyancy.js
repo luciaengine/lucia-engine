@@ -17,6 +17,48 @@ function smoothstep(edge0, edge1, x) {
   return t * t * (3 - 2 * t)
 }
 
+// The stack of WATER_VERTEX_GLSL: direction along and across the wind,
+// wavelength (m), speed factor, steepness.
+const WAVES = [
+  [1, 0, 14.0, 1.0, 0.16],
+  [0.85, 0.52, 8.5, 1.15, 0.12],
+  [0.72, -0.69, 4.8, 1.3, 0.09],
+  [-0.35, 0.93, 2.6, 1.45, 0.06],
+]
+// Displacement, tangent and binormal of one rest point. Reused between calls.
+const wave = { dx: 0, dy: 0, dz: 0, tx: 1, ty: 0, tz: 0, bx: 0, by: 0, bz: 1 }
+
+function gerstner(x, z, time, windX, windZ, amplitude) {
+  wave.dx = wave.dy = wave.dz = wave.ty = wave.tz = wave.bx = wave.by = 0
+  wave.tx = wave.bz = 1
+  for (let i = 0; i < WAVES.length; i++) {
+    const w = WAVES[i]
+    const rx = windX * w[0] - windZ * w[1]
+    const ry = windZ * w[0] + windX * w[1]
+    const rl = Math.hypot(rx, ry) || 1.0
+    const dx = rx / rl
+    const dy = ry / rl
+    const k = TWO_PI / w[2]
+    const c = Math.sqrt(GRAVITY / k) * w[3]
+    const s = w[4] * amplitude
+    const f = k * (dx * x + dy * z - c * time)
+    const a = s / k
+    const cosF = Math.cos(f)
+    const sinF = Math.sin(f)
+    const sSin = s * sinF
+    const sCos = s * cosF
+    wave.tx += -dx * dx * sSin
+    wave.ty += dx * sCos
+    wave.tz += -dx * dy * sSin
+    wave.bx += -dx * dy * sSin
+    wave.by += dy * sCos
+    wave.bz += -dy * dy * sSin
+    wave.dx += dx * (a * cosF)
+    wave.dy += a * sinF
+    wave.dz += dy * (a * cosF)
+  }
+}
+
 /**
  * Sample the 4-wave Gerstner height and analytical surface normal at (x, z, time).
  *
@@ -57,126 +99,35 @@ export function sampleWaveHeight(
     rawWy = Number.isFinite(windDir[1]) ? windDir[1] : 0.0
   } else if (windDir && typeof windDir === 'object') {
     rawWx = Number.isFinite(windDir.x) ? windDir.x : 1.0
-    const wy = windDir.y ?? windDir.z
+    // A Vector3 carries the horizontal second axis in z, a Vector2 in y.
+    const wy = windDir.z ?? windDir.y
     rawWy = Number.isFinite(wy) ? wy : 0.0
   }
   const wLen = Math.hypot(rawWx, rawWy)
   const wDirX = wLen > 0.0001 ? rawWx / wLen : 1.0
   const wDirY = wLen > 0.0001 ? rawWy / wLen : 0.0
-  const wPerpX = -wDirY
-  const wPerpY = wDirX
 
-  let sampleX = x
-  let sampleZ = z
+  let flowX = 0
+  let flowZ = 0
   if (flowDir && flowSpeed) {
     const fx = Array.isArray(flowDir) ? (flowDir[0] ?? 0) : (flowDir.x ?? 0)
-    const fy = Array.isArray(flowDir) ? (flowDir[1] ?? 0) : (flowDir.y ?? flowDir.z ?? 0)
-    sampleX -= fx * flowSpeed * time
-    sampleZ -= fy * flowSpeed * time
+    const fy = Array.isArray(flowDir) ? (flowDir[1] ?? 0) : (flowDir.z ?? flowDir.y ?? 0)
+    flowX = fx * flowSpeed * time
+    flowZ = fy * flowSpeed * time
   }
 
-  let tx = 1.0
-  let ty = 0.0
-  let tz = 0.0
-  let bx = 0.0
-  let by = 0.0
-  let bz = 1.0
-  let dispY = 0.0
-
-  // Wave 1: primary wind wave
-  {
-    const k = TWO_PI / 14.0
-    const c = Math.sqrt(GRAVITY / k) * 1.0
-    const s = 0.16 * windAmp
-    const f = k * (wDirX * sampleX + wDirY * sampleZ - c * time)
-    const a = s / k
-    const cosF = Math.cos(f)
-    const sinF = Math.sin(f)
-    const sSin = s * sinF
-    const sCos = s * cosF
-    tx += -wDirX * wDirX * sSin
-    ty += wDirX * sCos
-    tz += -wDirX * wDirY * sSin
-    bx += -wDirX * wDirY * sSin
-    by += wDirY * sCos
-    bz += -wDirY * wDirY * sSin
-    dispY += a * sinF
+  // The waves also move points sideways. Find the point of the rest plane
+  // that ends up above (x, z), then read height and slope there.
+  let sourceX = x
+  let sourceZ = z
+  for (let i = 0; i < 4; i++) {
+    gerstner(sourceX - flowX, sourceZ - flowZ, time, wDirX, wDirY, windAmp)
+    sourceX = x - wave.dx
+    sourceZ = z - wave.dz
   }
-
-  // Wave 2: oblique swell
-  {
-    const rx = wDirX * 0.85 + wPerpX * 0.52
-    const ry = wDirY * 0.85 + wPerpY * 0.52
-    const rl = Math.hypot(rx, ry) || 1.0
-    const dx = rx / rl
-    const dy = ry / rl
-    const k = TWO_PI / 8.5
-    const c = Math.sqrt(GRAVITY / k) * 1.15
-    const s = 0.12 * windAmp
-    const f = k * (dx * sampleX + dy * sampleZ - c * time)
-    const a = s / k
-    const cosF = Math.cos(f)
-    const sinF = Math.sin(f)
-    const sSin = s * sinF
-    const sCos = s * cosF
-    tx += -dx * dx * sSin
-    ty += dx * sCos
-    tz += -dx * dy * sSin
-    bx += -dx * dy * sSin
-    by += dy * sCos
-    bz += -dy * dy * sSin
-    dispY += a * sinF
-  }
-
-  // Wave 3: cross-chop
-  {
-    const rx = wDirX * 0.72 - wPerpX * 0.69
-    const ry = wDirY * 0.72 - wPerpY * 0.69
-    const rl = Math.hypot(rx, ry) || 1.0
-    const dx = rx / rl
-    const dy = ry / rl
-    const k = TWO_PI / 4.8
-    const c = Math.sqrt(GRAVITY / k) * 1.3
-    const s = 0.09 * windAmp
-    const f = k * (dx * sampleX + dy * sampleZ - c * time)
-    const a = s / k
-    const cosF = Math.cos(f)
-    const sinF = Math.sin(f)
-    const sSin = s * sinF
-    const sCos = s * cosF
-    tx += -dx * dx * sSin
-    ty += dx * sCos
-    tz += -dx * dy * sSin
-    bx += -dx * dy * sSin
-    by += dy * sCos
-    bz += -dy * dy * sSin
-    dispY += a * sinF
-  }
-
-  // Wave 4: high-frequency ripple
-  {
-    const rx = -wDirX * 0.35 + wPerpX * 0.93
-    const ry = -wDirY * 0.35 + wPerpY * 0.93
-    const rl = Math.hypot(rx, ry) || 1.0
-    const dx = rx / rl
-    const dy = ry / rl
-    const k = TWO_PI / 2.6
-    const c = Math.sqrt(GRAVITY / k) * 1.45
-    const s = 0.06 * windAmp
-    const f = k * (dx * sampleX + dy * sampleZ - c * time)
-    const a = s / k
-    const cosF = Math.cos(f)
-    const sinF = Math.sin(f)
-    const sSin = s * sinF
-    const sCos = s * cosF
-    tx += -dx * dx * sSin
-    ty += dx * sCos
-    tz += -dx * dy * sSin
-    bx += -dx * dy * sSin
-    by += dy * sCos
-    bz += -dy * dy * sSin
-    dispY += a * sinF
-  }
+  gerstner(sourceX - flowX, sourceZ - flowZ, time, wDirX, wDirY, windAmp)
+  const { tx, ty, tz, bx, by, bz } = wave
+  const dispY = wave.dy
 
   // Normal = normalize(cross(binormal, tangent))
   const cx = by * tz - bz * ty

@@ -33,11 +33,15 @@ function readOptions(kind, input) {
       seatSpacing: number('seatSpacing', 1.35, 1.05, 2), braceHeight: number('braceHeight', .72, .45, 1.1)
     })
   }
-  if (mode === 'net') return Object.assign(out, {
-    width: number('width', 1.5, .8, 2.8), deckHeight: number('deckHeight', .88, .45, 1.3),
-    railHeight: number('railHeight', 1.55, 1.1, 2.1), ropeSpacing: number('ropeSpacing', .25, .15, .4),
-    sag: number('sag', .12, 0, .3), frameBay: number('frameBay', 2, 1.1, 2.8)
-  })
+  if (mode === 'net') {
+    Object.assign(out, {
+      width: number('width', 1.5, .8, 2.8), deckHeight: number('deckHeight', .88, .45, 1.3),
+      railHeight: number('railHeight', 1.55, 1.1, 2.1), ropeSpacing: number('ropeSpacing', .25, .15, .4),
+      sag: number('sag', .12, 0, .3), frameBay: number('frameBay', 2, 1.1, 2.8)
+    })
+    if (out.railHeight - out.deckHeight < .2 - 1e-9) throw new RangeError('Choose railHeight at least 0.2 m above deckHeight.')
+    return out
+  }
   return Object.assign(out, {
     width: number('width', .95, .65, 1.6), rise: number('rise', .9, .3, 1.7),
     rungSpacing: number('rungSpacing', .24, .16, .34), railRadius: number('railRadius', .12, .08, .18)

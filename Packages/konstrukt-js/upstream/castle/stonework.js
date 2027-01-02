@@ -2,6 +2,7 @@
 // Everything is described on a wall map (u along, v elevation, d depth behind the face, all in metres),
 // so the same panel, opening, string course or battlement works on a straight wall and on a round tower.
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh } from 'three'
+import { checkedRooms, markPane, paneTag } from '../rooms/pane.js'
 
 const attach = (f, props) => { for (const k in props) Object.defineProperty(f, k, { value: props[k] }); return f }
 
@@ -35,7 +36,9 @@ const mix = (a, b, t) => a + (b - a) * t
 const segment = (x, w, rise) => { const R = (w * w / 4 + rise * rise) / (2 * rise); return (Math.sqrt(Math.max(0, R * R - x * x * w * w / 4)) - (R - rise)) / rise }
 
 export class Stonework {
-  constructor() { this.sets = new Map(); this.shift = 0 }
+  constructor({ rooms } = {}) {
+    this.sets = new Map(); this.shift = 0; this.rooms = checkedRooms(rooms)
+  }
   _set(name) {
     let s = this.sets.get(name)
     if (!s) this.sets.set(name, s = { p: [], n: [], uv: [], w: [], i: [] })
@@ -99,6 +102,7 @@ export class Stonework {
   opening(mat, map, o, d0, foot, top, trim) {
     if (this.hollow && o.back) o = { ...o, back: null, bars: 0 }
     const { u, v, w, h, head = 'flat', depth = .45, back = 'void', lights = 1 } = o
+    const tag = this.rooms && back === 'glass' ? paneTag(o, map(u, v, d0)) : null
     const l = u - w / 2, r = u + w / 2, rise = head === 'round' ? Math.min(w / 2, h) : head === 'pointed' ? Math.min(w * .86, h) : head === 'segment' ? Math.min(o.rise ?? w * .18, w / 2, h) : 0
     const spring = v + h - rise, reveal = o.reveal ?? (o.trim ? trim : mat)
     const N = rise ? (w > 1 ? 10 : 6) : 0
@@ -125,11 +129,14 @@ export class Stonework {
     }
     if (back) {                                                           // glass, boards or darkness at the back
       const k = o.set ?? depth * .72, uvw = (a, b) => [a, b], one = [9, 9]
-      if (spring > v) this.quad(back, [P(l, v, k), P(r, v, k), P(r, spring, k), P(l, spring, k)], [uvw(l - u, 0), uvw(r - u, 0), uvw(r - u, spring - v), uvw(l - u, spring - v)], [one, one, one, one], [map.normal(u)])
+      const zone = tag ? this.rooms : back, pane = tag ? this._set(zone) : null, start = pane?.p.length
+      if (spring > v) this.quad(zone, [P(l, v, k), P(r, v, k), P(r, spring, k), P(l, spring, k)], [uvw(l - u, 0), uvw(r - u, 0), uvw(r - u, spring - v), uvw(l - u, spring - v)], [one, one, one, one], [map.normal(u)])
       for (let i = 0; i < N; i++) {
         const [a, b] = arc[i], [c, e] = arc[i + 1]
-        this.quad(back, [P(a, spring, k), P(c, spring, k), P(c, e, k), P(a, b, k)], [uvw(a - u, spring - v), uvw(c - u, spring - v), uvw(c - u, e - v), uvw(a - u, b - v)], [one, one, one, one], [map.normal(u)])
+        this.quad(zone, [P(a, spring, k), P(c, spring, k), P(c, e, k), P(a, b, k)], [uvw(a - u, spring - v), uvw(c - u, spring - v), uvw(c - u, e - v), uvw(a - u, b - v)], [one, one, one, one], [map.normal(u)])
       }
+      // u increases to the viewer's left on an outward-facing castle wall.
+      if (pane) markPane(pane, pane.p, start, P(r, v, k), P(l, v, k), h, tag)
     }
     const bar = o.barWidth ?? .11, zd = depth * .3
     for (let i = 1; i < lights; i++) {                                    // mullions, one transom on tall lights
@@ -252,8 +259,9 @@ export class Stonework {
   toGroup(materials) {
     const group = new Group()
     for (const [name, geometry] of this.geometries()) {
-      if (!materials[name]) throw new Error(`Stonework: no material "${name}"`)
-      const mesh = new Mesh(geometry, materials[name]); mesh.name = name; mesh.castShadow = mesh.receiveShadow = true; group.add(mesh)
+      const material = geometry.hasAttribute('roomPane') ? this.rooms : materials[name]
+      if (!material) throw new Error(`Stonework: no material "${name}"`)
+      const mesh = new Mesh(geometry, material); mesh.name = name; mesh.castShadow = mesh.receiveShadow = true; group.add(mesh)
     }
     return group
   }
@@ -265,7 +273,14 @@ export class Stonework {
       const g = new BufferGeometry()
       g.setAttribute('position', new Float32BufferAttribute(s.p, 3)); g.setAttribute('normal', new Float32BufferAttribute(s.n, 3))
       g.setAttribute('uv', new Float32BufferAttribute(s.uv, 2)); g.setAttribute('wear', new Float32BufferAttribute(s.w, 2))
-      g.setIndex(s.i); out.set(name, g)
+      if (s.roomPane) g.setAttribute('roomPane', new Float32BufferAttribute(s.roomPane, 4))
+      // Keep user-authored glass quads in their own ordinary material slot.
+      let slot = name
+      if (s.roomPane) {
+        slot = 'glass'
+        while (this.sets.has(slot)) slot += ':rooms'
+      }
+      g.setIndex(s.i); out.set(slot, g)
     }
     return out
   }

@@ -282,8 +282,15 @@ export async function createLava({
   bedMesh.name='Cooling basalt'
   const inv=new Matrix4(),eye=new Vector3()
   bedMesh.onBeforeRender=(renderer,scene,camera)=>{
-    eye.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inv.copy(bedMesh.matrixWorld).invert())
-    fyEye.set(eye.x,eye.y,eye.z,1)
+    inv.copy(bedMesh.matrixWorld).invert()
+    // w=0 hands the shader a view direction, w=1 an eye position.
+    if(camera.isOrthographicCamera){
+      camera.getWorldDirection(eye).negate().transformDirection(inv)
+      fyEye.set(eye.x,eye.y,eye.z,0)
+    }else{
+      eye.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inv)
+      fyEye.set(eye.x,eye.y,eye.z,1)
+    }
   }
   const spray=(pool?sprayPool:sprayChannel)(kit,object,quality,bed,scale)
   const state={time:0,lit:true,power:1,heat,crust:body.state.crust,liquid:body.state.liquid,flow:0}
@@ -350,6 +357,7 @@ export async function createLava({
   update(0)
   return {
     object,fire,body,state,preset,set,update,reset,sample,
+    get cooling(){return cooling},
     ignite(){state.lit=true},
     // Zero lets the surface cool passively. An unqualified cut retains
     // the original full quench. Neither changes the active source settings.

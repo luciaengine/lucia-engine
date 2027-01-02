@@ -190,8 +190,8 @@ export function spar(w,id,a,b,[r0,r1,r2],{color=0x8d7048,n=w.detail(12,8,4),step
   w.sweep(id,'wood',color,path(steps,t=>add(a,mul(sub(b,a),t))),t=>k(t),{n,wear:.2,dirt:.05,...o})
 }
 /** Taut or slightly slack rope. */
-export function line(w,id,a,b,r=.014,{color=standing,sag=0,...o}={}) {
-  w.sweep(id,'cloth',color,path(sag?w.detail(8,4,2):1,t=>{
+export function line(w,id,a,b,r=.014,{color=standing,name='cloth',sag=0,...o}={}) {
+  w.sweep(id,name,color,path(sag?w.detail(8,4,2):1,t=>{
     const p=add(a,mul(sub(b,a),t))
     return [p[0],p[1]-4*sag*t*(1-t),p[2]]
   }),r,{n:w.detail(4,3,3),cap:false,wear:0,dirt:0,...o})

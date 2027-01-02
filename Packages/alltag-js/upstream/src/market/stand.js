@@ -22,6 +22,13 @@ function board(b,plan) {
       b.box('hinge.tab.'+s+'.'+j,'steel',[j*x,m.length-.033,-s*.021],[.025,.069,.003],{color:0x77644b})
     }
   }
+  // A second blank slate follows the narrower folding brace.
+  b.rig='brace'
+  b.box('back.slate','paint',[0,.512,-.029],[.399,.555,.016],{color:0x303b36})
+  for (const j of signs) {
+    b.box('back.bead.'+j,'wood',[j*.197,.512,-.039],[.017,.576,.014],oak)
+    b.box('back.ledger.'+j,'wood',[0,.512+j*.279,-.039],[.383,.018,.014],oak)
+  }
   b.rig='board'
   b.box('board.slate','paint',[0,.654,.03],[.484,.651,.018],{color:0x273431})
   for (const s of signs) {

@@ -7,9 +7,10 @@ const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
 
 export function noiseField(seed) {
   const r = rng(seed), v = Float32Array.from({ length: 4096 }, r), f = t => t * t * (3 - 2 * t)
-  return (x, y, n) => {
-    const a = x * n, b = y * n, i = Math.floor(a), j = Math.floor(b), u = f(a - i), w = f(b - j)
-    const p = (i % n + n) % n, q = (j % n + n) % n * 67, p1 = p + 1 === n ? 0 : (p + 1) % n, q1 = (q / 67 + 1) % n * 67
+  // n cells along x and m along y, both whole numbers, so that the field repeats after one unit.
+  return (x, y, n, m = n) => {
+    const a = x * n, b = y * m, i = Math.floor(a), j = Math.floor(b), u = f(a - i), w = f(b - j)
+    const p = (i % n + n) % n, q = (j % m + m) % m * 67, p1 = p + 1 === n ? 0 : (p + 1) % n, q1 = (q / 67 + 1) % m * 67
     return mix(mix(v[p + q & 4095], v[p1 + q & 4095], u), mix(v[p + q1 & 4095], v[p1 + q1 & 4095], u), w)
   }
 }
@@ -77,7 +78,7 @@ export function createFacadeFinishes({ brick = 0xa4533d, mortar = 0xb9a48c, ston
   const n1 = noiseField(seed), n2 = noiseField(seed + 7), B = rgb(brick), M = rgb(mortar), S = rgb(stone), P = rgb(plinth), L = rgb(slate), W = rgb(wood)
   const pick = Array.from({ length: 4096 }, rng(seed + 1))
   // Cross bond: a course of stretchers, a course of headers, every second stretcher course shifted.
-  const bw = 2.08, bh = 2.0, rows = 26
+  const bw = 2.08, bh = 2.0, rows = 24 // a multiple of the bond of four courses
   const brickPaint = (u, v) => {
     const y = v * rows, row = Math.floor(y), head = row % 2, count = head ? 16 : 8, shift = head ? .25 : row % 4 ? .5 : 0
     const x = u * count + shift, col = Math.floor(x) % count, fx = (x % 1) * bw / count, fy = (y % 1) * bh / rows
@@ -87,7 +88,7 @@ export function createFacadeFinishes({ brick = 0xa4533d, mortar = 0xb9a48c, ston
     return [0, 1, 2].map(i => mix(M[i] * (.86 + rough * .3), B[i] * shade + [warm, warm * .5, 0][i], t)).concat(t * .004 + rough * .0012 * t, mix(.96, .8, t))
   }
   const grain = (base, w, tooling) => (u, v) => {
-    const f = n1(u, v, 6) * .3 + n2(u, v, 23) * .25 + n1(u, v, 60) * .25 + n2(u, v, 64) * .2 - .5, bed = n2(u * .5, v, 40) - .5, tool = tooling * Math.sin(v * w * 2 * Math.PI * 60)
+    const f = n1(u, v, 6) * .3 + n2(u, v, 23) * .25 + n1(u, v, 60) * .25 + n2(u, v, 64) * .2 - .5, bed = n2(u, v, 20, 40) - .5, tool = tooling * Math.sin(v * w * 2 * Math.PI * 60)
     return [...base.map((c, i) => c * (1 + f * .34 + bed * .06) + [2, 0, -4][i] * f * 4), f * .003 + tool * .0004, .9 + f * .1]
   }
   const sw = 2, sh = 2, sr = 12, sc = 8
@@ -97,7 +98,7 @@ export function createFacadeFinishes({ brick = 0xa4533d, mortar = 0xb9a48c, ston
     const grainy = n1(u, v, 63) - .5, shade = (.9 + k * .2 + grainy * .16) * mix(.42, 1, g) * mix(.4, 1, low)
     return [...L.map((c, i) => c * shade + (k2 - .5) * [6, 2, -5][i]), (1 - fy) * .009 * g + grainy * .001, .62 + k2 * .2]
   }
-  const woodPaint = (u, v) => { const f = n1(u, v * .25, 48) * .6 + n2(u, v, 9) * .4 - .5; return [...W.map(c => c * (1 + f * .5)), f * .0012, .62 + f * .2] }
+  const woodPaint = (u, v) => { const f = n1(u, v, 48, 12) * .6 + n2(u, v, 9) * .4 - .5; return [...W.map(c => c * (1 + f * .5)), f * .0012, .62 + f * .2] }
   const materials = {
     brick: weathered(new MeshStandardMaterial(tileMaps(size, bw, bh, brickPaint)), .2),
     rubbed: weathered(new MeshStandardMaterial(tileMaps(size >> 2, 1, 1, grain(B.map(c => c * .92), 1, 0))), .2, .8),
@@ -188,7 +189,7 @@ export function createTooledStone({ size = 1024, stone = 0xb9a88c, joint = 0x6f6
   const n1 = noiseField(seed), n2 = noiseField(seed + 9), hash = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7 + seed) * 43758.5453; return s - Math.floor(s) }, soft = t => { t = clamp(t); return t * t * (3 - 2 * t) }
   const rows = 4, w = course ? length * 3 : 1.6, h = course ? course * rows : 1.6, band = .1, bands = Math.max(1, Math.round(h / band)), count = Math.round(w / strokes)
   const maps = tileMaps(size, w, h, (u, v) => {
-    const grain = n1(u, v, 61) * .5 + n2(u, v, 64) * .5 - .5, bed = n2(u * .5, v, 9) - .5; let edge = 1, tone = 0, key = 0
+    const grain = n1(u, v, 61) * .5 + n2(u, v, 64) * .5 - .5, bed = n2(u, v, 5, 9) - .5; let edge = 1, tone = 0, key = 0
     if (course) {
       const y = v * rows, row = Math.min(rows - 1, Math.floor(y)), cut = i => (i + (row % 2 ? .5 : 0) + (hash((i + 6) % 3, row) - .5) * .22) / 3
       let i = 2; while (u < cut(i)) i--; if (u >= cut(3)) i = 3 // a cut near the edge of the tile may lie on either side of it

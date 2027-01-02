@@ -253,17 +253,22 @@ export function milkCan(b,plan) {
     b.lathe('body.sheet','zinc',body,{color:0xadafa4,n:b.detail(72,40,20),wear:.48,
       dirt:(x,y)=>y<.06?.54:y>.47?.18:.12})
   for (const y of [.035,.245,.475,.594]) b.ring('body.beading.'+y,'zinc',[0,y,0],
-    y<.1?m.radius*.97:y<.3?m.radius:y<.5?m.radius*.67:m.radius*.68,.0032,
+    y<.1?m.radius*.97:y<.3?m.radius*.982:y<.5?m.radius*.67:m.radius*.68,.0032,
     {color:0xd5d4c8,n:b.detail(64,34,18),wear:.45})
   b.ring('body.foot','steel',[0,.015,0],m.radius*.96,.005,{color:0x77786f,n:b.detail(56,28,14),wear:.68})
   if (!b.far) {
-    b.rod('body.seam','zinc',[0,.034,-m.radius],[0,.58,-m.radius*.67],.0018,{color:0x8d9085,n:7})
-    for (const y of [.122,.385]) b.ring('body.roll.'+y,'zinc',[0,y,0],m.radius*(y>.3?.88:1),.0014,{color:0x9c9f94})
+    const seam=body.slice(3,13)
+    for (let i=1;i<seam.length;i++) {
+      const pair=seam.slice(i-1,i+1).map(([r,y])=>[0,y,-r])
+      b.rod('body.seam.'+i,'zinc',...pair,.0018,{color:0x8d9085,n:7})
+    }
+    for (const y of [.122,.385]) b.ring('body.roll.'+y,'zinc',[0,y,0],m.radius*(y>.3?.833:1),.0014,{color:0x9c9f94})
   }
   // A separate stamped lid sits over the rolled mouth; the handle remains clear.
   b.lathe('lid','steel',[[0,.592],[m.radius*.63,.592],[m.radius*.72,.595],
     [m.radius*.76,.601],[m.radius*.72,.607],[m.radius*.62,.607],[0,.604]],
     {color:0xa5a79c,n:b.detail(48,24,12),wear:.61})
+  b.rod('lid.stem','steel',[0,.602,0],[0,.617,0],.008,{color:0x77786f})
   b.ball('lid.knob','steel',[0,.624,0],[.017,.017,.017],{color:0x77786f,n:14})
   for (const s of signs) {
     const handle=bend([[s*m.radius*.82,m.handleY-.043,0],[s*m.radius*1.15,m.handleY-.039,0],
@@ -271,6 +276,7 @@ export function milkCan(b,plan) {
       [s*m.radius*1.14,m.handleY+.044,0],[s*m.radius*.82,m.handleY+.039,0]],.012,4)
     b.tube('side.handle.'+s,'steel',handle,.0065,{color:0x8d9086,steps:b.detail(40,22,12),sides:8,wear:.47})
     for (const y of [m.handleY-.039,m.handleY+.039]) {
+      b.rod('handle.socket.'+s+'.'+y,'steel',[s*m.radius*(y>.48?.625:.73),y,0],[s*m.radius*.82,y,0],.011,{color:0x858579})
       b.ball('handle.boss.'+s+'.'+y,'steel',[s*m.radius*.82,y,0],[.014,.014,.014],{color:0x898a81,n:12})
       b.ball('handle.rivet.'+s+'.'+y,'steel',[s*m.radius*.85,y,0],[.003,.003,.003],{color:0x62645c,n:8})
     }

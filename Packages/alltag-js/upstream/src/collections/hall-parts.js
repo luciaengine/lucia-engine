@@ -1,4 +1,5 @@
 import { Color } from 'three'
+import { capTriangles } from '../geometry.js'
 import { TAU, mix, path, rnd } from '../skin.js'
 import { block, turned as spin } from '../craft.js'
 import { quads, lettering, measure } from '../still.js'
@@ -65,13 +66,14 @@ export function mould(w,id,name,color,profile,points,N,{closed=false,caps=true,.
     i=j
   }
   if (closed||!caps) return
-  const lo=line[last][1],hi=line[0][1],root=min(line[0][0],line[last][0]),hub=[root,(lo+hi)/2],edge=[[root,hi],...line,[root,lo]]
+  const lo=line[last][1],hi=line[0][1],root=min(line[0][0],line[last][0]),edge=[[root,hi],...line,[root,lo]]
+  const cap=capTriangles(edge)
   for (const e of [0,1]) {
     const f=at(e?n-1:0)
-    quads(w,id+(e?'.end':'.start'),name,color,edge.slice(1).map((p,k)=>{
-      const [a,c]=e?[edge[k],p]:[p,edge[k]]
-      return [f(hub),f(a),f(c),f(c)]
-    }).filter(q=>hypot(...cross(sub(q[1],q[0]),sub(q[2],q[0])))>1e-9))
+    quads(w,id+(e?'.end':'.start'),name,color,cap.map(([i,j,k])=>{
+      const [a,b,c]=e?[i,j,k]:[k,j,i]
+      return [f(edge[a]),f(edge[b]),f(edge[c]),f(edge[c])]
+    }))
   }
 }
 

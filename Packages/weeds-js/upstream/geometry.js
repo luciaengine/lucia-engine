@@ -186,7 +186,7 @@ function herbPose(s){
   const basal=!!info.profile.basal,scale=height/info.height,cut=sat(cutHeight/height)
   const sunflower=name==='sunflower',maize=name==='maize',bramble=name==='bramble',lion=name==='dandelion'
   const flowering=info.profile.blooms||bramble||name==='hollyhock'||name==='sage'||
-    ['rapeseed','flax','potato','buckwheat'].includes(name)
+    ['sunflower','rapeseed','flax','potato','buckwheat'].includes(name)
   const winter=s.season==='winter',autumn=seasonalDrying(s.season)
   const leaves=winterLeaves(name,info.profile),keepSeeds=winterFruit(name)
   const currant=name==='redCurrant',pick=info.profile.harvest==='pick',head=info.profile.harvest==='head'
@@ -531,10 +531,10 @@ export function getPlantData(species,options={}){
 }
 
 export function createPlantGeometry(species,options={}){
-  return asGeometry(getPlantData(species,options))
+  return asGeometry(getPlantData(species,options),options.season)
 }
 
-function asGeometry(data){
+function asGeometry(data,season){
   const g=new BufferGeometry()
   g.name=data.species+' · '+data.lod
   for(const [key,values] of Object.entries(data.attributes)){
@@ -542,6 +542,7 @@ function asGeometry(data){
   }
   g.setIndex(new BufferAttribute(data.index,1))
   g.userData={species:data.species,...plantTaxa[data.species],lod:data.lod,variant:data.variant,material:data.material}
+  if(season)g.userData.season=season
   if(data.roots!==undefined)g.userData.roots=data.roots
   if(data.spans)g.userData.spans=data.spans
   g.computeBoundingBox();g.computeBoundingSphere()
@@ -629,5 +630,5 @@ export function getStandData(species,options={}){
 }
 
 export function createStandGeometry(species,options={}){
-  return asGeometry(getStandData(species,options))
+  return asGeometry(getStandData(species,options),options.season)
 }

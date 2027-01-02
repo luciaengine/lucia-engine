@@ -1,1 +1,56 @@
-{"type":"module"}
+{
+  "name": "fireyjs",
+  "version": "0.2.0",
+  "description": "Procedural fire, embers, smoke, burn fronts, molten surfaces and thermal materials for Three.js.",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/maxliebscher/FireyJS.git" },
+  "bugs": {
+    "url": "https://github.com/maxliebscher/FireyJS/issues"
+  },
+  "type": "module",
+  "homepage": "https://maxliebscher.github.io/FireyJS/",
+  "sideEffects": false,
+  "keywords": ["three", "threejs", "fire", "smoke", "lava", "webgpu", "webgl2"],
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./flow": "./src/flow.js",
+    "./outdoor": "./src/outdoor.js",
+    "./fire": "./src/fire.js",
+    "./fixtures": "./src/fixtures.js",
+    "./chimney": "./src/chimney.js",
+    "./stack": "./src/stack.js",
+    "./thermal": "./src/thermal.js",
+    "./propulsion": "./src/propulsion.js",
+    "./area": "./src/area.js",
+    "./metalwork": "./src/metalwork.js",
+    "./spread": "./src/spread.js",
+    "./volcanic": "./src/volcanic.js",
+    "./sound": "./src/sound.js",
+    "./host": "./src/host.js"
+  },
+  "files": ["src", "docs/*.md", "LICENSE", "README.md"],
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build --base ./",
+    "build:pages": "npm run build && npm run test:package && node tools/pages.mjs",
+    "preview": "vite preview --host 127.0.0.1",
+    "start": "node tools/serve.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "node tools/browser.mjs",
+    "test:webgpu": "node tools/browser.mjs --gpu",
+    "test:package": "node tools/package.mjs",
+    "gallery": "node tools/gallery.mjs",
+    "film": "node tools/film.mjs",
+    "bundle": "npm run test:package && node tools/bundle.mjs"
+  },
+  "peerDependencies": { "three": ">=0.185.1 <0.189" },
+  "devDependencies": {
+    "playwright": "1.62.1",
+    "three": "0.185.1",
+    "vite": "8.2.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

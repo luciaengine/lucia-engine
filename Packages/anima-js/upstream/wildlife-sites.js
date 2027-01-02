@@ -31,7 +31,7 @@ export function marginPatches(profile,roots,{prefix='margin',flowerHeight=0.29}=
     const {x,z,scale=1,vigor=1}=point(roots[i],'root')
     const mix=profile.sample(x,z)
     const cover=clamp(profile.grass?.densityAt?.(x,z)??(1-mix.open))
-    const stems=['poppy','cornflower','chamomile'].sort((a,b)=>mix[b]-mix[a])
+    const stems=['poppy','cornflower','chamomile'].sort((a,b)=>(mix[b]??0)-(mix[a]??0))
     const species=roots[i].species??stems[0]
     const bloom=roots[i].bloom??clamp((mix[species]??0)*vigor)
     const id=prefix+'-'+i
@@ -43,16 +43,20 @@ export function marginPatches(profile,roots,{prefix='margin',flowerHeight=0.29}=
   return rows
 }
 
+// Read the running conditions without the copy that `world.site` returns.
+export const liveSite=Symbol('site')
+
 // A persistent sparse grid. Rebuild occupied buckets in place. Small
 // animals never scan a tile's complete bird, rodent or insect population.
 export function spatialIndex(width=1.6) {
   const rows=new Map(),used=[]
+  let kept=0
   function insert(item) {
     const x=Math.floor(item.x/width),z=Math.floor(item.z/width)
     let row=rows.get(x)
     if(!row) rows.set(x,row=new Map())
     let bucket=row.get(z)
-    if(!bucket) row.set(z,bucket=[])
+    if(!bucket) {row.set(z,bucket=[]);kept++}
     if(!bucket.length) used.push(bucket)
     bucket.push(item)
   }
@@ -60,7 +64,7 @@ export function spatialIndex(width=1.6) {
     for(const entries of used) entries.length=0
     used.length=0
     // Do not retain buckets across indefinitely streamed worlds.
-    if(rows.size>2048) rows.clear()
+    if(kept>2048) {rows.clear();kept=0}
   }
   function visit(pos,r,fn) {
     const low=Math.floor((pos.z-r)/width),high=Math.floor((pos.z+r)/width)

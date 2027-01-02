@@ -116,12 +116,23 @@ const glEyeDepth=`
     gl_FragDepth=clamp(depth,0.,1.);
   }
 `
-function eyeDepth({viewZToLogarithmicDepth,cameraNear,cameraFar,cameraProjectionMatrix,vec4},renderer,z){
-  if(renderer.logarithmicDepthBuffer)return viewZToLogarithmicDepth(z,cameraNear,cameraFar)
+function eyeDepth({viewZToLogarithmicDepth,viewZToOrthographicDepth,select,cameraNear,cameraFar,cameraProjectionMatrix,vec4},renderer,z){
+  // Opaque node materials keep linear depth for orthographic cameras.
+  if(renderer.logarithmicDepthBuffer)return select(cameraProjectionMatrix.element(2).element(3).equal(-1),
+    viewZToLogarithmicDepth(z,cameraNear,cameraFar),viewZToOrthographicDepth(z,cameraNear,cameraFar))
   const clip=cameraProjectionMatrix.mul(vec4(0,0,z,1)),depth=clip.z.div(clip.w)
   const half=!renderer.backend?.isWebGPUBackend&&!renderer.reversedDepthBuffer
   return (half?depth.mul(.5).add(.5):depth).clamp(0,1)
 }
+
+// Effects placed by the vertex stage follow a logarithmic depth buffer, the
+// same way the host's opaque materials do. Without one the chunks are empty.
+const logVertex=`
+#ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+  vFragDepth=1.+gl_Position.w;
+  vIsPerspective=float(projectionMatrix[2][3]==-1.);
+#endif
+`
 
 // A marching kernel returns light amounts, coverage and the eye depth of
 // what it found. march.body colours that sum from the uniforms in march.keys.
@@ -182,16 +193,19 @@ export async function makeMaterial({ renderer, name, uniforms, field, fuel, scen
     if(sceneDepth||march)args.push(`vec4(${sceneDepth?'texelFetch(fyOccluders,ivec2(gl_FragCoord.xy),0).r':'1.'},vEyeZ,${march?'gl_FragCoord.xy':'0.,0.'})`)
     if (field) { refs.fyField = { value: field }; args.push('fyField') }
     if(fuel){refs.fyFuel={value:fuel};args.push('fyFuel')}
+    // A march writes its own depth, so it needs none of these.
+    const depthChunk=part=>march?'':'#include <logdepthbuf_'+part+'>\n'
     material = new ShaderMaterial({
       ...base, uniforms: refs,
-      vertexShader: header + (sceneDepth||march ? 'varying float vEyeZ;\n' : '') + glVertex,
-      fragmentShader: header + (display?'uniform float fyLayers;\n':'') + (sceneDepth||march ? 'varying float vEyeZ;\n' : '') + (sceneDepth ? 'uniform highp sampler2D fyOccluders;\n' : '') + (field ? 'uniform highp sampler' + dimension + ' fyField;\n' : '') +
+      vertexShader: header + (sceneDepth||march ? 'varying float vEyeZ;\n' : '') +
+        (march ? glVertex : depthChunk('pars_vertex') + glVertex.trimEnd().slice(0,-1) + logVertex + '}'),
+      fragmentShader: depthChunk('pars_fragment') + header + (display?'uniform float fyLayers;\n':'') + (sceneDepth||march ? 'varying float vEyeZ;\n' : '') + (sceneDepth ? 'uniform highp sampler2D fyOccluders;\n' : '') + (field ? 'uniform highp sampler' + dimension + ' fyField;\n' : '') +
         (fuel ? 'uniform highp sampler3D fyFuel;\n' : '') + code +
         (march ? '\n' + paint(false) + (sceneDepth ? '' : glEyeDepth) : '') +
         '\nvoid main(){\n gl_FragColor = ' + name + '(' + args + ');\n' +
         (march ? (sceneDepth ? '' : 'writeEyeDepth(gl_FragColor.w);\n') +
           'gl_FragColor = ' + name + 'Colour(' + ['gl_FragColor','gl_FragColor',...march.keys] + ');\n' : '') +
-        (display?displayOutput:'#include <tonemapping_fragment>\n#include <colorspace_fragment>\n')+'}'
+        (display?displayOutput:'#include <tonemapping_fragment>\n#include <colorspace_fragment>\n')+depthChunk('fragment')+'}'
     })
   }
   material.forceSinglePass = true

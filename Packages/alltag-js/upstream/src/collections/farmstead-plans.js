@@ -7,7 +7,7 @@ const signs=[-1,1]
 export const specs = {
   // Plank barrow. lift raises the grips about the axle, roll is one turn of the wheel.
   woodenBarrow: {family:'garden',size:[.694,.726,1.761],state:{lift:0,roll:0},
-    measures:{radius:.24,axle:[0,.24,.62],grip:[.285,.505,-.90],foot:[.268,0,-.47],swing:.34,capacity:80}},
+    measures:{radius:.24,axle:[0,.24,.62],grip:[.285,.505,-.90],foot:[.268,0,-.47],swing:.34,planks:0,capacity:80}},
   // One-horse tip cart. The body turns on the axle, the tailboard hangs free.
   dungCart: {family:'garden',size:[1.664,1.2,3.285],state:{tip:0,load:0,roll:0,hitched:0},
     measures:{radius:.60,track:.68,floor:.748,bed:[.92,1.55],side:.38,tailZ:-.80,swing:.70,shaft:[.36,.80,2.42],prop:1.05,heap:.52,capacity:450}},
@@ -385,4 +385,11 @@ export function pose(plan,state,api) {
   if (!describe) throw new RangeError('Unknown farmstead object '+plan.kind)
   describe(plan.measures,state,api)
   return api.result
+}
+
+export const adjust={woodenBarrow:{planks:[0,9]}}
+export function fit(plan) {
+  if (plan.kind!=='woodenBarrow') return
+  const m=plan.measures
+  if (!Number.isInteger(m.planks)) throw new RangeError('Expected a whole number for planks')
 }

@@ -108,10 +108,13 @@ function emitRod(spec) {
   const axes = frames(line, closed)
   const end = line.length - 1
   const p = new Vector3(), radial = new Vector3(), normal = new Vector3(), up = new Vector3()
+  // The hexagonal switch reaches sin(60°) of its radius across the weave.
+  // Preserve that shoulder in the four-sided distance section.
+  const breadth = sides === 4 && part.role === 'weaver' ? Math.sqrt(3) / 2 : 1
   const profile = Array.from({length: sides}, (_, j) => {
     const theta = tau * j / sides
     return {
-      x: Math.cos(theta), y: Math.sin(theta),
+      x: Math.cos(theta), y: Math.sin(theta) * breadth,
       radius: 1 + roughness * (.68 * Math.cos(3 * theta + phase) + .32 * Math.sin(5 * theta - phase)),
       tint: 1 + roughness * Math.sin(4 * theta + phase) * 2.2
     }

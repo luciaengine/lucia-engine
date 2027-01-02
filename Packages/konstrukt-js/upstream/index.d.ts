@@ -62,6 +62,12 @@ export function createWetness(root:Object3D,waterAt:WaterAt,options?:SurveyFrame
 export type Side = 'left' | 'right' | 'both' | 'none'
 interface Seed { seed?: number }
 export type Detail = 'low'|'full'
+export type FragmentKind = 'fallenCapital'|'columnDrum'|'entablature'|'archSpringer'
+export type MachineKind = 'treadwheelCrane'|'lineShaft'|'houseHoist'
+export type DetailFor<K extends Kind> = K extends FragmentKind|MachineKind ? Detail|'medium' : Detail
+interface MachineOptions extends Seed { detail?:DetailFor<MachineKind>; brake?:boolean }
+export type StoneReuse = 'none'|'sockets'|'platform'|'leanTo'
+interface FragmentOptions extends Seed { detail?:DetailFor<FragmentKind>; reuse?:StoneReuse }
 interface Seeded extends Seed { detail?: Detail }
 interface Size extends Seeded { width?: number; height?: number }
 interface Rods extends Seeded { diameter?: number; height?: number; spacing?: number }
@@ -192,6 +198,26 @@ export interface OptionsByKind {
   greenhouse:Seeded & {profile?:'gable'|'arched'|'tunnel'; skin?:'film'|'glass'; width?:number; height?:number
     eaveHeight?:number; plinthHeight?:number; bay?:number; door?:'open'|'leaf'|'none'; doorAt?:'start'|'end'
     doorWidth?:number; doorHeight?:number; doorAngle?:number; roofVents?:boolean; ventAngle?:number}
+  ruinBridge:Seeded & {foundation?:'ruins'|'sound'; waterLevel?:number}
+  quay:Seeded & {width?:number; height?:number; waterLevel?:number; stairs?:boolean|number[]}
+  landingStage:Seeded & {width?:number; freeboard?:number; waterLevel?:number}
+  weir:Seeded & {bay?:number; rise?:number; waterLevel?:number}
+  fishWeir:Seeded & {height?:number; spacing?:number; throat?:number; waterLevel?:number}
+  /** The survey length gives the exposed height on level ground, 5–7 m. */
+  fallenCapital:FragmentOptions & {tilt?:number}
+  /** The survey length gives the diameter, 4–7 m. */
+  columnDrum:FragmentOptions & {pose?:'standing'|'fallen'}
+  entablature:FragmentOptions
+  archSpringer:FragmentOptions
+  treadwheelCrane:MachineOptions & {lift?:number}
+  lineShaft:MachineOptions & {wheelAngle?:number; waterLevel?:number}
+  houseHoist:MachineOptions & {lift?:number}
+  shipMill:Seeded & {
+    /** Kilograms borne by each hull, including its share of the wheel and load. */
+    houseMass?:number; outriggerMass?:number
+    /** Absolute river surface and bank hinge elevations in metres. */
+    waterLevel?:number; bankY?:number; wheelAngle?:number
+  }
   waterMill:Seeded & {
     /** Bank to river front, 3.6–10 m. */
     width?:number
@@ -624,6 +650,69 @@ export interface MillWheel {
   /** Gaps to the floor beams, the piles on either side and the river bed. */
   clearance:{floor:number; posts:number; bed:number}
 }
+export interface RuinBridge {
+  foundation:'ruins'|'sound'; waterY:number; clearWidth:number; deckPath:Position[]
+  pier:{center:Position; width:number; footWidth:number; foundationY:number; bedY:number; waterline:Position[]}
+  lanterns:{id:string; position:Position; center:Position; direction:Position}[]
+  seams:{kind:'joint'|'ledge'|'fracture'; from:Position; to:Position; normal:Position}[]
+  arches:{type:'complete'|'stump'; radius:number; start:Position; end:Position; partIds:string[]}[]
+  bearings:{id:string; position:Position; kind:'pocket'|'corbel'|'frame'; station:number}[]
+  shoulders:{id:string; position:Position; struts:{id:string; from:Position; to:Position}[]}[]
+  fallen:{id:string; position:Position; span:number}[]; soffit:Position[][]
+  stairs:{top:Position; foot:Position; count:number; rise:number; going:number}
+  tollHouse?:{door:Position; counter:Position; ridge:Position; chimney:Position}
+  hoist?:Hoist & {basket:Position; axis:Position; drum:Position; heel:Position; fall:Position
+    drumRadius:number; sheaveRadius:number; minHeight:number; maxHeight:number}
+}
+export interface Quay {
+  width:number; waterY:number; topY:number
+  sections:{front:Position[]; back:Position[]; foundationY:number}[]
+  stairs:{segment:number; count:number; rise:number; going:number; width:number; top:Position; foot:Position}[]
+  rings:{id:string; position:Position; direction:Position}[]
+  fenders:{id:string; from:Position; to:Position}[]
+  wetBand:{bottomY:number; topY:number; faces:{normal:Position; points:Position[]}[]}
+}
+export interface DrivenPile {
+  id:string; foot:Position; head:Position; width:number; bedY:number; waterline?:Position
+}
+export interface LandingStage {
+  waterY:number; deckY:number; width:number; approachWidth:number; berth:Position[]
+  piles:DrivenPile[]
+  braces:{piles:string[]; center:Position; struts:{partIds:string[]; from:Position; to:Position}[]}[]
+  moorings:{id:string; position:Position; top:Position; waterline:Position}[]
+}
+export interface Weir {
+  waterY:number; crestY:number; downstream:Position
+  posts:{upright:DrivenPile; rear:DrivenPile; brace:{id:string; from:Position; to:Position}}[]
+  bays:{sill:Position[]; crest:Position[]; count:number; boardHeight:number; partIds:string[]
+    liftingEyes:{id:string; position:Position; direction:Position}[]}[]
+}
+export interface FishWeir {
+  waterY:number; highY:number; downstream:Position; clearWidth:number; throat:Position[]; chamber:Position
+  panels:{name:string; bottomY:number; rows:string[]; stakes:string[]; waterline:Position[]}[]
+  stakes:{id:string; radius:number; foot:Position; head:Position; waterline:Position; bedY:number}[]
+}
+export interface MillHull {
+  id:'house'|'outrigger'; mass:number; length:number; beam:number; depth:number
+  deckY:number; keelY:number; draught:number; freeboard:number; displacement:number; waterplaneArea:number
+  /** Separate closed wetted contour, deck outline and flat bottom in metres. */
+  waterline:Position[]; outline:Position[]; bottom:Position[]
+}
+export interface Hoist { base:Position; sheave:Position; hook:Position }
+export interface MillPinion {
+  pivot:Position; axis:Position; teeth:number; staves:number; ratio:number; partIds:string[]
+}
+export interface ShipMill {
+  waterY:number; minWaterY:number; maxWaterY:number; downstream:Position; bedClearance:number
+  hulls:[MillHull,MillHull]; hoist:Hoist
+  chains:{anchor:Position; fairlead:Position; hull:MillHull['id']; stem:string; partIds:string[]}[]
+  gangway:{hinge:Position; axis:Position; tip:Position; length:number; width:number; rise:number; partIds:string[]}
+  wheel:Omit<MillWheel,'clearance'> & {
+    shaft:{from:Position; to:Position; diameter:number; length:number}
+    bearings:{id:string; support:string; center:Position}[]
+    gear:MillPinion & {spur:MillPinion; runnerRatio:number}
+  }
+}
 export interface WaterMill {
   length:number; width:number; bayCount:number; waterSide:'right'|'left'; walls:'framed'|'boarded'
   waterY:number; clearance:number; underY:number; floorY:number; eaveY:number; crownY:number
@@ -704,8 +793,78 @@ export interface FenceBay {
 }
 export interface Leaf { id:string; partIds:string[]; hinge:Position; angle:number; tip:Position; width:number }
 export interface YardGate { id:string; mode:'single'|'double'; position:Position; direction:Position; clearWidth:number; lift:number; width:number; at:number; leaves:Leaf[]; clearance:number; maxAngle?:number }
+export interface ScrewBrake {
+  pivot:Position; axis:Position; face:Position
+  /** Shoe travel, closed position and screw pitch, in metres. */
+  travel:number; stop:number; pitch:number; partIds:string[]; screwIds:string[]
+}
+export interface Journal {
+  id:string; supportId:string; position:Position; center:Position; radius:number
+}
+export interface TurningShaft {
+  pivot:Position; axis:Position; angle:number; bearings:Journal[]; partIds:string[]
+}
+export interface HoistPulley {
+  pivot:Position; radius:number; angle:number; partIds:string[]
+  bearings:{id:string;position:Position}[]
+}
+export interface HoistRope {
+  diameter:number; pitch:number; purchase:1|2
+  /** Metres along the centreline. Wrap includes the moving sheave when fitted. */
+  length:number; wound:number; fleet:number; run:number; wrap:number; fall:number; standing:number
+  tangent:Position; ends:[Position,Position]; path:Position[]
+}
+export interface HoistingGear {
+  lift:number; maxLift:number; lowY:number; lowerRadius:number
+  drum:TurningShaft & {radius:number}; heel:HoistPulley; head:HoistPulley
+  hook:Position; hookIds:string[]; block:Position; brake:ScrewBrake; rope:HoistRope
+  line:{id:string; diameter:number; pitch:number; sides:number; coilSteps:number; quarterSteps:number}
+}
+export interface TreadwheelCrane extends HoistingGear {
+  lower:HoistPulley; tie:Position
+  wheel:{pivot:Position; radius:number; width:number; treads:number; ratio:1}
+}
+export interface HouseHoist extends HoistingGear { landing:Position }
+export interface LineShaft {
+  waterY:number; brake:ScrewBrake
+  wheel:TurningShaft & {radius:number;width:number;paddles:number;dip:number}
+  shaft:TurningShaft
+  gear:{teeth:number;pins:number;ratio:number;pitchRadius:number;pinionRadius:number;pinRadius:number;
+    center:Position;pinion:Position}
+  hammer:TurningShaft & {anvil:Position;dogs:Position[];heel:Position;strike:Position;
+    dogRadius:number;heelRadius:number;phase:'rest'|'lifting'|'falling'}
+  saw:{pivot:Position;axis:Position;radius:number;rod:number;pinRadius:number;crank:Position;pin:Position;
+    angle:number;eyes:string[];sashIds:string[];rodIds:string[];guides:{id:string;from:Position;to:Position}[]}
+}
+export interface StoneHole {
+  kind:'dowel'|'clamp'|'socket'
+  mouth:Position[]
+  bed:Position[]
+}
+export interface Bearing {
+  id:string
+  supportId:string
+  position:Position
+}
+export interface Fragment {
+  pose?:'standing'|'fallen'
+  reuse:StoneReuse
+  blocks:{
+    id:string
+    origin:Position
+    axis:Position
+    /** Degrees from vertical towards the second survey point. */
+    tilt:number
+    contacts:{id:string; role?:string; position:Position; toe:Position; embed:number}[]
+  }[]
+  breaks:{id:string; age:'fresh'|'old'; position:Position}[]
+  holes:StoneHole[]
+  sockets:(StoneHole & {kind:'socket'; id:string; position:Position; direction:Position; depth:number})[]
+  bearings:Bearing[]
+}
 export interface Plan<K extends Kind = Kind> {
   kind: K
+  detail?: DetailFor<K>
   anchors: Point[]
   closed: boolean
   parts: Part[]
@@ -756,6 +915,16 @@ export interface Plan<K extends Kind = Kind> {
   playFrame?:PlayFrame
   greenhouse?:GreenhouseProfile
   waterMill?:WaterMill
+  ruinBridge?:RuinBridge
+  quay?:Quay
+  landingStage?:LandingStage
+  weir?:Weir
+  fishWeir?:FishWeir
+  shipMill?:ShipMill
+  fragment?:Fragment
+  treadwheelCrane?:TreadwheelCrane
+  houseHoist?:HouseHoist
+  lineShaft?:LineShaft
   radialSteps?:RadialSteps
   arborGate?:{clearWidth:number; depth:number; height:number; rafters:number; header:Position}
   canopy?:{style:'clay'; span:number; depth:number; rows:number; columns:number; ridge:Position}
@@ -885,7 +1054,12 @@ export interface MotionRig {
   describe(matrix?:Matrix4,include?:Filter):SiteData
   dispose():void
 }
-export function createMotionRig(model:Structure<'playFrame'|'vault'|'greenhouse'|'waterMill'>):MotionRig
+export interface ShipMillRig extends MotionRig {
+  /** Elapsed seconds, signed downstream current in m/s and optional absolute gauge elevation. */
+  advance(seconds:number, flowSpeed:number, waterLevel?:number):void
+}
+export function createMotionRig(model:Structure<'shipMill'>):ShipMillRig
+export function createMotionRig(model:Structure<'playFrame'|'vault'|'greenhouse'|'waterMill'|'shipMill'|'ruinBridge'|MachineKind>):MotionRig
 export interface Placement { id:string; matrix:Matrix4 }
 export interface Collider {
   id:string; role:string; material:string
@@ -920,6 +1094,16 @@ export interface SiteData {
   playFrame?:PlayFrame
   greenhouse?:GreenhouseProfile
   waterMill?:WaterMill
+  ruinBridge?:RuinBridge
+  quay?:Quay
+  landingStage?:LandingStage
+  weir?:Weir
+  fishWeir?:FishWeir
+  shipMill?:ShipMill
+  fragment?:Fragment
+  treadwheelCrane?:TreadwheelCrane
+  houseHoist?:HouseHoist
+  lineShaft?:LineShaft
   radialSteps?:RadialSteps
   arborGate?:Plan<'arborGate'>['arborGate']
   canopy?:Plan<'gardenPortal'>['canopy']
@@ -954,15 +1138,15 @@ export interface SnapIndex {
 }
 export function createSnapIndex(options?:{crossingTolerance?:number}):SnapIndex
 export interface Batch<K extends Kind=Kind> {
-  group:Group; plan:Plan<K>; detail:Detail; ids:string[]; bounds:Box3
+  group:Group; plan:Plan<K>; detail:DetailFor<K>; ids:string[]; bounds:Box3
   stats:{instances:number; batches:number; triangles:number}
   describe(index:number, include?:Filter):SiteData & {id:string}
   dispose():void
 }
 export interface Prototype<K extends Kind=Kind> {
   plan:Plan<K>; bounds:Box3; stats:Structure<K>['stats']
-  instantiate(placements:readonly Placement[], detail?:Detail):Batch<K>
-  resources(detail?:Detail):{name:string; geometry:BufferGeometry; material:Material; matrix:Matrix4}[]
+  instantiate(placements:readonly Placement[], detail?:DetailFor<K>):Batch<K>
+  resources(detail?:DetailFor<K>):{name:string; geometry:BufferGeometry; material:Material; matrix:Matrix4}[]
   dispose():void
 }
 export function prepareStructure<K extends Kind>(kind:K, points:readonly Point[], options?:OptionsByKind[K], terrain?:HeightAt|Terrain):Prototype<K>

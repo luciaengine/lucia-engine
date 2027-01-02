@@ -66,7 +66,7 @@ function latticeLamp(w,b,m) {
     beam('arch.'+k,path(w.detail(18,10,5),t=>{const a=PI*t,h=b1+.08+.74*sin(a);return [.36*cos(a),h,z(h)+.012]}),.017)
     for (const s of signs) {
       const x=s*.13,y0=f.bell+.32,y1=f.chest-.12,d=W+.006,c=.075
-      w.skin('panel.'+k+'.'+s,'lacquer',cast,5,1,(_,v,i)=>{const p=[[-c,y0],[c,y0],[c,y1-.10],[0,y1],[-c,y1-.10],[-c,y0]][i],q=[x,(y0+y1)/2];return [mix(q[0],x+p[0],v),mix(q[1],p[1],v),d,p[0]/.28,p[1]/.28,1]},{centre:true,normal:undefined,...o})
+      w.skin('panel.'+k+'.'+s,'lacquer',cast,5,1,(_,v,i)=>{const p=[[-c,y0],[c,y0],[c,y1-.10],[0,y1],[-c,y1-.10],[-c,y0]][i],q=[x,(y0+y1)/2];return [mix(q[0],x+p[0],v),mix(q[1],p[1],v),d,p[0]/.28,p[1]/.28,1]},{centre:true,reverse:true,...o})
       beam('panel.rim.'+k+'.'+s,[[x-c,y0,d],[x+c,y0,d],[x+c,y1-.10,d],[x,y1,d],[x-c,y1-.10,d],[x-c,y0,d]],.009,{normal:Z,closed:true})
     }
   }))
@@ -120,21 +120,56 @@ function latticeLamp(w,b,m) {
 }
 
 function deskLamp(w,b,m) {
-  const n=w.detail(40,20,10),H=m.height,x=m.width/2,z=m.depth/2,rim=H-.27,top=H-.052,k=.27,o={wear:.16,dirt:.04},tin=0x2d5241
-  spun(w,'foot','lacquer',cast,[[.082,0],[.085,.004],[.085,.012],[.078,.018],[.040,.026],[.022,.040],[.012,.060]],{n,...o})
-  spun(w,'stem','brass',brass,[[.0085,.055],[.0085,rim*.55],[.014,rim*.55+.004],[.016,rim*.55+.014],[.014,rim*.55+.024],[.007,rim*.55+.028],[.007,H-.16],[.017,H-.155],[.017,H-.115],[.006,H-.105],[.006,top]],{n:w.detail(20,10,6),wear:.3,dirt:.04})
-  // Folded shade: painted outside, white inside, a small vent box on top.
-  loft(w,'shade','lacquer',tin,[[rim,x-.002,z-.002],[rim+.001,x,z],[rim+.016,x,z],[rim+.017,x-.003,z-.003],[top,x*k,z*k]],{caps:[false,true],k:1,...o})
-  loft(w,'shade.inside','china',0xe9e6da,[[top-.003,x*k-.003,z*k-.003],[rim+.017,x-.006,z-.006],[rim,x-.002,z-.002]],{caps:[true,false],k:1,wear:0,dirt:.02})
-  loft(w,'vent','lacquer',tin,[[top-.002,x*k*.80,z*k*.80],[H-.010,x*k*.80,z*k*.80],[H-.010,x*k*.90,z*k*.90],[H,x*k*.90,z*k*.90]],{caps:[false,true],k:1,...o})
-  if (w.lod!=='far') for (const s of signs) rod(w,'carrier.'+s,'brass',brass,[0,H-.125,0],[s*x*k*.9,top-.01,0],.003,{wear:.3})
-  // Bulb below the socket, with its cap and a pull chain.
-  for (const s of signs) {
-    const c=[s*.045,0,0];if (w.lod!=='far') rod(w,'arm.'+s,'brass',brass,[0,H-.135,0],[s*.045,H-.145,0],.005,{wear:.3})
-    spun(w,'cap.'+s,'brass',brass,[[.014,H-.178],[.014,H-.150],[.008,H-.142],[0,H-.142]],{at:c,n:w.detail(16,10,6),wear:.3})
-    spun(w,'bulb.'+s,'china',opal,[[0,H-.250],[.014,H-.246],[.026,H-.230],[.026,H-.212],[.014,H-.180],[.012,H-.172]],{at:c,n:w.detail(20,12,6),wear:0,dirt:0})
+  const n=w.detail(72,32,14),H=m.height,x=m.width/2,z=m.depth/2-.004,rim=H-.222,pivot=H-.129,o={wear:.16,dirt:.04},tin=0x2d5241
+  spun(w,'foot','lacquer',cast,[[0,0],[.082,0],[.085,.004],[.085,.012],[.078,.018],[.040,.026],[.022,.040],[.012,.060],[.0085,.060]],{n,...o})
+  const fork=rim-.065
+  spun(w,'stem','brass',brass,[[.014,.055],[.014,.067],[.011,.071],[.011,fork-.026],
+    [.018,fork-.018],[.021,fork],[.016,fork+.014],[0,fork+.018]],{n:w.detail(32,16,8),wear:.31})
+  ring(w,'foot.bead','brass',brass,[0,.018,0],.077,.0021,{n,...o})
+  // Banker's lamp. A rolled barrel with a porcelain lining and two pivot cheeks.
+  const span=x-.034,arc=w.detail(40,20,10)
+  const shell=(a,r)=>[pivot+.125*r*cos(a),z*r*sin(a)]
+  for (const inside of [false,true]) {
+    const radius=inside?1-.005/z:1,material=inside?'china':'lacquer',color=inside?opal:tin
+    w.skin('barrel.'+inside,material,color,arc,1,(u,v)=>{
+      const [y,d]=shell((u-.5)*PI,radius)
+      return [span*(2*v-1),y,d,u,v,1]
+    },{reverse:inside,...o})
+    for (const s of signs) {
+      const d=s*z*radius
+      w.skin('apron.'+s+'.'+inside,material,color,1,1,(u,v)=>
+        [span*(2*u-1),mix(rim,pivot,v),d,u,v,1],{reverse:(s<0)!==inside,...o})
+    }
   }
-  if (w.lod==='near') {const p=[.0,H-.15,.017];w.sweep('chain','brass',brass,path(26,t=>[0,mix(p[1],rim-.035,t),mix(p[2],.03,min(1,t*4))]),(t,i)=>i%2?.0021:.0010,{n:6,wear:.3});spun(w,'chain.end','brass',brass,[[0,rim-.050],[.005,rim-.046],[.005,rim-.038],[0,rim-.033]],{at:[0,0,.03],n:10,wear:.3})}
+  for (const s of signs) {
+    const X=s*span
+    w.sweep('welt.'+s,'brass',brass,[[X,rim,-z],...path(arc,t=>[X,...shell((t-.5)*PI,1)]),[X,rim,z]],.004,{n:w.detail(8,6,4)})
+    rod(w,'joint.'+s,'brass',brass,[X,pivot,-z],[X,pivot,z],.0045)
+    slab(w,'cheek.'+s,'lacquer',tin,[.004,z],[rim,pivot],{at:[X,0],r:.003,...o})
+    w.skin('lining.'+s,'china',opal,arc,1,(u,v)=>[X-s*.004,...shell((u-.5)*PI,v*(1-.005/z)),u,v,1],
+      {centre:true,reverse:s<0,...o})
+    w.skin('end.'+s,'lacquer',tin,arc,1,(u,v)=>[X,...shell((u-.5)*PI,v),u,v,1],{centre:true,reverse:s>0,...o})
+    w.skin('return.'+s,'brass',brass,1,1,(u,v)=>[span*(2*u-1),rim,s*(z-.005*v),u,v,1],{reverse:s>0})
+    rod(w,'lip.'+s,'brass',brass,[-span,rim,s*(z-.003)],[span,rim,s*(z-.003)],.005,{wear:.36})
+    const arm=x-.017
+    wire(w,'yoke.'+s,'brass',brass,[[0,fork,0],[s*arm*.72,fork,0],[s*arm,fork+.036,0],[s*arm,pivot,0]],.008,{wear:.31})
+    rod(w,'axle.'+s,'brass',brass,[s*(span-.028),pivot,0],[s*x,pivot,0],.013)
+    rod(w,'pivot.'+s,'lacquer',cast,[s*(x-.027),pivot,0],[s*(x-.006),pivot,0],.026)
+    ring(w,'washer.'+s,'brass',brass,[s*(x-.006),pivot,0],.021,.0025,{axis:'x',n:w.detail(22,12,8)})
+    // Opposed bayonet holders and opal bulbs.
+    placed(w,[s*(span-.004),pivot,0],[0,0,s*PI/2],()=>{
+      const L=span*.87
+      spun(w,'socket.'+s,'china',opal,[[.026,0],[.03,.01],[.03,.048],[.018,.048]],{n:n/2})
+      spun(w,'bulb.'+s,'china',opal,[[.018,.047],[.028,L*.68],[.029,L*.84],[.02,L*.96],[0,L]],{n:n/2})
+    })
+  }
+  // Thumb switch on the weighted base.
+  spun(w,'switch','brass',brass,[[.014,.018],[.014,.028],[.011,.031],[0,.031]],{at:[0,0,.056],n:w.detail(24,12,8)})
+  spun(w,'button','lacquer',cast,[[.008,.03],[.008,.038],[.006,.04],[0,.04]],{at:[0,0,.056],n:w.detail(20,10,6)})
+  ring(w,'stem.collar','brass',brass,[0,fork-.026,0],.012,.002,{n:w.detail(24,16,8)})
+  const pull=span-.021
+  w.sweep('chain','brass',brass,path(w.detail(36,16,6),t=>[pull,mix(pivot,rim-.078,t),.016]),(t,i)=>i%2?.0024:.0012,{n:5})
+  spun(w,'pull','brass',brass,[[0,rim-.098],[.008,rim-.095],[.006,rim-.08],[0,rim-.076]],{at:[pull,0,.016],n:w.detail(16,10,6)})
 }
 const emitters={gasLantern,latticeLamp,deskLamp}
 export function emit(b,plan) {

@@ -7,10 +7,10 @@ const {sin,PI}=Math
 const gold=0xc79b4c,claret=0x3e1218,bottle=0x2d4335,ochre=0x86622f,green=0x16281f,yellow=0xc8901c,red=0x6f1a14,drab=0xa8987a
 
 /** Strapped leather case, long side along X. */
-function trunk(w,b,id,[x,y,z],[hx,h,hz],color=hide) {
+function trunk(w,b,id,[x,y,z],[hx,h,hz],color=hide,e=.004) {
   block(w,id,'cloth',color,[[y,hx,hz,x,z],[y+h*.8,hx,hz,x,z],[y+h,hx-.02,hz-.02,x,z]],{cut:.02,wear:.25,dirt:.12})
   for (const s of signs) {
-    const X=x+s*hx*.55,e=.004
+    const X=x+s*hx*.55
     w.sweep(id+'.strap.'+s,'cloth',tan,[[X,y+.004,z+hz+e],[X,y+h*.8,z+hz+e],[X,y+h+e,z+hz-.02],[X,y+h+e,z-hz+.02],[X,y+h*.8,z-hz-e],[X,y+.004,z-hz-e]],[.018,.003],{normal:[1,0,0],n:w.detail(8,6,4)})
     b.box(id+'.buckle.'+s,'brass',[X,y+h*.55,z+hz+.008],[.046,.036,.008],{color:brassTone,radius:.002})
   }
@@ -39,13 +39,21 @@ const emitters={
   travellingCoach(w,b,m) {
     const [R]=m.radii,[za,zb]=m.axles
     underCarriage(w,b,m,{paint:red,line:gold,rim:red})
-    coachBody(w,b,m,{paint:claret,line:gold,lining:drab,seats:[[-.60,1],[.60,-1]]})
+    coachBody(w,b,m,{paint:claret,line:gold,lining:drab,seats:[[-.60,1],[.60,-1]],roofRise:.038})
+    // The front bed turns about the kingpin under the fixed upper beam.
+    b.rod('kingpin','steel',[0,.60,zb],[0,R+.14,zb],.031,{color:iron})
+    b.rod('pole.pin','steel',[-.043,.945,m.pole-.035],[.043,.945,m.pole-.035],.007,{rig:'steer',color:iron})
+    for (const s of signs) for (const y of [m.belt+.02,m.roof-.16]) {
+      const x=s*(m.width+.004)
+      b.rod('door.hinge.'+s+'.'+y,'brass',[x,y-.051,m.door],[x,y+.051,m.door],.013,{color:brassTone})
+    }
+    b.rod('door.rose','brass',[-.011,m.belt-m.floor-.125,-2*m.door+.055],[.003,m.belt-m.floor-.125,-2*m.door+.055],.022,{rig:'door',color:brassTone})
     steps(w,b,m)
     // Driver's box over the fore-carriage: boot, irons, footboard, seat.
     block(w,'boot.front','lacquer',claret,[[.99,.33,.20,0,1.36],[1.03,.35,.23,0,1.36],[1.44,.36,.25,0,1.36],[1.46,.34,.23,0,1.36]],{cut:.03,wear:.08})
     for (const s of signs) {
       w.sweep('box.iron.'+s,'steel',iron,curve([[s*.41,R+.14,zb],[s*.42,1.10,1.44],[s*.42,1.45,1.48],[s*.42,1.70,1.42]],w.detail(14,7,4)),.015,{n:w.detail(9,6,4)})
-      w.sweep('box.stay.'+s,'steel',iron,curve([[s*.38,.98,1.46],[s*.40,1.08,1.74],[s*.40,1.26,1.98]],w.detail(12,6,3)),.014,{n:w.detail(9,6,4)})
+      w.sweep('box.stay.'+s,'steel',iron,curve([[s*.32,.98,1.46],[s*.40,1.08,1.74],[s*.40,1.30,1.98]],w.detail(12,6,3)),.014,{n:w.detail(9,6,4)})
       beam(w,'box.bearer.'+s,[s*.30,.93,zb-.05],[s*.30,.98,1.60],[.05,.07],{name:'lacquer',color:red,rough:0})
     }
     beam(w,'footboard',[0,1.08,1.66],[0,1.36,2.06],[.86,.026],{side:[1,0,0],name:'lacquer',color:hide,rough:0,cut:.006})
@@ -55,13 +63,29 @@ const emitters={
     // Rear boot with a servants' seat.
     block(w,'boot.rear','lacquer',claret,[[.96,.33,.21,0,-1.40],[1.00,.35,.24,0,-1.40],[1.42,.36,.25,0,-1.40],[1.44,.34,.23,0,-1.40]],{cut:.03,wear:.08})
     for (const s of signs) {
-      w.sweep('rumble.iron.'+s,'steel',iron,curve([[s*.38,R+.14,za],[s*.39,1.05,-1.50],[s*.39,1.50,-1.46]],w.detail(12,6,3)),.014,{n:w.detail(9,6,4)})
-      beam(w,'boot.bearer.'+s,[s*.30,.93,za+.05],[s*.30,.93,-1.62],[.05,.07],{name:'lacquer',color:red,rough:0})
+      w.sweep('rumble.iron.'+s,'steel',iron,curve([[s*.38,R+.14,za],[s*.39,1.05,-1.50],[s*.39,1.526,-1.46]],w.detail(12,6,3)),.014,{n:w.detail(9,6,4)})
+      beam(w,'boot.bearer.'+s,[s*.30,.935,za+.05],[s*.30,.935,-1.62],[.05,.07],{name:'lacquer',color:red,rough:0})
+      beam(w,'boot.block.'+s,[s*.30,R+.12,za],[s*.30,.914,za],[.056,.06],{name:'lacquer',color:red,rough:0})
     }
     bench(w,b,'rumble.seat',[0,1.62,-1.38],.44,.20,.34)
-    // Flat cases strapped to the roof.
-    trunk(w,b,'imperial.rear',[0,m.roof+.072,-.36],[.47,.21,.33]);trunk(w,b,'imperial.front',[0,m.roof+.072,.36],[.47,.17,.31],0x2b1d15)
-    w.sweep('roof.rail','steel',iron,path(w.detail(40,24,12),t=>{const a=t*TAU,q=v=>Math.sign(v)*Math.abs(v)**.35;return [.535*q(Math.cos(a)),m.roof+.10,.80*q(sin(a))]}),.009,{n:w.detail(7,5,4),closed:true})
+    // Load the cases on a level rack above the cambered leather roof.
+    const H=m.roof,deck=H+.080
+    for (const s of signs) {
+      b.box('rack.runner.'+s,'steel',[s*.44,H+.049,0],[.032,.022,1.56],{color:iron})
+      for (const z of [-.61,0,.61])
+        b.box('rack.foot.'+s+'.'+z,'steel',[s*.44,H+.030,z],[.045,.021,.05],{color:iron})
+    }
+    for (let i=-5;i<=5;i++)
+      b.box('rack.slat.'+i,'wood',[0,deck-.01,.144*i],[1.046,.020,.128],{color:0x502e20})
+    trunk(w,b,'imperial.rear',[0,deck,-.36],[.47,.202,.33],hide,.0028)
+    trunk(w,b,'imperial.front',[0,deck,.36],[.47,.162,.31],0x2b1d15,.0028)
+    const rail=t=>{const a=t*TAU,q=v=>Math.sign(v)*Math.abs(v)**.20;return [.516*q(Math.cos(a)),H+.15,.77*q(sin(a))]}
+    w.sweep('roof.rail','steel',iron,path(w.detail(64,32,16),rail),.009,{n:w.detail(10,6,4),closed:true})
+    for (let i=0;i<8;i++) {
+      const [x,y,z]=rail(i/8)
+      b.rod('rack.post.'+i,'steel',[x,deck,z],[x,y,z],.009,{color:iron})
+      if (!b.far) b.rod('rack.socket.'+i,'brass',[x,deck,z],[x,deck+.022,z],.014,{color:brassTone})
+    }
     for (const s of signs) carriageLamp(w,b,'lamp.'+s,[s*.715,1.62,.86],s,s*.59)
   },
   berlinCoach(w,b,m) {

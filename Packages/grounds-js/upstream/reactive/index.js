@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
 import {
-  Box2, Color, DataTexture, FloatType, Group, LinearFilter, Mesh, RedFormat, RepeatWrapping, RGIntegerFormat,
+  Box2, DataTexture, FloatType, Group, LinearFilter, Mesh, RedFormat, RepeatWrapping, RGIntegerFormat,
   ShaderMaterial, UniformsLib, UniformsUtils, UnsignedIntType, Vector2, Vector3
 } from 'three'
 import { makeCrust } from './crust.js'
@@ -10,12 +10,15 @@ import { createField } from './field.js'
 import { grainMap } from './grain.js'
 import { reactiveMesh } from './mesh.js'
 import { fragment, vertex } from './shaders.js'
+import { groundLighting } from '../lighting.js'
+import { checkSun } from '../validation.js'
 
 export { createDeformation } from './field.js'
 
-/** One displaced mesh around a world-space focus, including its far ground.
+/** One displaced mesh around a group-space focus, including its far ground.
  * Move and advance independently. A render never advances simulation time. */
 export function createReactiveGround(options = {}) {
+  if (options.sun) checkSun(options.sun)
   const field = createField(options, true)
   const { api, near, far, stride, radius, fadeStart, fadeEnd } = field
   const bed = new DataTexture(field.pixels, near.size, near.size, RGIntegerFormat, UnsignedIntType)
@@ -34,14 +37,15 @@ export function createReactiveGround(options = {}) {
     anchor: { value: new Vector2() }, focus: { value: new Vector2() },
     fadeRange: { value: new Vector2(fadeStart, fadeEnd) }, thickness: { value: api.depth },
     soil: { value: ['snow', 'mud', 'sand', 'wetSand'].indexOf(api.material) },
-    groundSun: { value: new Vector3(-0.65, 0.65, -0.38).normalize() },
-    sunlight: { value: new Color(1.13, 1.04, 0.91) }, skylight: { value: new Color(0.26, 0.39, 0.58) },
     debugView: { value: 0 }
   })
+  const group = new Group()
+  const light = groundLighting(group, uniforms, options.light, new Vector3(-.65, .65, -.38),
+    [1.13, 1.04, .91], [.26, .39, .58])
   const material = new ShaderMaterial({
-    uniforms, lights: true, fog: true, vertexShader: vertex, fragmentShader: fragment
+    uniforms, defines: light.defines, lights: true, fog: true, vertexShader: vertex, fragmentShader: fragment
   })
-  const group = new Group(), mesh = new Mesh(reactiveMesh(radius, stride, far.size / 2 - 2), material)
+  const mesh = new Mesh(reactiveMesh(radius, stride, far.size / 2 - 2), material)
   group.name = 'grounds-reactive'; mesh.name = 'grounds-' + api.material
   mesh.frustumCulled = false; mesh.receiveShadow = true; group.add(mesh)
 
@@ -69,15 +73,18 @@ export function createReactiveGround(options = {}) {
       apron.needsUpdate = true
     }
   }
+  const view = new Vector3()
   function update(camera) {
-    if (camera) api.move(camera.position.x, camera.position.z)
+    light.orient()
+    if (camera) {
+      if (camera.getWorldPosition) camera.getWorldPosition(view)
+      else view.copy(camera.position)
+      group.worldToLocal(view)
+      api.move(view.x, view.z)
+    }
     sync()
   }
-  function setSun(direction, direct, ambient) {
-    uniforms.groundSun.value.copy(direction).normalize()
-    if (direct !== undefined) uniforms.sunlight.value.set(direct)
-    if (ambient !== undefined) uniforms.skylight.value.set(ambient)
-  }
+  const { setSun } = light
   if (options.sun) setSun(options.sun)
   function releaseBuffers() {
     // Drop the renderer bindings while they still belong to this context.
@@ -86,8 +93,9 @@ export function createReactiveGround(options = {}) {
     resident = null; version = -1
     bed.dispose(); source.dispose(); apron.dispose(); grains.dispose(); trail.dispose()
   }
-  function beforeRender(renderer) {
+  function beforeRender(renderer, scene, camera) {
     if (disposed) return
+    light.prepare(renderer, scene, camera)
     const next = renderer?.domElement
     if (canvas !== next && next?.addEventListener) {
       canvas?.removeEventListener('webglcontextlost', releaseBuffers)

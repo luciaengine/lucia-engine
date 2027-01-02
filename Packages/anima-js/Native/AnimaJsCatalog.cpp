@@ -135,7 +135,38 @@ void ApplySpeciesPalette(const SpeciesInfo& s, ArchetypeProportions& p) noexcept
         return;
     }
 
+    if (s.Kind == AnimalKind::Cnidarian)
+    {
+        p.BaseColorR = 0.68f; p.BaseColorG = 0.74f; p.BaseColorB = 0.82f;
+        p.Roughness = 0.18f;
+        p.Metallic = 0.0f;
+        return;
+    }
+
+    if (s.Kind == AnimalKind::Crustacean)
+    {
+        p.BaseColorR = 0.30f; p.BaseColorG = 0.36f; p.BaseColorB = 0.24f;
+        p.Roughness = 0.40f;
+        p.Metallic = 0.08f;
+        return;
+    }
+
+    if (s.Kind == AnimalKind::Echinoderm)
+    {
+        p.BaseColorR = 0.68f; p.BaseColorG = 0.36f; p.BaseColorB = 0.22f;
+        p.Roughness = 0.65f;
+        p.Metallic = 0.0f;
+        return;
+    }
+
     // Mammals
+    if (key == "harbour-seal")
+    {
+        p.BaseColorR = 0.46f; p.BaseColorG = 0.48f; p.BaseColorB = 0.49f;
+        p.Roughness = 0.34f;
+        p.Metallic = 0.0f;
+        return;
+    }
     if (StrContains(key, "fox") || StrContains(key, "red-squirrel")) { p.BaseColorR = 0.64f; p.BaseColorG = 0.32f; p.BaseColorB = 0.18f; }
     else if (StrContains(key, "sheep") || StrContains(key, "lamb") || StrContains(key, "white-cat") || StrContains(key, "mountain-hare")) { p.BaseColorR = 0.80f; p.BaseColorG = 0.78f; p.BaseColorB = 0.73f; }
     else if (StrContains(key, "wolf") || StrContains(key, "grey-horse") || StrContains(key, "badger") || StrContains(key, "donkey")) { p.BaseColorR = 0.46f; p.BaseColorG = 0.45f; p.BaseColorB = 0.43f; }
@@ -161,6 +192,9 @@ const char* KindToString(AnimalKind kind) noexcept
         case AnimalKind::Reptile: return "Reptile";
         case AnimalKind::Mollusc: return "Mollusc";
         case AnimalKind::Fish: return "Fish";
+        case AnimalKind::Cnidarian: return "Cnidarian";
+        case AnimalKind::Crustacean: return "Crustacean";
+        case AnimalKind::Echinoderm: return "Echinoderm";
         default: return "Unknown";
     }
 }
@@ -218,6 +252,10 @@ const char* MotionToString(AnimalMotion motion) noexcept
         case AnimalMotion::Hoof: return "Hoof";
         case AnimalMotion::Prowl: return "Prowl";
         case AnimalMotion::Paddle: return "Paddle";
+        case AnimalMotion::Swim: return "Swim";
+        case AnimalMotion::Undulate: return "Undulate";
+        case AnimalMotion::Pulse: return "Pulse";
+        case AnimalMotion::Sidestep: return "Sidestep";
         default: return "Unknown";
     }
 }
@@ -262,6 +300,7 @@ const char* BiomeToString(AnimalBiome biome) noexcept
         case AnimalBiome::River: return "Riverbank";
         case AnimalBiome::Town: return "Town";
         case AnimalBiome::Alpine: return "Alpine Slopes";
+        case AnimalBiome::Sea: return "Coastal waters";
         default: return "Meadow";
     }
 }
@@ -380,7 +419,7 @@ ActivityCheckResult EvaluateSpeciesActivity(uint16_t speciesIndex, const BiomeQu
         return result;
     }
 
-    const bool isWaterBiome = (query.Biome == AnimalBiome::Pond || query.Biome == AnimalBiome::River);
+    const bool isWaterBiome = (query.Biome == AnimalBiome::Pond || query.Biome == AnimalBiome::River || query.Biome == AnimalBiome::Sea);
     const bool nearWater = query.AutoNearWater ? (query.NearWater || isWaterBiome) : query.NearWater;
     const bool rain = (query.Weather == AnimalWeather::Rain);
     const bool bright = (query.Weather == AnimalWeather::Sun);
@@ -396,6 +435,7 @@ ActivityCheckResult EvaluateSpeciesActivity(uint16_t speciesIndex, const BiomeQu
 
     const std::string_view key(sp.Key);
     const bool needsWater = (rule.Layer == HabitatLayer::Water) ||
+        (query.Biome == AnimalBiome::Sea) ||
         (rule.Layer == HabitatLayer::Shore && isWaterBiome) ||
         key == "dragonfly" || key == "damselfly" || key == "tree-frog" ||
         key == "marsh-frog" || key == "water-vole";
@@ -599,6 +639,54 @@ ArchetypeProportions GetArchetypeProportions(const SpeciesInfo& s) noexcept
         p.HeadRadius = len * 0.045f;
         p.TailLength = len * 0.40f;
         p.DefaultStrideHz = 1.15f;
+    }
+    else if (s.Kind == AnimalKind::Cnidarian)
+    {
+        constexpr float len = 0.16f;
+        p.BodyLength = len;
+        p.BodyWidth = len;
+        p.BodyHeight = len * 0.50f;
+        p.HeadRadius = len * 0.31f;
+        p.TailLength = len * 0.88f;
+        p.DefaultBeatHz = 0.65f;
+        p.DefaultStrideHz = 0.65f;
+    }
+    else if (s.Kind == AnimalKind::Crustacean)
+    {
+        constexpr float len = 0.065f;
+        p.BodyLength = len;
+        p.BodyWidth = len * 1.30f;
+        p.BodyHeight = len * 0.46f;
+        p.HeadRadius = len * 0.28f;
+        p.LegLength = len * 0.85f;
+        p.LegCount = 6u;
+        p.DefaultStrideHz = 2.8f;
+        p.HasShell = true;
+    }
+    else if (s.Kind == AnimalKind::Echinoderm)
+    {
+        constexpr float len = 0.12f;
+        p.BodyLength = len;
+        p.BodyWidth = len;
+        p.BodyHeight = len * 0.21f;
+        p.HeadRadius = len * 0.21f;
+        p.DefaultStrideHz = 0.35f;
+    }
+    else if (s.Motion == AnimalMotion::Swim)
+    {
+        constexpr float len = 1.45f;
+        p.BodyLength = len;
+        p.BodyWidth = len * 0.28f;
+        p.BodyHeight = len * 0.25f;
+        p.NeckLength = len * 0.16f;
+        p.HeadRadius = len * 0.12f;
+        p.TailLength = len * 0.28f;
+        p.WingSpan = len * 0.33f;
+        p.WingChord = len * 0.11f;
+        p.WingPairs = 1u;
+        p.DefaultBeatHz = 1.6f;
+        p.DefaultStrideHz = 1.2f;
+        p.HasFins = true;
     }
     else
     {

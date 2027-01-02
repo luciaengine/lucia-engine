@@ -81,6 +81,7 @@ export function hoarding(s, { from = 0, to, z = 0, height = 2.1, gate, ground = 
   measures({ board }, .001, 100000)
   const { r } = s
   for (const [a, b] of gate ? [[from, gate[0]], [gate[1], to]] : [[from, to]]) {
+    if (gate && b - a < 0.3) continue // a gate at the end of the fence leaves nothing to build there
     const n = Math.max(1, Math.round((b - a) / board)), w = (b - a) / n; for (let i = 0; i < n; i++) { const x = a + (i + 0.5) * w, y = ground(x, z) + r.range(0.01, 0.06), h = height + r.range(-0.07, 0.05), e = r.range(-0.003, 0.003); s.block('plank', new Vector3(x, y + h / 2, z + 0.013 + r.range(0, 0.008)), new Vector3(w / 2 - r.range(0.001, 0.004), 0, 0), new Vector3(e, h / 2, r.range(-0.004, 0.004)), new Vector3(0, 0, 0.013), { tint: r.range(0.68, 1.14) }) }
     const m = Math.max(1, Math.round((b - a) / 2.4)), X = i => Math.min(b - 0.06, Math.max(a + 0.06, a + i * (b - a) / m)), Y = i => ground(X(i), z)
     for (let i = 0; i <= m; i++) { s.box('timber', X(i), Y(i) + height / 2 - 0.2, z - 0.13, 0.11, height + 0.5, 0.11); if (i % 2 === 0) s.beam('timber', [X(i), Y(i) + height * 0.75, z - 0.17], [X(i), ground(X(i), z - 1.3) - 0.1, z - 1.3], 0.08) ; if (i < m) for (const q of [0.45, height - 0.4]) s.beam('timber', [X(i), Y(i) + q, z - 0.045], [X(i + 1), Y(i + 1) + q, z - 0.045], 0.05, 0.1) }

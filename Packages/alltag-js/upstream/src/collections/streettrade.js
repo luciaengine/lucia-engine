@@ -1,6 +1,7 @@
 import { Matrix4 } from 'three'
 import { signs } from '../geometry.js'
-import { TAU, mix, rnd, path, noise } from '../skin.js'
+import { TAU, mix, rnd, path, noise, softClamp } from '../skin.js'
+import { quads } from '../still.js'
 import { crafted, outdoor, beam, block, pole, cord, wisp, turned, wheel, sheet, tone, oak, pine, iron, linen, wobble } from '../craft.js'
 import { cansOf } from './streettrade-plans.js'
 
@@ -14,7 +15,7 @@ function folded(w,id,y,h,[x,z],color,key) {
     const k=1-.03*X**8,d=.004*wobble(w.seed,key,v,2),sag=.004*sin(v*Math.PI)*Y
     return [X*(x+.003*wobble(w.seed,key+9,u,2)),Math.max(0,y+h/2+Y*h/2*k+(Y>0?sag:0)),(z+d)*Z*k,v*2*x/.28,u*1.6,
       .94+.06*sin(v*31+key)-(c<-.2?.16*Math.max(0,sin(Y*layers*Math.PI)):0)]
-  },{seam:true})
+  },{seam:true,reverse:true})
   for (const e of signs) w.skin(id+'.side.'+e,'cloth',color,w.detail(32,22,14),w.detail(8,4,2),(u,v)=>{
     const a=u*TAU,c=cos(a),s=sin(a),Z=Math.sign(c)*abs(c)**q*v*.97,Y=Math.sign(s)*abs(s)**.75*v*.97
     return [e*(x+.003*wobble(w.seed,key+9,u,2)*v),Math.max(0,y+h/2+Y*h/2),z*Z,Z*z/.28,Y*h/.28,.80+.20*cos(Y*layers*Math.PI)]
@@ -70,7 +71,15 @@ const emitters={
       turned(w,'pole.shoe','steel',iron,[[.0345,-.20],[.0385,-.20],[.0385,-.03],[.030,0],[0,.004]],{at:[0,Y(m.bar)-.001,m.bar-.004],axis:'z',n:w.detail(16,10,7),wear:.5})
       link('pole.ring',[0,Y(m.bar-.08)-.012,m.bar-.08],.050,[0,0,1])
       w.sweep('pole.hook','steel',iron,[[0,.030,-.17],[0,.062,-.150],[0,.074,-.115],[0,.060,-.085]].map(([x,y,z])=>[x,Y(m.bar)+y,m.bar+z]),.008,{n:w.detail(7,5,3)})
-      if (w.lod!=='far') for (const s of signs) for (let i=0;i<7;i++) {const o=.052+.003*i,q=Y(m.bar-.08)-.050-i*.043;w.sweep('breast.chain.'+s+'.'+i,'steel',iron,path(w.detail(10,6,5),t=>{const a=t*TAU,c=.013*cos(a);return [s*o+(i%2?c:0),q+.027*sin(a),m.bar-.08+(i%2?0:c)]}),.0042,{closed:true,n:w.detail(5,3,3)})}
+      if (w.lod!=='far') for (const s of signs) for (let i=0;i<7;i++) {
+        const o=.052+.003*i,q=Y(m.bar-.08)-.050-i*.043
+        const link=path(w.detail(10,6,5),t=>{
+          const a=t*TAU,c=.013*cos(a)
+          return [s*o+(i%2?c:0),q+.027*sin(a),m.bar-.08+(i%2?0:c)]
+        })
+        w.sweep('breast.chain.'+s+'.'+i,'steel',iron,link,.0042,
+          {closed:true,n:w.detail(5,3,3),normal:i%2?[0,0,1]:[1,0,0]})
+      }
     }
     // Floor boards on two sills.
     w.rig='fixed'
@@ -103,7 +112,10 @@ const emitters={
       const d=k=>rnd(w.seed,61000+i*7+k),x=1.9*(((i*.6180340+.04*d(0))%1)-.5),z=1.92*((i+d(1))/n-.5),e=.03,p=face(x,z),a=face(x+e,z),q=face(x,z+e),A=a.map((v,k)=>v-p[k]),B=q.map((v,k)=>v-p[k])
       const N=[B[1]*A[2]-B[2]*A[1],B[2]*A[0]-B[0]*A[2],B[0]*A[1]-B[1]*A[0]],L=Math.hypot(...N)||1,l=mix(.2,.42,d(2))*w.detail(1,1,1.4)
       wisp(w,'wisp.'+i,p,N.map(v=>v/L),{color:tones[i%5],length:l,width:l*mix(.34,.56,d(3)),angle:(d(4)-.5)*2,lift:.03+.05*d(5),root:.04,shade:mix(.8,1.14,d(5)),key:i,
-        bound:v=>{const y=Math.max(F+.004,v[1]),m=mix(.50,.86,Math.min(1,(y-F)/.75));return [Math.max(-m,Math.min(m,v[0])),y,Math.max(-bl/2-.03,Math.min(bl/2+.03,v[2]))]}})
+        bound:([x,h,z])=>{
+          const y=Math.max(F+.004,h),m=mix(.50,.86,Math.min(1,(y-F)/.75)),end=bl/2+.03
+          return [softClamp(x,-m,m,y===F+.004||abs(z)>=end?0:.04*l),y,Math.max(-end,Math.min(end,z))]
+        }})
     }
     w.rig='fixed'
     b.bindings.set('load',mesh=>{
@@ -130,6 +142,10 @@ const emitters={
   rungLadder(w,b,m) {
     const L=m.length/2,W=m.width/2,z=x=>W-.03*(x+L)/m.length
     for (const s of signs) pole(w,'rail.'+s,[-L,.033,s*z(-L)],[L,.033,s*z(L)],[.034,.030],{color:tone(w,s+2,pine),key:s+3,bow:.0008,n:w.detail(14,9,6)})
+    if (!b.far) for (const s of signs) for (const j of signs) {
+      const x=j*(L-.055),r=j>0?.030:.034
+      cord(w,'binding.'+s+j,path(w.detail(66,36,16),t=>[x+.042*t*j,.033+r*cos(t*TAU*5),s*z(x)+r*sin(t*TAU*5)]),.004)
+    }
     for (let i=0;i<m.rungs;i++) {
       const x=(i-(m.rungs-1)/2)*m.pitch,k=z(x)+.040
       w.sweep('rung.'+i,'wood',tone(w,i+10,oak),path(w.detail(8,4,1),t=>[x,.034,mix(-k,k,t)]),t=>.0125+.004*sin(Math.PI*t),{n:w.detail(10,7,5),wear:.45})
@@ -142,26 +158,38 @@ const emitters={
     b.box('drawer','wood',[0,.026,.1002],[.20,.018,.002],{color:0x7a5535,radius:.0008})
     b.ball('drawer.knob','brass',[0,.026,.106],.006,{color:brass})
     for (const x of signs) for (const z of signs) turned(w,'foot.'+x+'.'+z,'brass',brass,[[0,0],[.013,0],[.016,.005],[.012,.012],[0,.012]],{at:[x*.19,0,z*.07],n:w.detail(16,10,7),dirt:.1})
-    turned(w,'column','brass',brass,[[.045,.041],[.045,.048],[.030,.056],[.016,.080],[.013,.11],[.017,.125],[.013,.14],[.0105,.36],[.016,.375],[.016,.385],[.0105,.40],[.0095,y-.035],[.015,y-.025],[.015,y-.018],[.008,y-.012],[.008,y+.02],[.012,y+.035],[.007,y+.052],[.0095,y+.062],[0,y+.074]],{n:w.detail(28,18,10),dirt:.1,wear:.35})
-    // Pointer scale behind the beam.
+    turned(w,'column','brass',brass,[[.045,.041],[.045,.048],[.030,.056],[.016,.080],[.013,.11],[.017,.125],[.013,.14],[.0105,.36],[.016,.375],[.016,.385],[.0105,.40],[.0095,y-.035],[.015,y-.025],[.015,y-.018],[.008,y-.012],[.008,y+.02],[.012,y+.035],[.007,y+.052],[.0095,y+.062],[0,y+.074]],{at:[0,0,-.030],n:w.detail(64,24,12),dirt:.1,wear:.35})
+    // Offset the standard behind the pointer and scale, clear of the moving beam.
     b.plate('scale','brass',[...path(b.detail(16,10,6),t=>{const a=mix(-.5,.5,t);return [.115*sin(a),-.115*cos(a)]}),...path(b.detail(16,10,6),t=>{const a=mix(.5,-.5,t);return [.095*sin(a),-.095*cos(a)]})],.002,{at:[0,y,-.012],color:0xcdb176})
-    b.rod('scale.stay','brass',[0,y-.105,-.012],[0,y-.105,.002],.0025,{color:brass})
+    b.rod('scale.stay','brass',[0,y-.105,-.030],[0,y-.105,-.012],.0025,{color:brass})
+    if (w.lod!=='far') {
+      // Engrave the fixed arc below the moving index, with a longer zero.
+      const marks=path(24,(_,i)=>{
+        const a=(i-12)*.038,width=i%3?.00052:.00094,inner=i===12?.096:i%3?.106:.101
+        const tick=(x,r)=>[r*sin(a)+x*cos(a),y-r*cos(a)+x*sin(a),-.01094]
+        return [tick(-width,.113),tick(width,.113),tick(width,inner),tick(-width,inner)]
+      })
+      quads(w,'scale.divisions','brass',0x342919,marks)
+    }
     w.rig='beam'
-    const arm=path(w.detail(24,14,8),t=>{const x=2*t-1;return [x*A,.012*(1-x*x),.004]})
-    w.sweep('beam','brass',brass,arm,t=>{const k=abs(2*t-1);return [mix(.013,.0045,k),.0035]},{n:w.detail(12,8,6),normal:[0,1,0],wear:.4,dirt:.05})
-    turned(w,'knife','steel',0x8a877c,[[0,-.012],[.006,-.012],[.006,.018],[0,.018]],{axis:'z',n:w.detail(14,9,6)})
-    beam(w,'pointer',[0,-.010,-.008],[0,-.100,-.008],[.004,.002],{side:[1,0,0],name:'steel',color:0x3a3733,cut:.0004,rough:0,taper:.35})
+    const arm=path(w.detail(36,14,8),t=>{const x=2*t-1;return [x*A,.012*(1-x*x),.004]})
+    w.sweep('beam','brass',brass,arm,t=>{const k=abs(2*t-1);return [mix(.013,.0045,k),.0035]},{n:w.detail(20,8,6),normal:[0,1,0],wear:.4,dirt:.05})
+    turned(w,'knife','steel',0x8a877c,[[0,-.041],[.006,-.041],[.006,.018],[0,.018]],{axis:'z',n:w.detail(32,12,6)})
+    beam(w,'pointer',[0,-.0045,-.008],[0,-.100,-.008],[.004,.002],{side:[1,0,0],name:'steel',color:0x3a3733,cut:.0004,rough:0,taper:.35})
     for (const s of signs) {
       const id=s<0?'left':'right'
       w.rig=id
       w.sweep('hook.'+s,'brass',brass,path(w.detail(18,12,8),t=>{const a=TAU*(.95*t+.25);return [.007*cos(a),-.003+.008*sin(a),.004]}),.0016,{n:w.detail(7,5,4)})
       const P=m.pan,py=-D
       for (let i=0;i<3;i++) {
-        const a=TAU*i/3+.5,n=w.detail(38,20,1),top=[0,-.012,.004],end=[P*.96*sin(a),py+.022,P*.96*cos(a)]
+        const a=TAU*i/3+.5,n=w.detail(38,20,1),top=[0,-.012,.004],x=P*.96*sin(a),z=P*.96*cos(a)
+        const end=[x,py+(w.lod==='far'?.022:.0284),z]
+        if (w.lod!=='far') b.ring('lug.'+s+'.'+i,'brass',[x,py+.0255,z],.003,.00084,
+          {rig:id,axis:[cos(a),0,-sin(a)],n:w.detail(18,9,6),sides:6,color:brass})
         const line=path(n*2,t=>top.map((v,k)=>mix(v,end[k],t)))
         w.sweep('chain.'+s+'.'+i,'brass',0x9c7b40,line,w.lod==='far'?.0011:(t,j)=>j%2?.0017:.0007,{n:w.detail(6,4,3),cap:false})
       }
-      turned(w,'pan.'+s,'brass',brass,[[0,py],[P*.45,py+.002],[P*.8,py+.010],[P,py+.024],[P+.003,py+.025],[P+.002,py+.027],[P-.002,py+.026],[P*.79,py+.012],[P*.44,py+.004],[0,py+.0025]],{crisp:false,n:w.detail(44,28,16),wear:.45,dirt:.05})
+      turned(w,'pan.'+s,'brass',brass,[[0,py],[P*.45,py+.002],[P*.8,py+.010],[P,py+.024],[P+.003,py+.025],[P+.002,py+.027],[P-.002,py+.026],[P*.79,py+.012],[P*.44,py+.004],[0,py+.0025]],{crisp:false,n:w.detail(80,28,16),wear:.45,dirt:.05})
     }
     w.rig='fixed'
   },
@@ -188,7 +216,7 @@ const emitters={
     for (const s of signs) w.skin('bolt.end.'+s,'cloth',0x8a4b3a,w.detail(28,18,12),w.detail(12,6,3),(u,v)=>{
       const a=u*TAU,q=r*v
       return [s*(X+.0004),y+r-.003+q*cos(a),s*q*sin(a)*-1,q*cos(a)/.28,q*sin(a)/.28,v<.12?.35:.72+.28*cos(v*42-a)]
-    },{seam:true,centre:true,reverse:true})
+    },{seam:true,centre:true})
     // Loose tail of the bolt and two ties.
     w.sweep('tail','cloth',0x8a4b3a,[[0,y+r+.02,r*.86],[0,y+.045,r+.012],[0,y+.012,r+.030],[0,y+.004,r+.075]],[X-.002,.0016],{n:w.detail(14,10,6),normal:[1,0,0]})
     for (const s of signs) cord(w,'tie.'+s,path(w.detail(36,20,12),t=>[s*.19,y+r-.003+(r+.0025)*cos(t*TAU),(r+.0025)*sin(t*TAU)]),.003,{color:c,closed:true,n:w.detail(6,5,3)})
@@ -271,7 +299,7 @@ const emitters={
       sheet(w,'valance.'+axis+s,linen,n*w.detail(8,4,2),w.detail(4,2,1),(u,v)=>{
         const q=mix(-L,L,u),drop=.075+.028*abs(sin(u*n*Math.PI)),o=D+.003+.006*sin(u*n*TAU)*v,y=y1+.030-drop*v
         return axis==='x'?[s*o,y,q]:[q,y,s*o]
-      },{size:[2*L,.1],light:(u,v)=>.92+.08*sin(u*n*TAU)*v})
+      },{size:[2*L,.1],reverse:(axis==='x')===(s<0),light:(u,v)=>.92+.08*sin(u*n*TAU)*v})
     }
     // Ice cans sunk in the box, their domed lids on top. The first lid slides aside.
     cansOf(m).forEach(([x,z],i)=>{

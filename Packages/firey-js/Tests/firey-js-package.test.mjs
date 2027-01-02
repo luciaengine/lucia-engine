@@ -15,6 +15,7 @@ import {
   sampleThermalStateColor,
   sceneCatalog,
   sceneGroups,
+  sortDescending,
   timbres,
   windHistory,
 } from '../web/core.mjs';
@@ -164,4 +165,31 @@ test('readFireWeather and createFireModule map signals cleanly', () => {
   mod.dispose();
   assert.equal(signals.get(keys.heat), 0);
   assert.equal(signals.get(keys.smoke), 0);
+
+  // Calm wind sends [0, 0] to module while readFireWeather omits zero wind.
+  assert.equal(readFireWeather({ windSpeed: 0, windDir: [1, 0, 0] }).wind, undefined);
+  const rows = [{ d: 1 }, { d: 4 }, { d: 2 }, { d: 4 }];
+  sortDescending(rows, 'd');
+  assert.deepEqual(rows.map((r) => r.d), [4, 4, 2, 1]);
+
+  // Baseline cooling is preserved when weather dampness rises and clears.
+  let cooling = 0.25;
+  const lavaEffect = {
+    state: { power: 1 },
+    profile: { kind: 'lava' },
+    capacity: 1,
+    get cooling() { return cooling; },
+    set(patch) { if (patch.cooling !== undefined) cooling = patch.cooling; },
+    update() { return lavaEffect.state; },
+    dispose() {},
+  };
+  const lavaMod = createFireModule({ effect: lavaEffect, id: 'lava1', kind: 'lava' });
+  const lavaSignals = new Map([['rainIntensity', 0.6]]);
+  lavaMod.init({ signals: lavaSignals });
+  lavaMod.update({ time: 0.1, signals: lavaSignals });
+  assert.equal(cooling, 0.6);
+  lavaSignals.set('rainIntensity', 0);
+  lavaMod.update({ time: 0.2, signals: lavaSignals });
+  assert.equal(cooling, 0.25);
+  lavaMod.dispose();
 });

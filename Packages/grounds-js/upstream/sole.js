@@ -1,7 +1,6 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Modified to share a barred boot impression between the soil and its detail map.
 // Distances in sole widths. The inner edge curves into the arch, the
 // outer edge stays nearly straight. A recessed shank joins the two pads.
 const clamp = (t) => Math.max(0, Math.min(1, t))

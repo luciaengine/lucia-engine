@@ -66,7 +66,7 @@ export function createMixedField(options={}){
   const pitch=spacing/density
   const valley=!custom&&biome==='palatinate',cut=!custom&&biome==='aftermath'
   const common={contacts:options.contacts,seed,quality,density,extent,heightAt,surfaceAt,windExposureAt,windDirection,
-    receiveShadow,castShadow,growth,season,wetness,drought,prefilter,maturity,distance,
+    receiveShadow,castShadow,translucency:options.translucency,growth,season,wetness,drought,prefilter,maturity,distance,
     heightVariation:.16*variation}
   const jitter=options.jitter??(cultivation?.sowing==='broadcast'||cultivation==='broadcast'?1:.63)
   const gap=Math.min(.052,Math.min(rowSpacing,pitch)*.52)
@@ -130,7 +130,8 @@ export function createMixedField(options={}){
   return {
     group,setHeight,dispose,pattern:primary.pattern,
     sample(x,z){
-      const data=primary.pattern?.sample(x,z)??{density:1,height:1}
+      // The pattern belongs to the first crop. The other strips of the valley are sown without it.
+      const data=(!valley||at(x,z)==='tobacco')&&primary.pattern?.sample(x,z)||{density:1,height:1}
       const inside=Math.max(Math.abs(x),Math.abs(z))<=extent
       return {...data,species:inside?at(x,z):null,cover:inside?data.density*cover(x,z):0}
     },

@@ -39,8 +39,10 @@ function volume(w,id,[t,h,d],key) {
 function bookRow(w,m) {
   const L=m.length/2,z=m.depth/2;let x=-L,i=0;const end=L-m.pile-.012
   while (x<end-.012) {
-    const R=n=>rnd(w.seed,i*13+n+50),t=Math.min(mix(.013,.044,R(1)**1.4),end-x),h=i===3?m.height:mix(.165,.228,R(2)),d=i===0?m.depth:mix(.115,.16,R(3)),lean=end-x-t<.05&&t<.03
-    if (lean) {const a=.16;placed(w,[x+.001+h*sin(a)*0,sin(a)*0,z-R(4)*.008],[0,0,a],()=>volume(w,'book.'+i,[t,h*.94,d],i+1));break}
+    const R=n=>rnd(w.seed,i*13+n+50),t=Math.min(mix(.013,.044,R(1)**1.4),end-x),h=i===3?m.height:mix(.165,.228,R(2)),d=i===0?m.depth:mix(.115,.16,R(3))
+    // A thin last volume leans on its neighbour if its tipped head still fits.
+    const a=.16,base=x+.001+h*.94*sin(a),lean=end-x-t<.05&&t<.03&&base+t*cos(a)<=end
+    if (lean) {placed(w,[base,0,z-R(4)*.008],[0,0,a],()=>volume(w,'book.'+i,[t,h*.94,d],i+1));break}
     placed(w,[x,0,z-(i?R(4)*.012:0)],[0,0,0],()=>volume(w,'book.'+i,[t-.0006,h,d],i+1));x+=t;i++
   }
   // The pile lies on its side with the spines to the front.
@@ -115,6 +117,98 @@ function magazineSteps(w,m) {
   }
 }
 
+// Six small colour prints. Work in a 100 by 100 picture area between
+// the paper margins. Each successive wash sits a few microns forward.
+function postcard(w,key,scene,map) {
+  const washes=new Map(),R=i=>rnd(w.seed,key*11+i)
+  const [sky,haze,land,ground,ink,accent]=[
+    [0x73b4c5,0xc3d7c8,0x487785,0x22638c,0x142946,0xb63124], // regatta
+    [0x437aa0,0x91aebe,0x586579,0x7d9952,0x183f38,0xc34c31], // high pass
+    [0xf8b76e,0xf28153,0x80505a,0x317581,0x21394a,0xae3029], // lighthouse
+    [0x89b4c7,0xf2d49a,0x41604e,0xe3aa45,0x483239,0xbd4328], // mill
+    [0xd9bf95,0xf3d296,0x77907a,0x488b9b,0x294457,0x9f4f32], // viaduct
+    [0x6da7bb,0xb9d3c7,0x486454,0x2a7081,0x2b3643,0xba432b]  // quay
+  ][scene]
+  const paper=0xffefcf,point=(x,y,k)=>map(.052+x*.00896,.123+y*.0083,k)
+  let k=0
+  function brush(color,ax,ay,bx,by,cx,cy,dx,dy) {
+    if (!washes.has(color)) washes.set(color,[])
+    k++
+    washes.get(color).push([point(ax,ay,k),point(bx,by,k),point(cx,cy,k),point(dx,dy,k)])
+  }
+  const rect=(col,x,y,X,Y)=>brush(col,x,y,X,y,X,Y,x,Y)
+  const peak=(col,x,y,h,r)=>brush(col,x-r,y,x+r,y,x+.5,y+h,x-.5,y+h)
+  const fir=(x,y,h)=>{
+    peak(ink,x,y,h,h*.23)
+    if (w.lod==='near') peak(ink,x,y+h*.32,h*.79,h*.193)
+  }
+  const evening=R(14)<.32
+  rect(evening?0xcc8f80:sky,0,0,100,100)
+  const sun=scene===2?23:(R(15)<.5?14:72)+R(1)*12
+  // An ellipse on the tall stock prints as a circle.
+  for (let i=0;i<6;i++) {
+    const l=PI*i/6,r=PI*(i+1)/6,x=10*sin(l),X=10*sin(r),y=81-7.5*cos(l),Y=81-7.5*cos(r)
+    brush(paper,sun-Math.max(.15,x),y,sun+Math.max(.15,x),y,sun+Math.max(.15,X),Y,sun-Math.max(.15,X),Y)
+  }
+  brush(evening?0xefbc81:haze,0,28,100,28,100,58,0,64)
+  brush(land,0,22,100,22,100,51+5*R(2),0,37)
+  rect(ground,0,0,100,32)
+  if (scene===0) {
+    const x=45+R(3)*10
+    rect(ink,x,16,x+1.6,81)
+    brush(paper,x-37,25,x-2,25,x-2,78,x-4,76)
+    brush(accent,x+3,23,x+33,27,x+5,68,x+3,71)
+    brush(ink,x-31,14,x+23,14,x+38,21,x-39,21)
+    brush(paper,x-25,8,x+13,9,x+19,11,x-18,11)
+  } else if (scene===1) {
+    const x=42+R(3)*12
+    peak(land,x,29,60,40)
+    brush(paper,x-15,67,x+15,67,x+.5,89,x-.5,89)
+    brush(haze,x-3,60,x+17,28,x+37,28,x,85)
+    brush(ground,0,0,100,0,100,24,0,42)
+    fir(16,12,48);fir(30,8,27);fir(86,5,50)
+    rect(paper,48,13,70,25);peak(accent,59,25,11,15);rect(ink,55,13,61,21)
+  } else if (scene===2) {
+    brush(ink,18,0,100,0,100,19,57,27)
+    brush(paper,50,21,76,21,70,70,56,70)
+    brush(accent,53,43,73,43,72,54,54,54)
+    rect(ink,51,70,75,73);rect(ink,55,73,71,82);rect(paper,59,73,67,81)
+    peak(accent,63,82,9,13);rect(ink,61,29,65,35)
+  } else if (scene===3) {
+    brush(accent,0,2,100,11,100,21,0,7)
+    brush(paper,29,21,67,21,59,62,37,62);peak(ink,48,62,11,17)
+    rect(ink,43,21,53,36)
+    for (let i=0;i<4;i++) {
+      const a=i*PI/2+.38+R(4)*.35,c=cos(a),s=sin(a)
+      const blade=(u,v)=>[48+u*c-v*s,60+.76*(u*s+v*c)]
+      brush(ink,...blade(0,0),...blade(46,0),...blade(46,8),...blade(11,2))
+    }
+  } else if (scene===4) {
+    rect(accent,0,19,100,51);rect(ink,0,51,100,55)
+    for (let i=0;i<3;i++) {
+      const x=18+32*i
+      rect(ground,x-12,18,x+12,32)
+      brush(land,x-12,32,x+12,32,x+11,40,x-11,40)
+      brush(land,x-11,40,x+11,40,x+6,45,x-6,45)
+    }
+    fir(8,21,31);fir(86,17,56)
+  } else {
+    for (let i=0;i<4;i++) {
+      const x=14+24*i,h=46+R(i+3)*17+(i===1?10:0)
+      rect(i===1?haze:paper,x-11,28,x+11,h)
+      peak(accent,x,h,i===1?18:10,12)
+      for (const j of [-7,2]) rect(ink,x+j,h-9,x+j+4,h-4)
+    }
+    rect(ink,0,24,100,28);rect(ink,35,12,37,44)
+    brush(accent,19,9,49,9,59,16,12,16)
+  }
+  if (w.lod==='near') for (let i=0;i<7;i++) {
+    const x=R(5+i)*79,y=2+R(12+i)*16
+    brush(i%3?paper:ink,x,y,x+16,y+.5,x+18,y+1,x+5,y+1.5)
+  }
+  for (const [color,list] of washes) quads(w,'card.'+key+'.'+color,'paper',color,list)
+}
+
 function postcardStand(w,m) {
   const black=0x23272a,h=m.half,b=m.bottom,t=m.top,r=.0042
   for (let i=0;i<3;i++) {const a=PI/2+i*TAU/3,at=(d,y)=>[d*cos(a),y,d*sin(a)];wire(w,'foot.'+i,'paint',black,[at(.018,.30),at(.05,.17),at(.13,.10),at(.21,.055),at(m.foot-.014,.012)],.009,{n:w.detail(9,6,4)});w.sweep('toe.'+i,'paint',black,[at(m.foot-.014,0),at(m.foot-.014,.010)],.016,{n:w.detail(12,8,5)});wire(w,'scroll.'+i,'paint',black,[at(.02,.24),at(.075,.235),at(.095,.19),at(.07,.165),at(.055,.185)],.005,{n:w.detail(7,5,3)})}
@@ -128,10 +222,13 @@ function postcardStand(w,m) {
     const boxes=[],holders=[]
     for (let q=0;q<m.rows;q++) {const y=b+q*p+.010;holders.push([-h+.002,y+.018,h+.0035,h-.002,y+.022,h+.0065],[-h+.002,y-.002,h-.012,h-.002,y,h+.0065])
       for (let c=0;c<m.columns;c++) {
-        const key=f*100+q*10+c+300,x=(c-1)*.106,wide=rnd(w.seed,key)>.62,low=y+.0005,map=(u,v,k=0)=>[x+(u-.5)*W,low+v*H,h+.002-v*.011+k*.0003]
-        boxes.push([map(0,0),map(1,0),map(1,1),map(0,1)],[map(1,0,-3),map(0,0,-3),map(0,1,-3),map(1,1,-3)]);if (w.lod==='far') continue
-        // Landscape cards stand on their short side, as they do in such racks.
-        quadsPicture(w,'card.'+key,(u,v,k)=>wide?map(.04+(1-v)*.92,.03+u*.94,k+1):map(.05+u*.90,.16+v*.80,k+1),key)
+        const key=f*100+q*10+c+300,x=(c-1)*.106
+        const map=(u,v,k=0)=>[x+(u-.5)*W,y+v*H,h+.002-v*.011+k*.000012]
+        const face=k=>[map(0,0,k),map(1,0,k),map(1,1,k),map(0,1,k)],front=face(0),back=face(-55)
+        boxes.push(front,[...back].reverse())
+        for (let i=0;i<4;i++) {const j=(i+1)%4;boxes.push([back[i],back[j],front[j],front[i]])}
+        // A complete set in each pair of rows, staggered as the rack turns.
+        if (w.lod!=='far') postcard(w,key,(c+3*q+2*Math.floor(q/2)+5*f)%6,map)
       }}
     quads(w,'cards.'+f,'paper',0xe8dfc8,boxes);bricks(w,'holders.'+f,'paint',black,holders)
   })

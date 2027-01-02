@@ -1,5 +1,10 @@
+import {growMatureTree} from './mature.js'
 import { willow } from './willow.js'
-// Trees with real branches and leaf blades. CPU only: no renderer, shader or DOM. Metres, y up, stem base at the origin.
+import {treeOptics} from './leaf-optics.js'
+import {leafVariant} from './transmission.js'
+import {applyLeafTransmissionNode} from './transmission-node.js'
+import {unit} from './seed.js'
+// Trees with real branches and leaf blades. Metres, y up, stem base at the origin.
 import * as THREE from 'three'
 import { build, closeBlade, limbs, skeleton, stream } from './branching.js'
 
@@ -24,7 +29,12 @@ export const treeForms = {
 function foliage(nodes, f, r, { density = 1, blossom = 0, blossomColour = 0xf4efe6, close = false } = {}) {
   const pos = [], nor = [], uv = [], col = [], centre = new THREE.Vector3(0, f.centre - f.crown[1] * 0.25, 0), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), out = new THREE.Vector3(), white = new THREE.Color(blossomColour), eye = white.clone().multiplyScalar(0.55)
   const greens = f.green.map(g => new THREE.Color(g)), [L, W] = f.leaf
-  const push = (o, x, y, z, c, n) => { pos.push(o.x + X.x * x + Y.x * y + Z.x * z, o.y + X.y * x + Y.y * y + Z.y * z, o.z + X.z * x + Y.z * y + Z.z * z); nor.push(n.x, n.y, n.z); uv.push(x, close ? -1 : y); col.push(c.r, c.g, c.b) }
+  const push = (o, x, y, z, c, n) => { pos.push(o.x + X.x * x + Y.x * y + Z.x * z, o.y + X.y * x + Y.y * y + Z.y * z, o.z + X.z * x + Y.z * y + Z.z * z); nor.push(n.x, n.y, n.z);
+    // Use the negative UV row reserved for non-blades.
+    if(c===white||c===eye)uv.push(-1,-1)
+    else if(c===stem)uv.push(-2,-1)
+    else uv.push(x,close?-1:y)
+    col.push(c.r, c.g, c.b) }
   const m = new THREE.Vector3(), stem = new THREE.Color(), base = new THREE.Vector3()
   let id = 0
   for (const n of nodes) {
@@ -101,7 +111,7 @@ function hangFruit(leaves, nodes, f, seed, amount, colour, detail) {
         n.set(Math.cos(a) * w, y, Math.sin(a) * w); v.set(o.x + n.x * size + lean * y * half, o.y + y * half - (y > 0.95 ? size * 0.12 : 0), o.z + n.z * size); n.normalize()
         // One cheek is riper, the hollow round the stalk stays dark.
         c.copy(tone).multiplyScalar((0.86 + 0.2 * Math.cos(a - cheek) * w) * (y > 0.95 ? 0.45 : 1))
-        arrays.position.push(v.x, v.y, v.z); arrays.normal.push(n.x, n.y, n.z); arrays.uv.push(i / around, detail === 'close' ? -1 : j / rows); arrays.color.push(c.r, c.g, c.b)
+        arrays.position.push(v.x, v.y, v.z); arrays.normal.push(n.x, n.y, n.z); arrays.uv.push(-2,-1); arrays.color.push(c.r, c.g, c.b)
       }
       for (let j = 0; j < rows; j++) for (let i = 0; i < around; i++) {
         if (j < rows - 1) { at(i, j); at(i + 1, j + 1); at(i, j + 1) }
@@ -154,46 +164,66 @@ function lump(f, r) {
 
 /**
  * Grows one tree towards points spread through its crown. Returns `{ wood, leaves, nodes }`, two geometries with vertex colours.
+ * `detail: 'mature'` returns a live broadleaf prototype for `createMatureGrove` or offline export.
  * `detail` is `full`, `close` for the last metres before the viewer (true leaf outlines on stalks, bent limbs; see `weedsjs/close` for
  * its materials), `low` beyond about 60 m or `far` for whole landscapes: under 700 triangles with the same outline, without blossom or fruit.
  * `horizon` is a closed lump of 86 triangles for woods beyond about 800 m.
  * `fruit` from 0 to 1 is the share of twigs that bear, on forms that have a `fruit` entry.
- * `form` is a key of `treeForms` or an object with the same fields, `options.form` changes single fields.
+ * `form` is a key of `treeForms` or an object with the same fields, `options.form` changes single fields. Changed values hold as given at the
+ * level of detail asked for. A willow bears no fruit.
  */
-export function growTree(form = 'apple', { seed = 1, density = 1, blossom = 0, blossomColour, fruit = 0, fruitColour, season, form: changes, detail = 'full' } = {}) {
+export function growTree(form, options = {}) {
+  if (options.detail === 'mature') return growMatureTree(form, options)
+  if (form === undefined) form = 'apple'
+  const { seed = 1, density = 1, blossom = 0, blossomColour, fruit = 0, fruitColour, season, form: changes, detail = 'full' } = options
   if (typeof form === 'string' && !Object.hasOwn(treeForms, form)) throw new RangeError('Unknown tree form: ' + form)
   for (const [k, v] of Object.entries({ density, blossom, fruit })) if (!(v >= 0) || !Number.isFinite(v)) throw new RangeError(k + ' must be zero or more')
-  const f = { ...(typeof form === 'string' ? treeForms[form] : form) }
+  const base = typeof form === 'string' ? treeForms[form] : form, f = { ...base }
   // Fewer twigs with sprays of simple leaves keep the same outline and shade. `spray` is the number of leaves in place of one.
   if (!['close', 'full', 'mid', 'low', 'far', 'horizon'].includes(detail)) throw new RangeError('Unknown tree detail: ' + detail)
-  if (form === 'willow' && detail !== 'horizon') return willow({ ...f, ...changes, seed, density, detail, season })
+  if (form === 'willow' && detail !== 'horizon') {
+    if (fruit) throw new RangeError('This tree form bears no fruit')
+    return willow({ ...f, ...changes, seed, density, detail, season })
+  }
   const close = detail === 'close'
   if (detail === 'mid') Object.assign(f, { points: Math.round(f.points * 0.6), step: f.step * 1.3, reach: f.reach * 1.25, kill: f.kill * 1.25, tip: f.tip * 1.5, clusters: Math.round(f.clusters * 0.62), leaf: f.leaf.map(v => v * 1.8), ...(f.lobes ? { lobes: 3 } : { spray: 4 }) })
   else if (detail !== 'full' && !close) Object.assign(f, { points: Math.round(f.points * 0.3), step: f.step * 1.8, reach: f.reach * 1.6, kill: f.kill * 1.7, tip: f.tip * 2.2, clusters: Math.round(f.clusters * 0.45), leaf: f.leaf.map(v => v * 3), lobes: 0, spray: f.lobes ? 6 : 4 })
   Object.assign(f, changes)
+  if (base?.fruit && changes?.fruit) f.fruit = { ...base.fruit, ...changes.fruit }
   if (f.spray && !(Number.isInteger(f.spray) && f.spray > 0)) throw new RangeError('spray must be a whole number above zero')
   if (f.lobes && !(Number.isInteger(f.lobes) && f.lobes > 1)) throw new RangeError('lobes must be a whole number above one')
   if (fruit && !f.fruit) throw new RangeError('This tree form bears no fruit')
   const r = stream(seed * 7919 + 13)
-  if (detail === 'horizon') return lump(f, r)
+  const species=typeof form==='string'?form:'broad'
+  if (detail === 'horizon') return treeOptics(lump(f, r),species,false,season)
   const nodes = skeleton(f, r)
-  if (detail === 'far') return { ...distant(nodes, f, r, density), nodes: nodes.length }
+  if (detail === 'far') return treeOptics({ ...distant(nodes, f, r, density), nodes: nodes.length },species,false,season)
   const leaves = foliage(nodes, f, r, { density, blossom, blossomColour, close })
-  return { wood: limbs(nodes, f, close), leaves: fruit ? hangFruit(leaves, nodes, f, seed, fruit, fruitColour, detail) : leaves, nodes: nodes.length }
+  return treeOptics({ wood: limbs(nodes, f, close), leaves: fruit ? hangFruit(leaves, nodes, f, seed, fruit, fruitColour, detail) : leaves, nodes: nodes.length },species,blossom||fruit||close,season)
 }
 
 /**
  * Instances a few grown trees at many places `{ at: [x, y, z], turn, scale, tall, tone, tree }`. `tree` is the index of the
  * prototype, `tall` stretches the height, `tone` brightens or darkens. Two draws per prototype.
  */
-export function plantTrees(prototypes, places, { wood, leaves }) {
+export function plantTrees(prototypes, places, { wood, leaves, translucency=1 }) {
+  unit(translucency,'translucency')
   if (places.some(p => !prototypes[p.tree ?? 0])) throw new RangeError('A place names a tree that does not exist')
   const group = new THREE.Group()
   prototypes.forEach((t, i) => {
     const mine = places.filter(p => (p.tree ?? 0) === i)
     if (!mine.length) return
-    for (const [g, m] of [[t.wood, wood], [t.leaves, leaves]]) {
+    const {species,tissue,season}=t.leaves.userData
+    const options={species,tissue,season,translucency}
+    const blades=leaves?.isNodeMaterial&&leaves.lights&&!leaves.leafTransmissionNode&&translucency
+      ?applyLeafTransmissionNode(leaves.clone(),options):leafVariant(leaves,options)
+    // Keep host colour updates live while the lighting hooks stay local.
+    // A seasonal tint is often shared by the entire planting.
+    if(blades!==leaves&&leaves.color)blades.color=leaves.color
+    if(blades!==leaves&&leaves.emissive)blades.emissive=leaves.emissive
+    for (const [g, m] of [[t.wood, wood], [t.leaves, blades]]) {
       const mesh = new THREE.InstancedMesh(g, m, mine.length), o = new THREE.Object3D()
+      if(g===t.leaves&&m!==leaves)mesh.addEventListener('dispose',()=>m.dispose())
       mine.forEach((p, j) => {
         o.position.set(...p.at); o.rotation.set(0, p.turn ?? 0, 0); const k = p.scale ?? 1; o.scale.set(k, k * (p.tall ?? 1), k); o.updateMatrix()
         mesh.setMatrixAt(j, o.matrix)
@@ -221,9 +251,10 @@ export function growPollard({ season, seed = 1, height = 4.6, trunk = 1.8, girth
 
 /** Pine or spruce for whole woods: straight stem and whorls of drooping boughs, a few hundred triangles. Returns `{ wood, leaves }`. */
 export function growConifer({ seed = 1, height = 18, spread = 2.5, whorls = 15, arms = 8, green = [0x2f4327, 0x3a5030, 0x283a24] } = {}) {
+  if (!(Number.isInteger(whorls) && whorls >= 0)) throw new RangeError('whorls must be a whole number, zero or more')
   const r = stream(seed), pos = [], col = [], c = new THREE.Color(), tones = green.map(g => new THREE.Color(g))
   for (let w = 0; w < whorls; w++) {
-    const t = w / (whorls - 1), y = height * (0.2 + 0.78 * t), reach = spread * (1 - t) ** 0.8 * r.range(0.8, 1.15) + 0.25, turn = r() * 6.28
+    const t = whorls > 1 ? w / (whorls - 1) : 0, y = height * (0.2 + 0.78 * t), reach = spread * (1 - t) ** 0.8 * r.range(0.8, 1.15) + 0.25, turn = r() * 6.28
     for (let i = 0; i < arms; i++) {
       const a = turn + i / arms * 6.28 + r.range(-0.25, 0.25), l = reach * r.range(0.75, 1.15), half = l * 0.34, drop = l * r.range(0.25, 0.5), cos = Math.cos(a), sin = Math.sin(a), P = (d, s, h) => [cos * d - sin * s, y + h, sin * d + cos * s]
       c.copy(r.pick(tones)).multiplyScalar(r.range(0.75, 1.2))
@@ -241,7 +272,7 @@ export function growConifer({ seed = 1, height = 18, spread = 2.5, whorls = 15, 
   leaves.normalizeNormals()
   const wood = new THREE.CylinderGeometry(0.03, height * 0.012, height * 0.9, 7, 1, true).translate(0, height * 0.45, 0), bark = new THREE.Color(0x57453a), m = wood.attributes.position.count
   wood.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: m }, () => bark.toArray()).flat(), 3))
-  return { wood, leaves }
+  return treeOptics({wood,leaves},'conifer')
 }
 
 /**
@@ -294,5 +325,7 @@ export function growCypress({ seed = 1, height = 14, spread = 1.15, foot = 0.5, 
   const long = Math.min(height * 0.6, foot + 2), stem = spread * 0.16
   const wood = new THREE.CylinderGeometry(stem * 0.7, stem, long + 0.1, low ? 6 : 10, 1, true).translate(0, long / 2 - 0.1, 0), bark = new THREE.Color(0x5b4b3e)
   wood.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: wood.attributes.position.count }, () => bark.toArray()).flat(), 3))
-  return { wood, leaves }
+  return treeOptics({wood,leaves},'cypress')
 }
+export {matureForms} from './mature.js'
+export {growMatureTree}

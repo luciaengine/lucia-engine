@@ -1,6 +1,7 @@
 // Optional entry. The core library and its WebGL shader never import TSL.
 import { TSL, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, Vector2, Vector4 } from 'three/webgpu'
 import { installWetness } from './wetness.js'
+export { createRoomMaterial } from '../rooms/material.js'
 
 const { uniform, texture, positionWorld, mix, smoothstep, materialColor, materialRoughness, vec4 }=TSL
 function nodeMaterial(source,u,listeners,toLocal) {

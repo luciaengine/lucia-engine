@@ -36,7 +36,8 @@ export function findValleys(source, { upward = .25, area = 1.5, touch = .04, sho
     const a = span(A.p, da), b = span(B.p, db); if (!a || !b) continue
     const from = Math.max(a[0], b[0]), to = Math.min(a[1], b[1]); if (to - from < .02) continue
     // The triangles of one pair of slopes share a line
-    const key = [A, B].map(({ n, c }) => [n.x, n.y, n.z].map(v => Math.round(v * 100)).join() + ',' + Math.round(c * 10)).join('|')
+    const [ka, kb] = [A, B].map(({ n, c }) => [n.x, n.y, n.z].map(v => Math.round(v * 100)).join() + ',' + Math.round(c * 10)), key = ka + '|' + kb, turned = lines.get(kb + '|' + ka)
+    if (turned) { turned.spans.push([-to, -from]); continue } // the same line met from the other slope, where t runs backwards
     if (!lines.has(key)) lines.set(key, { A, B, t, spans: [] })
     lines.get(key).spans.push([from, to])
   }

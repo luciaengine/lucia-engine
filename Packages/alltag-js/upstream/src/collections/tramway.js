@@ -83,7 +83,7 @@ export function emit(b,plan) {
     w.sweep('apron.foot.'+e,'steel',black,path(N,u=>at(u,F-.10,.012)),[.05,.016],{n:6,normal:[0,1,0]})
     if (w.lod!=='far') w.sweep('apron.line.'+e,'lacquer',0xc9a55a,path(N,u=>at(u,1.46,.002)),[.005,.003],{n:4,normal:[0,1,0],wear:0})
     const rim=path(N,u=>at(u,F)),floor=[[.93,F,e*C],...rim,[-.93,F,e*C],[.93,F,e*C]],nf=floor.length-1
-    for (const [id,y,up] of [['deck',F,true],['deck.under',F-.05,false]]) w.skin(id+'.'+e,'wood',tone(w,21,oak),nf,1,(u,v,i)=>{const q=floor[i];return [q[0]*v,y,mix(e*(C+.5),q[2],v),q[0]*v/.28,q[2]*v/.28,1]},{centre:true,reverse:(e>0)===up})
+    for (const [id,y,up] of [['deck',F,true],['deck.under',F-.05,false]]) w.skin(id+'.'+e,'wood',tone(w,21,oak),nf,1,(u,v,i)=>{const q=floor[i];return [q[0]*v,y,mix(e*(C+.5),q[2],v),q[0]*v/.28,q[2]*v/.28,1]},{centre:true,reverse:(e>0)!==up})
     // Four posts carry the canopy.
     for (const u of [.13,.36,.64,.87]) {const q=at(u,m.apron,-.03);bar('pillar.'+e+'.'+u,[q,[q[0],T+.06,q[2]]],.021,black,'steel')}
     for (const s of signs) {
@@ -119,15 +119,15 @@ export function emit(b,plan) {
   // Curved lower roof that runs out over the platforms, clerestory with small lights and sloping ends.
   const hw=z=>{const q=max(0,abs(z)-3.0)/1.15;return 1.13*sqrt(max(0,1-q**3.2))*.999+.02},nz=w.detail(48,30,18),nx=w.detail(18,12,8)
   const zs=path(nz,t=>4.15*sin((t-.5)*PI)),sky=(x,z)=>T+.03+.25*(1-(x/1.15)**2)*(1-.55*limit((abs(z)-3.0)/1.15)**2)
-  for (const [id,color,d,flip] of [['roof',0xb9b3a0,0,false],['ceiling',cream,-.03,true]]) w.skin(id,id==='roof'?'cloth':'lacquer',color,nx,nz,(u,v,i,j)=>{const z=zs[j],x=mix(-1,1,u)*hw(z);return [x,sky(x,z)+d,z,x/.28,z/.28,1]},{reverse:flip,wear:.05,dirt:.08})
+  for (const [id,color,d,flip] of [['roof',0xb9b3a0,0,false],['ceiling',cream,-.03,true]]) w.skin(id,id==='roof'?'cloth':'lacquer',color,nx,nz,(u,v,i,j)=>{const z=zs[j],x=mix(-1,1,u)*hw(z);return [x,sky(x,z)+d,z,x/.28,z/.28,1]},{reverse:!flip,wear:.05,dirt:.08})
   w.sweep('gutter','lacquer',cream,[...zs.map(z=>[hw(z),sky(hw(z),z)-.015,z]),...[...zs].reverse().map(z=>[-hw(z),sky(hw(z),z)-.015,z]),[hw(zs[0]),sky(hw(zs[0]),zs[0])-.015,zs[0]]],[.024,.012],{n:w.detail(8,6,4),normal:[0,1,0],wear:.05})
   const c0=.56,L=2.95,y0=T+.225,y1=T+.44
   for (const s of signs) {
     put('clerestory.'+s,'lacquer',paint,s*(c0-.01),y0,-L,s*(c0+.01),y1,L); const k=11
     for (let i=0;i<k;i++) {const z=(i-(k-1)/2)*.52;put('light.'+s+'.'+i,'lacquer',0x75868a,s*(c0+.010),y0+.06,z-.20,s*(c0+.016),y1-.035,z+.20,0)}
   }
-  for (const e of signs) w.skin('clerestory.end.'+e,'lacquer',paint,8,1,(u,v)=>{const x=mix(-c0,c0,u);return [x,mix(y0-.005,y1,v),e*(mix(L+.42,L,v)-(x/c0)**2*.10),x/.28,v,1]},{reverse:e>0})
-  w.skin('clerestory.roof','cloth',0xaaa592,w.detail(12,8,6),w.detail(14,8,6),(u,v)=>{const x=mix(-1,1,u),z=mix(-1,1,v),r=limit((abs(z)-.86)/.14);return [x*.66*(1-.25*r*r),y1+.005+.10*(1-x*x)*(1-.4*r)-.055*r,z*(L+.30),x*2,z*10,1]},{wear:.05,dirt:.08})
+  for (const e of signs) w.skin('clerestory.end.'+e,'lacquer',paint,8,1,(u,v)=>{const x=mix(-c0,c0,u);return [x,mix(y0-.005,y1,v),e*(mix(L+.42,L,v)-(x/c0)**2*.10),x/.28,v,1]},{reverse:e<0})
+  w.skin('clerestory.roof','cloth',0xaaa592,w.detail(12,8,6),w.detail(14,8,6),(u,v)=>{const x=mix(-1,1,u),z=mix(-1,1,v),r=limit((abs(z)-.86)/.14);return [x*.66*(1-.25*r*r),y1+.005+.10*(1-x*x)*(1-.4*r)-.055*r,z*(L+.30),x*2,z*10,1]},{reverse:true,wear:.05,dirt:.08})
   w.skin('clerestory.under','lacquer',cream,2,1,(u,v)=>[mix(-.64,.64,u),y1+.002,mix(-2.72,2.72,v),u*4,v*20,1],{reverse:true})
   for (const x of [-.24,.24]) beam(w,'walkway.'+x,[x,m.roof-.022,-1.9],[x,m.roof-.022,1.9],[.16,.022],{side:[1,0,0],color:tone(w,80,oak),key:80})
   if (w.lod!=='far') for (const z of [-1.5,0,1.5]) turned(w,'saloon.lamp.'+z,'lacquer',0xf6f1dc,[[0,T+.03],[.05,T+.05],[.07,T+.10],[.05,T+.16],[.03,T+.18],[.03,T+.20]],{at:[0,0,z],n:w.detail(16,10,6),crisp:false,wear:0,dirt:0})

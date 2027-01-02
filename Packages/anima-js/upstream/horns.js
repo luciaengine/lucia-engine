@@ -1,4 +1,5 @@
 import {BufferAttribute,BufferGeometry,CatmullRomCurve3,Color,Vector3} from 'three'
+import {carryCoatMaps} from './coat-maps.js'
 
 // Horns of any length for cattle, grown at load time. They join the coat
 // geometry and follow the horn joint: no extra draws, no work per frame.
@@ -57,7 +58,7 @@ function crown(lod,o) {
   const old=geo.index?.count??count,faces=new (mass>65535?Uint32Array:Uint16Array)(old+extra.index.length)
   for(let i=0;i<old;i++) faces[i]=geo.index?geo.index.getX(i):i
   extra.index.forEach((k,i)=>{faces[old+i]=k+count})
-  out.setIndex(new BufferAttribute(faces,1));out.computeBoundingSphere()
+  out.setIndex(new BufferAttribute(faces,1));carryCoatMaps(out,geo,mass,.68);out.computeBoundingSphere()
   const s=out.boundingSphere
   return {...lod,parts:[{...part,geo:out,triangles:faces.length/3},...lod.parts.slice(1)],radius:max(lod.radius,s.center.length()+s.radius)}
 }
@@ -67,7 +68,7 @@ export function addHorns(model,{shape='lyre',length=.6,radius=.032,colour=0xd9cd
   if(!model?.parts||!hornKeys.includes(model.key)) throw new TypeError('Expected polled cattle')
   if(typeof shape==='string'?!Object.hasOwn(hornShapes,shape):!(shape?.length>1&&shape.every(q=>q.length===3&&q.every(Number.isFinite)))) throw new RangeError('Unknown horns: '+shape)
   for(const [name,x] of [['length',length],['radius',radius]]) if(!(x>0&&x<2)) throw new RangeError('Expected metres for '+name)
-  if(!model.parts[0].geo.attributes.color) throw new TypeError('Textured models cannot wear horns yet')
+  if(model.parts[0].geo.attributes.uv||!model.parts[0].geo.attributes.color) throw new TypeError('Textured models cannot wear horns yet')
   const o={shape,length,radius,colour,tip},out=crown(model,o)
   if(model.distant) out.distant=crown(model.distant,o)
   if(model.close) out.close=crown(model.close,o)

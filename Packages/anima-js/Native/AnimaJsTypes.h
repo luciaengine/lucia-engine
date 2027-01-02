@@ -18,6 +18,9 @@ enum class AnimalKind : uint8_t
     Reptile,
     Mollusc,
     Fish,
+    Cnidarian,
+    Crustacean,
+    Echinoderm,
     Count
 };
 
@@ -76,6 +79,8 @@ enum class AnimalPack : uint8_t
     Rabbitry,
     FarmSmall,
     HeritageDogs,
+    Marine,
+    Coast,
     Count
 };
 
@@ -130,6 +135,10 @@ enum class AnimalMotion : uint8_t
     Hoof,
     Prowl,
     Paddle,
+    Swim,
+    Undulate,
+    Pulse,
+    Sidestep,
     Count
 };
 
@@ -165,6 +174,7 @@ enum class AnimalBiome : uint8_t
     River,
     Town,
     Alpine,
+    Sea,
     Count
 };
 

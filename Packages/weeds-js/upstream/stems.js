@@ -52,8 +52,8 @@ function plume(b,base,d,scale,stem,seed,pale,helpers,rng){
 function reeds(b,rng,h,variant){
   const {direction,step,vec,paint,grain,leaf}=h
   const stem=paint(0x809342,0xb38b4d,.4)
-  const blade=paint(variant?0x47804e:0x609343,0xc69c49,.91,leaf)
-  const back=paint(0x397649,0x998549,.81,leaf)
+  const blade=paint(variant?0x56803c:0x609343,0xc69c49,.91,leaf)
+  const back=paint(0x44702f,0x998549,.81,leaf)
   const root=vec(0,-.013,0),d=direction(.22+rng())
   const lean=variant===1?.193:.099
   const knee=step(root,d,.18*lean,.83)
@@ -77,7 +77,7 @@ function reeds(b,rng,h,variant){
 function cattail(b,rng,h){
   const {direction,step,vec,paint,grain,leaf}=h
   const stem=paint(0x739449,0xb1944d,.49)
-  const blade=paint(0x35764b,0xb89344,.88,leaf)
+  const blade=paint(0x4a7636,0xb89344,.88,leaf)
   const base=vec(0,-.016,0),d=direction(.61)
   const at=t=>step(base,d,.11*t,1.6*t)
   b.stalk([base,at(1),at(1.217)],[.013,.008,.003],stem,0,4)

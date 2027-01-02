@@ -1,4 +1,5 @@
 import type { Group, Material, Matrix4, MeshStandardMaterial, MeshStandardMaterialParameters, Texture, Vector3 } from 'three'
+import type { RoomMaterial, RoomOpening } from '../terrain/webgpu.js'
 
 /** [s, y] on a front, metres. */
 export type FrontPoint = readonly [number, number]
@@ -31,6 +32,7 @@ export function grow(outline: readonly FrontPoint[], c: number): [number, number
 /** Worked arris: the radius of a rounded one, or a profile as [inset, depth below the front], from the face to the side. */
 export type Arris = number | readonly (readonly [number, number])[]
 export class FacadeMesh {
+  constructor(options?: { rooms?: RoomMaterial })
   readonly triangles: number
   polygon(points: readonly Vector3[], zone: Zone, holes?: readonly (readonly Vector3[])[]): this
   face(frame: Frame, outline: readonly FrontPoint[], zone: Zone, options?: { d?: number; holes?: readonly (readonly FrontPoint[])[]; reveal?: number; revealZone?: Zone }): this
@@ -52,7 +54,7 @@ export class FacadeMesh {
 }
 
 export type GothicHead = 'pointed' | 'ogee' | 'trefoil'
-export interface Opening { s: number; y: number; w: number; h: number; head?: 'flat' | 'round' | 'segment' | GothicHead; rise?: number; n?: number }
+export interface Opening extends RoomOpening { s: number; y: number; w: number; h: number; head?: 'flat' | 'round' | 'segment' | GothicHead; rise?: number; n?: number }
 interface Placed { d?: number; zone?: Zone }
 type Profile = [number, number][]
 
@@ -91,7 +93,7 @@ export function column(mesh: FacadeMesh, position: Vector3, options?: { height?:
 export function cartouche(mesh: FacadeMesh, frame: Frame, cx: number, cy: number, w: number, h: number, options?: Placed & { depth?: number; field?: Zone; crest?: boolean; oval?: number }): void
 export function headMedallion(mesh: FacadeMesh, frame: Frame, cx: number, cy: number, r: number, options?: Placed & { depth?: number }): void
 export function scrolledGable(mesh: FacadeMesh, frame: Frame, options: { s: number; half: readonly FrontPoint[]; wall?: Zone; zone?: Zone; thickness?: number; coping?: number; reach?: number; holes?: readonly (readonly FrontPoint[])[]; reveal?: number; revealZone?: Zone; breaks?: readonly number[] }): void
-export function windowLights(mesh: FacadeMesh, frame: Frame, opening: Opening, options?: { d?: number; cols?: number | readonly number[]; rows?: number | readonly number[]; mullion?: number; transom?: number; stone?: Zone; sash?: Zone; glass?: Zone; room?: Zone; curtain?: Zone | null; bars?: number; uprights?: number; stoneDepth?: number; frameWidth?: number; detail?: Detail }): void
+export function windowLights(mesh: FacadeMesh, frame: Frame, opening: Opening, options?: { rooms?: RoomMaterial; d?: number; cols?: number | readonly number[]; rows?: number | readonly number[]; mullion?: number; transom?: number; stone?: Zone; sash?: Zone; glass?: Zone; room?: Zone; curtain?: Zone | null; bars?: number; uprights?: number; stoneDepth?: number; frameWidth?: number; detail?: Detail }): void
 export function hoodedDormer(mesh: FacadeMesh, frame: Frame, s: number, y: number, options?: { width?: number; height?: number; depth?: number; roof?: number; wall?: Zone; slate?: Zone; spikeHeight?: number }): void
 export function chimney(mesh: FacadeMesh, position: Vector3, options?: { width?: number; depth?: number; height?: number; turn?: number; zone?: Zone; cap?: Zone; panels?: boolean }): void
 
@@ -112,7 +114,7 @@ export function hingedFrame(frame: Frame, s: number, y: number, options: { width
 export function boardLeaf(mesh: FacadeMesh, frame: Frame, width: number, height: number, options?: LeafOptions & { side?: 1 | -1 }): void
 /** `open` in degrees: 0 is closed, about 176 flat against the wall. */
 export function shutters(mesh: FacadeMesh, frame: Frame, opening: Opening, options?: LeafOptions & { open?: number | readonly [number, number]; leaves?: 1 | 2; d?: number }): void
-export function casement(mesh: FacadeMesh, frame: Frame, opening: Opening, options?: { d?: number; wings?: number; transom?: number; rows?: number; cols?: number; open?: number; frameWidth?: number; bar?: number; sash?: Zone; glass?: Zone; room?: Zone; curtain?: Zone | null; drawn?: number }): void
+export function casement(mesh: FacadeMesh, frame: Frame, opening: Opening, options?: { rooms?: RoomMaterial; d?: number; wings?: number; transom?: number; rows?: number; cols?: number; open?: number; frameWidth?: number; bar?: number; sash?: Zone; glass?: Zone; room?: Zone; curtain?: Zone | null; drawn?: number }): void
 export function boardDoor(mesh: FacadeMesh, frame: Frame, opening: Opening, options?: LeafOptions & { d?: number; leaves?: 1 | 2; hinge?: 'left' | 'right'; open?: number; glass?: Zone; sash?: Zone; room?: Zone }): void
 export function gatePier(mesh: FacadeMesh, frame: Frame, s: number, y: number, options?: { width?: number; height?: number; d?: number; base?: number; cap?: number; ball?: number; panel?: boolean; zone?: Zone; trim?: Zone }): void
 export function scrollLine(cx: number, cy: number, r0: number, r1: number, start: number, turns: number, n?: number): [number, number][]

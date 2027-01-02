@@ -25,11 +25,16 @@ export function* breakSteps(source, keep, { thick = .7, walls = /^(stone|brick|r
     yield
     const m = new Matrix4().multiplyMatrices(base, o.matrixWorld)
     if (o.isInstancedMesh) {
-      const list = [], q = new Matrix4(), v = new Vector3(); if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere()
-      for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, q); q.premultiply(m); v.copy(o.geometry.boundingSphere.center).applyMatrix4(q); if (d(v.toArray()) > .1) list.push(q.clone()) }
-      if (!list.length) continue; const c = new InstancedMesh(o.geometry, o.material, list.length); list.forEach((k, i) => c.setMatrixAt(i, k)); c.name = o.name; c.castShadow = o.castShadow; c.receiveShadow = true; out.add(c); continue
+      const list = [], kept = [], q = new Matrix4(), v = new Vector3(), colour = new Color(); if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere()
+      for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, q); q.premultiply(m); v.copy(o.geometry.boundingSphere.center).applyMatrix4(q); if (d(v.toArray()) > .1) { list.push(q.clone()); kept.push(i) } }
+      if (!list.length) continue; const c = new InstancedMesh(o.geometry, o.material, list.length); list.forEach((k, i) => c.setMatrixAt(i, k)); if (o.instanceColor) kept.forEach((from, i) => { o.getColorAt(from, colour); c.setColorAt(i, colour) }); c.name = o.name; c.castShadow = o.castShadow; c.receiveShadow = true; out.add(c); continue
     }
-    const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry).clone().applyMatrix4(m), names = Object.keys(g.attributes), at = names.map(n => g.attributes[n]), size = at.map(a => a.itemSize), P = names.indexOf('position'), N = names.indexOf('normal'), res = names.map(() => []), wall = walls.test(o.name || o.material.name), broken = new Set(), key = p => p.map(v => Math.round(v * 500)).join()
+    const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry).clone().applyMatrix4(m), names = Object.keys(g.attributes), at = names.map(n => g.attributes[n]), size = at.map(a => a.itemSize), P = names.indexOf('position'), N = names.indexOf('normal'), key = p => p.map(v => Math.round(v * 500)).join()
+    // Every group of a mesh with several materials breaks on its own and becomes its own mesh.
+    const parts = Array.isArray(o.material) ? o.geometry.groups.map(q => [o.material[q.materialIndex], q.start, Math.min(q.start + q.count, g.attributes.position.count)]) : [[o.material, 0, g.attributes.position.count]]
+    for (const [material, start, end] of parts) {
+    if (!material) continue
+    const res = names.map(() => []), wall = walls.test(o.name || material.name), broken = new Set()
     const lerp = (a, b, t) => a.map((l, i) => l.map((v, j) => v + (b[i][j] - v) * t)), emit = (a, b, c) => { for (const q of [a, b, c]) q.forEach((l, i) => { for (const v of l) res[i].push(v) }) }
     const back = (p, n) => [p[0] - n[0] * thick, p[1], p[2] - n[2] * thick]
     const tri = (a, b, c, depth) => {
@@ -51,11 +56,12 @@ export function* breakSteps(source, keep, { thick = .7, walls = /^(stone|brick|r
         const s = away ? w : w.map(k => -k), A = p, B = q, C = back(q, n), D = back(p, n); if (away) { push(A, D, C, s); push(A, C, B, s) } else { push(A, C, D, s); push(A, B, C, s) }
       }
     }
-    const read = i => at.map((a, k) => Array.from({ length: size[k] }, (_, j) => a.array[i * size[k] + j]))
-    for (let i = 0; i < g.attributes.position.count; i += 3) { if (i % 600 === 0) yield; tri(read(i), read(i + 1), read(i + 2), 0) }
+    const read = i => at.map((a, k) => Array.from({ length: size[k] }, (_, j) => a.getComponent(i, j))) // denormalized, any stride
+    for (let i = start; i + 2 < end; i += 3) { if (i % 600 === 0) yield; tri(read(i), read(i + 1), read(i + 2), 0) }
     if (!wall && broken.size) dropSlivers(res, size, P, broken, key)
     if (!res[P].length) continue
-    const r = new BufferGeometry(); names.forEach((n, i) => r.setAttribute(n, new BufferAttribute(new Float32Array(res[i]), size[i]))); const c = new Mesh(r, o.material); c.name = o.name; c.castShadow = o.castShadow; c.receiveShadow = true; out.add(c)
+    const r = new BufferGeometry(); names.forEach((n, i) => r.setAttribute(n, new BufferAttribute(new Float32Array(res[i]), size[i]))); const c = new Mesh(r, material); c.name = o.name; c.castShadow = o.castShadow; c.receiveShadow = true; out.add(c)
+    }
   }
   if (rough.length) { const r = new BufferGeometry(); r.setAttribute('position', new BufferAttribute(new Float32Array(rough), 3)); r.setAttribute('normal', new BufferAttribute(new Float32Array(normal), 3)); r.setAttribute('uv', new BufferAttribute(new Float32Array(tex), 2)); const c = new Mesh(r, core ?? new MeshStandardMaterial({ color: 0x9b8a70, roughness: 1, side: DoubleSide })); c.name = 'core'; c.castShadow = c.receiveShadow = true; out.add(c) }
   return out

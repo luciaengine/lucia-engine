@@ -10,6 +10,9 @@ const {sin,sqrt,PI}=Math,turn=2*PI,golden=PI*(3-sqrt(5))
 // for the heart-shaped base of both plants.
 const blunt=[.24,.78,.88,.95,1,1,.97,.89,.72,.44,.03],heart=[.34,.8,.95,1,1,.95,.86,.73,.55,.32,.02]
 
+// What a compact plant leaves out still takes its random numbers, so that the rest grows the same.
+const skip=(rng,count)=>{for(let i=0;i<count;i++)rng()}
+
 function rootLeaf(b,h,p,angle,f,mats,tier,compact,rng){
   const d=h.direction(angle),base=h.step(p,d,f.stalk,f.lift),mark=b.mark()
   b.stalk([p,h.step(p,d,f.stalk*.45,f.lift*.62),base],[f.girth,f.girth*.8,f.girth*.6],mats.stalk,tier,compact?3:4,-.2,p)
@@ -38,7 +41,7 @@ function dock(b,h,rng,phase,variant,compact){
     const path=[0,.3,.6,.82,1].map(at)
     b.stalk(path,[.0062,.0052,.004,.0026,.0011],stem,s?1:0,compact?3:5,-.2)
     const level=s?1:0
-    if(compact&&s)continue
+    if(compact&&s){skip(rng,15*5+4*9*5);continue}
     for(let i=0;i<3;i++){                                    // narrow leaves on the stem
       const p=at(.2+.15*i),length=.17-.035*i
       leafBlade(b,h,p,a+1.2+i*golden,leaves[1+i%2],{reach:length,rise:length*.35,arch:length*.24,width:length*.17,
@@ -57,13 +60,15 @@ function dock(b,h,rng,phase,variant,compact){
       }
     }
     plume(.56,1,compact?7:15,.021,level,at)
+    if(compact)skip(rng,15*5)
     for(let i=0;i<4;i++){
       const p=at(.5+.085*i),w=a+.7+i*golden,length=.23-.036*i,e=h.step(p,h.direction(w),length*.42,length)
       const tier=Math.max(level,i%2)
-      if(compact&&tier)continue
+      if(compact&&tier){skip(rng,9*5);continue}
       const mark=b.mark()
       b.stalk([p,p.clone().lerp(e,.5).addScaledVector(h.direction(w),length*.07),e],[.0026,.0018,.0008],stem,tier,3,-.1,p)
       plume(.22,1,compact?4:9,.0155,tier,t=>p.clone().lerp(e,t).addScaledVector(h.direction(w),length*.07*sin(PI*t)))
+      if(compact)skip(rng,9*5)
       b.attach(mark,tier,p)
     }
   }
@@ -106,7 +111,7 @@ function burdock(b,h,rng,phase,variant,compact){
     const u=i/(boughs-1),p=at(.33+.55*u),a=phase+.4+i*golden,w=h.direction(a),length=(.47-.27*u)*(.9+.2*rng())
     const e=h.step(p,w,length*.72,length*.74),mid=p.clone().lerp(e,.5).add(h.vec(0,-length*.05,0))
     const tier=compact||i%3!==2?0:1
-    if(compact&&i%3===2)continue
+    if(compact&&i%3===2){skip(rng,3*2);continue}
     const mark=b.mark()
     b.stalk([p,mid,e],[.0052,.0038,.0022],stem,tier,compact?3:4,-.15,p)
     const l=.36-.17*u                                          // a leaf in every fork
@@ -116,7 +121,7 @@ function burdock(b,h,rng,phase,variant,compact){
     for(let j=0;j<4;j++){
       const t=1-.21*j,q=along(t),s=a+(j%2?1:-1)*1.05,size=.0205-.0013*j
       const tierAt=Math.max(tier,j===1?1:j===3?2:0)
-      if(compact&&tierAt)continue
+      if(compact&&tierAt){if(j)skip(rng,2);continue}
       const tip=j?h.step(q,h.direction(s),.036+.02*rng(),.05+.02*rng()):q
       if(j)b.stalk([q,tip],[.0021,.0016],stem,tierAt,3,.1,q)
       bur(b,h,tip,size,mats,tierAt,s,compact,.28)

@@ -13,7 +13,7 @@ import {
   viewportSize,cameraProjectionMatrix,texture,attribute,uniform,min,vec2,vec3,float,mix,sin,cos,smoothstep,dot,normalize,abs,length,max,
   fwidth,positionGeometry,normalGeometry,transformNormalToView
 } from 'three/tsl'
-import {cellSeed,tileKeyFor,finite,positive,unit,fieldState,gustNode,centroid,pigment,maps,LeafMaterial,groundDetail,releaseGroundDetail} from './foliage.js'
+import {cellSeed,tileKeyFor,finite,positive,unit,fieldState,gustNode,centroid,pigment,maps,LeafMaterial,groundDetail,releaseGroundDetail,uploadPrefix} from './foliage.js'
 import {plantShape,cropProfiles,understoryProfiles} from './plants.js'
 import {tallGrassProfiles} from './stems.js'
 import {attachClimberDetail,attachStraw,attachSunflowerDetail,attachLeafDetail,attachProduce,attachGardenLeaf,attachStorageDetail,attachPadDetail,attachPalmateDetail,attachStrapDetail} from './tissue.js'
@@ -436,7 +436,10 @@ function cropMaterial(name,profile,u,detail,mid,close,wide,prefilter,onSlope,sta
   const light=animal?mix(.76,1,crown):shoulder?bulb.select(.96,access):underground?kind.greaterThan(9.5).select(.998,access):access
   const finish=shoulder?bulb.select(wet.mul(.52).add(.156),film):underground?kind.greaterThan(9.5).select(wet.mul(.52).add(.156),film):film
   const glossFade=grainFilter?max(far.mul(.68),grainFilter.mul(.81)):far.mul(.68)
-  m.surface(thin,mix(light,.86,ear),far.mul(.36),finish.mul(float(1).sub(glossFade)),skin)
+  let tissue=kind.equal(1).or(kind.equal(2)).or(kind.equal(3)).or(kind.equal(9))
+  if(maize)tissue=tissue.or(kind.equal(6))
+  m.surface(animal?0:tissue.select(thin,0),mix(light,.86,ear),far.mul(.36),finish.mul(float(1).sub(glossFade)),
+    {u,species:name,skin,petal:kind.equal(3),evergreen:profile.evergreen,vein:rib.mul(filter).mul(uv.z)})
   m.fieldNode=maps(u,gust.mul(wind),vigor,push,wet,stress,age)
   return m
 }
@@ -478,6 +481,13 @@ export function createCrop(options={}){
   return createStand(species,cropProfiles[species],options)
 }
 
+// An option that is passed as undefined keeps the default, like one that is left out.
+function preset(defaults,options){
+  const all={...defaults,...options}
+  for(const key in defaults)if(all[key]===undefined)all[key]=defaults[key]
+  return all
+}
+
 // Windrows use the same streaming and weather contract as the stalks.
 export function createWindrows(options={}){
   return createStand('windrow',windrowProfile,{...options,jitter:0,heightVariation:.092,density:1})
@@ -486,19 +496,19 @@ export function createWindrows(options={}){
 const wildProfile={height:.72,rowSpacing:.191,spacing:.197,flex:.37,detail:4,mid:8,
   earth:0x493622,green:0x507539,gold:0xb79a4d}
 export function createWildflowers(options={}){
-  return createStand('wildflowers',wildProfile,{heightVariation:.23,jitter:1,maturity:.5,...options})
+  return createStand('wildflowers',wildProfile,preset({heightVariation:.23,jitter:1,maturity:.5},options))
 }
 
 export function createTallGrass(options={}){
   const species=options.species??'hay'
   if(!Object.hasOwn(tallGrassProfiles,species))throw new RangeError('Unknown tall grass')
-  return createStand(species,tallGrassProfiles[species],{heightVariation:.24,jitter:1,maturity:.5,...options})
+  return createStand(species,tallGrassProfiles[species],preset({heightVariation:.24,jitter:1,maturity:.5},options))
 }
 
 export function createUnderstory(options={}){
   const species=options.species??'bramble'
   if(!Object.hasOwn(understoryProfiles,species))throw new RangeError('Unknown understory plant')
-  return createStand(species,understoryProfiles[species],{heightVariation:.21,jitter:1,maturity:.49,...options})
+  return createStand(species,understoryProfiles[species],preset({heightVariation:.21,jitter:1,maturity:.49},options))
 }
 
 export function createWildPlant(options={}){
@@ -507,8 +517,8 @@ export function createWildPlant(options={}){
   const profile=wildPlantProfiles[species]
   const reduced=profile.harvest||profile.submerged||['pond','shallows','hayfield','bulbs','window','dried','spring','floating','bank','border','scrub','primeval'].includes(profile.habitat)
   const standAt=reduced?standDistance(profile,options.quality):false
-  return createStand(species,profile,{heightVariation:profile.basal?.125:.18,jitter:1,
-    maturity:profile.harvest?.79:.46,standAt,distance:profile.basal&&profile.habitat==='pasture'?7.5:profile.habitat==='wall'?9:17,...options})
+  return createStand(species,profile,preset({heightVariation:profile.basal?.125:.18,jitter:1,
+    maturity:profile.harvest?.79:.46,standAt,distance:profile.basal&&profile.habitat==='pasture'?7.5:profile.habitat==='wall'?9:17},options))
 }
 
 function createStand(species,profile,options){
@@ -714,7 +724,7 @@ function createStand(species,profile,options){
       mesh.name=names[variant]
     }
     group.add(mesh)
-    const page={mesh,geometry,data,count:0,scale:0}
+    const page={mesh,geometry,data,count:0,scale:0,range:{start:0,count:0}}
     pages.push(page)
     batch.pool.push(page)
     return page
@@ -1039,9 +1049,7 @@ function createStand(species,profile,options){
       g.instanceCount=count
       if(!count)continue
       expand(g.boundingBox,p.scale).getBoundingSphere(g.boundingSphere)
-      data.clearUpdateRanges()
-      data.addUpdateRange(0,count*data.stride)
-      data.needsUpdate=true
+      uploadPrefix(data,p.range,count*data.stride)
     }
     previous.copy(clip)
     valid=true

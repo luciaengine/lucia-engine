@@ -12,12 +12,42 @@ const emitters={
     cord(w,'rope',path(w.detail(48,24,10),t=>{const x=S*(t-.5);return [x,rope(x),0]}),.005,{n:w.detail(6,5,3),lay:0})
     const key=(i,k)=>rnd(w.seed,i*17+k)
     /** Cloth panel hung from the rope between x0 and x1, folds deepen towards the hem. */
-    const panel=(id,k,color,x0,x1,drop,{top=0,swell=1,shape=()=>1,nu=w.detail(18,9,4),nv=w.detail(9,5,2)}={})=>sheet(w,id,color,nu,nv,(u,v)=>{
-      const c=(x0+x1)/2,x=c+(mix(x0,x1,u)-c)*shape(v),y=rope(mix(x0,x1,u))
-      return [x,mix(y-top,typeof drop==='function'?drop(u):y-top-drop,v),(.012+.040*v)*swell*wobble(w.seed,k*7+3,u,3)+.018*v*sin(k*5+u*3)]
-    },{size:[x1-x0,1],light:(u,v)=>.90+.09*sin((u*9+k)*2)*(.3+.7*v)})
+    const panel=(id,k,color,x0,x1,drop,{top=0,swell=1,shape=()=>1,nu=w.detail(18,9,4),nv=w.detail(9,5,2)}={})=>{
+      const at=(u,v)=>{
+        const c=(x0+x1)/2,x=c+(mix(x0,x1,u)-c)*shape(v),y=rope(mix(x0,x1,u))
+        return [x,mix(y-top,typeof drop==='function'?drop(u):y-top-drop,v),(.006+.046*v)*swell*wobble(w.seed,k*7+3,u,3)+.018*v*sin(k*5+u*3)]
+      }
+      for (const back of [false,true]) sheet(w,id+(back?'.back':''),color,nu,nv,(u,v)=>{
+        const [x,y,z]=at(u,v)
+        return [x,y,z+(back?-.001:.001)]
+      },{reverse:!back,size:[x1-x0,1],light:(u,v)=>.90+.14*sin((u*9+k)*2)*(.3+.7*v)})
+      // Fold the cloth back over the line.
+      w.sweep(id+'.turn','cloth',color,path(nu,u=>{
+        const x=mix(x0,x1,u)
+        return [x,rope(x)-.012,0]
+      }),[.018,.009],{normal:[0,1,0],n:w.detail(8,6,4)})
+      w.sweep(id+'.hem','cloth',color,path(nu,u=>{
+        const [x,y,z]=at(u,1)
+        return [x,y+.003,z]
+      }),.003,{n:w.detail(7,5,4),dirt:.26})
+      if (w.lod!=='far') for (const u of [0,1])
+        w.sweep(id+'.selvedge.'+u,'cloth',color,path(nv,v=>at(u,v)),.002,{n:5})
+      // Follow the actual last row of quads, including the coarse folds.
+      if (id.startsWith('sheet')||id.startsWith('towel')) for (const v of [.90,.94]) {
+        const row=Math.floor(v*nv)
+        const border=path(nu,u=>{
+          const a=at(u,row/nv),b=at(u,(row+1)/nv)
+          return a.map((p,i)=>mix(p,b[i],v*nv-row))
+        })
+        w.sweep(id+'.border.'+v,'cloth',k%2?0x52667a:0x984e3e,border,[.007,.004],{normal:[0,1,0],n:6})
+      }
+    }
     let x=-S/2+.28+.2*key(0,1),i=1
-    const peg=(px,k)=>{ if (w.lod!=='far') beam(w,'peg.'+k,[px,rope(px)-.030,.004],[px,rope(px)+.012,.004],[.010,.014],{color:pine[k%3],rough:0,cut:.002,key:k}) }
+    const peg=(px,k)=>{
+      if (w.lod!=='far') w.sweep('spring.'+k,'steel',iron,[[px-.012,rope(px)-.012,0],[px+.012,rope(px)-.012,0]],.006,{n:6})
+      for (const s of signs) beam(w,'peg.'+k+'.'+s,[px,rope(px)-.048,.007*s],[px,rope(px)+.014,.016*s],
+        [.016,.011],{color:pine[k%3],rough:0,cut:.002,key:k})
+    }
     // The middle piece is always a sheet whose hem marks y = 0.
     let done=false,n=0
     while (x<S/2-.45) {
@@ -26,7 +56,7 @@ const emitters={
         const x1=min(x+1.35,S/2-.12)
         panel('sheet.0',i,washed[i%3],x,x1,()=>0,{nu:w.detail(30,15,7),nv:w.detail(12,7,3)})
         peg(x+.03,n++);peg((x+x1)/2,n++);peg(x1-.03,n++);done=true;x=x1
-      } else if (pick<.34) { // Shirt, hung by its hem with the sleeves down.
+      } else if (pick<.34&&x+.75<S/2) { // Shirt, hung by its hem with the sleeves down.
         const W=.56,c=(key(i,4)<.6?washed:dyed)[Math.floor(key(i,5)*5)],r=.72
         panel('shirt.'+i,i,c,x,x+W,r,{shape:v=>1-.10*v})
         for (const s of signs) {
@@ -57,6 +87,10 @@ const emitters={
       wheel(w,'wheel.'+s,[s*.50,ay,az],m.radius,{width:.05,spokes:10,hub:.09,key:s+3})
       beam(w,'side.'+s,[s*.31,.60,-1.13],[s*.31,.615,.70],[.055,.080],{side:[1,0,0],color:tone(w,s+7,oak),key:s+7})
       pole(w,'handle.'+s,[s*.31,.61,.62],[s*.29,.85,1.31],[.026,.019],{color:tone(w,s+9,oak),key:s+9})
+      if (!b.far) cord(w,'grip.'+s,path(w.detail(112,60,24),t=>{
+        const a=t*TAU*10
+        return [s*(.294-.003*t)+.020*cos(a),.799+.043*t+.019*sin(a),1.164+.124*t-.0066*sin(a)]
+      }),.006)
       beam(w,'prop.'+s,[s*.30,0,.62],[s*.31,.60,.52],[.045,.045],{side:[1,0,0],color:tone(w,s+11,oak),key:s+11})
       beam(w,'bolster.'+s,[s*.31,ay-.03,az],[s*.31,.58,az],[.07,.09],{side:[0,0,1],color:tone(w,s+13,oak),key:s+13})
       for (let i=0;i<4;i++) beam(w,'stake.'+s+'.'+i,[s*.355,.60,-1.02+i*.50],[s*.385,.95,-1.02+i*.50],[.030,.022],{side:[0,0,1],color:tone(w,i+s*4+20,oak),key:i+s*4+20})

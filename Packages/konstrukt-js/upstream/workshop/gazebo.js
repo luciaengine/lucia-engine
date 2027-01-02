@@ -38,6 +38,7 @@ function settings(kind, points, options, heightAt) {
   const detail = options.detail ?? 'full'
   if (!['full', 'low'].includes(detail)) throw new RangeError('Choose low or full detail.')
   const steps = range(options.steps, 'steps', 1, 6, 3)
+  if (!Number.isInteger(steps)) throw new RangeError('Choose a whole number of steps.')
   const radius = range(options.radius, 'radius', 1.8, 5, 2.8)
   const baseRise = range(options.baseRise, 'baseRise', .35, 1.2, .58)
   const height = range(options.height, 'height', 2.1, 3.8, 2.55)
@@ -141,11 +142,11 @@ function measure(model, s, frame) {
     const midpoint = lerp(outer[side], outer[next], .5)
     const outward = vec(midpoint.x - center.x, 0, midpoint.z - center.z).normalize()
     for (let row = 0; row < rowCount; row++) {
-      const topY = deckY - .16 - row * courseHeight - .003
-      const bottomY = topY - courseHeight + .006
+      const topY = deckY - .16 - row * courseHeight
+      const bottomY = topY - courseHeight
       if (topY <= wallBase + .02) continue
       const stagger = row % 2 ? .5 : 0
-      for (let block = 0; block < blocks; block++) {
+      for (let block = 0; block < blocks + stagger; block++) { // a half block closes a staggered row
         const t0 = inset + usable * Math.max(0, (block - stagger) / blocks) + .006
         const t1 = inset + usable * Math.min(1, (block + 1 - stagger) / blocks) - .006
         if (t1 - t0 < .1) continue
@@ -167,7 +168,8 @@ function measure(model, s, frame) {
     const cap = [outer[side].clone().setY(capTopY), outer[next].clone().setY(capTopY),
       inner[next].clone().setY(capTopY), inner[side].clone().setY(capTopY)]
     const capUnder = cap.map(p => p.clone().setY(capBottomY))
-    addSolidBlock(model, 'stone-cap', stoneColor, cap, capUnder, [tangent, outward], { side, measured: true })
+    const bearing = addSolidBlock(model, 'stone-cap', stoneColor, cap, capUnder, [tangent, outward], { side, measured: true })
+    model.plan.surfaces.push({ id: bearing.id, role: 'coping', points: cap.map(xyz), below: .16 })
   }
   // Corner pier stones meet the side courses and bear directly on a local footing.
   for (let i = 0; i < sides; i++) {
@@ -178,8 +180,8 @@ function measure(model, s, frame) {
     const courseCount = Math.max(1, Math.ceil((deckY - .16 - grade) / courseHeight))
     const blockWidth = wallThickness - .015
     for (let row = 0; row < courseCount; row++) {
-      const topY = Math.min(deckY - .16, grade + (row + 1) * ((deckY - .16 - grade) / courseCount)) - .003
-      const bottomY = Math.max(grade - .06, grade + row * ((deckY - .16 - grade) / courseCount) + .003)
+      const topY = Math.min(deckY - .16, grade + (row + 1) * ((deckY - .16 - grade) / courseCount))
+      const bottomY = grade + row * ((deckY - .16 - grade) / courseCount)
       if (topY - bottomY < .06) continue
       const top = orientedRing(support, tangent, outward, blockWidth / 2, wallThickness / 2, topY)
       const bottom = orientedRing(support, tangent, outward, blockWidth / 2, wallThickness / 2, bottomY)
@@ -199,9 +201,13 @@ function addRoof(model, s, frame) {
     if (roofNormal.y < 0) roofNormal.negate()
     const soffit = [a.clone().addScaledVector(up, -.065), b.clone().addScaledVector(up, -.065), ridge.clone().addScaledVector(up, -.065)]
     addSurface(model, 'roof-soffit', 'wood', timberLight, soffit, { side }, roofNormal.clone().negate())
-    // The underlay follows the measured hip plane. Individual tiles sit 18 mm above it.
-    const underlay = [a.clone().addScaledVector(roofNormal, .008), b.clone().addScaledVector(roofNormal, .008), ridge.clone().addScaledVector(roofNormal, .008)]
-    addSurface(model, 'roof-sheathing', 'roof', roofColor, underlay, { side, finish: s.roof }, roofNormal)
+    // A vertical lift intersects both offset planes on the same hip line.
+    // Moving each facet along its own normal opened a seam at every hip.
+    const underlay = [a, b, ridge].map(p => p.clone().addScaledVector(up, .008 / roofNormal.y))
+    addFaces(model, 'roof-sheathing', 'roof', roofColor, [
+      { points: underlay, normal: roofNormal },
+      { points: [underlay[0], underlay[1], soffit[1], soffit[0]], normal: roofNormal.clone().setY(0) },
+    ], { side, finish: s.roof })
     const point = (v, u) => lerp(lerp(a, b, u), ridge, v).addScaledVector(roofNormal, .018)
     for (let row = 0; row < rowCount; row++) for (let col = 0; col < columns; col++) {
       const v0 = row / rowCount + .009, v1 = (row + 1) / rowCount - .009
@@ -229,7 +235,9 @@ function addRoof(model, s, frame) {
     const ia = polyPoint(center, innerRadius, a0, fasciaTop)
     const boa = oa.clone().setY(fasciaBottom), bob = ob.clone().setY(fasciaBottom)
     const bib = ib.clone().setY(fasciaBottom), bia = ia.clone().setY(fasciaBottom)
-    const midAngle = (a0 + a1) * .5
+    // The last side crosses the angle seam. Averaging its two stored
+    // angles turns both vertical faces inward.
+    const midAngle = a0 + halfPitch
     const outward = vec(Math.cos(midAngle), 0, Math.sin(midAngle))
     addFaces(model, 'eave-fascia', 'wood', timber, [
       { points: [oa, ob, ib, ia], normal: up },
@@ -244,25 +252,34 @@ function addRoof(model, s, frame) {
       { info: { corner: i } })
   }
   // A compact timber boss covers the joined hip trims beneath the finial.
+  const capY = ridgeY + .02, capRadius = .105, seatY = capY - .012
   beam(model, 'roof-hub', 'wood', timberLight,
-    vec(center.x, ridgeY - .09, center.z), vec(center.x, ridgeY + .035, center.z), .26, .26,
+    vec(center.x, ridgeY - frame.rafterDrop - .06, center.z), vec(center.x, seatY, center.z), .26, .26,
     { info: { crown: true } })
-  const capY = ridgeY + .02, capRadius = .105
   const capCenter = vec(center.x, capY, center.z)
   for (let i = 0; i < 8; i++) {
     const a = i * tau / 8, b = (i + 1) * tau / 8
     const p0 = vec(center.x + capRadius * Math.cos(a), capY, center.z + capRadius * Math.sin(a))
     const p1 = vec(center.x + capRadius * Math.cos(b), capY, center.z + capRadius * Math.sin(b))
-    addSurface(model, 'roof-peak-cap', 'roof', roofColor, [capCenter, p0, p1], { facet: i }, up)
+    const q0 = p0.clone().setY(seatY), q1 = p1.clone().setY(seatY)
+    addFaces(model, 'roof-peak-cap', 'roof', roofColor, [
+      { points: [capCenter, p0, p1], normal: up },
+      { points: [capCenter.clone().setY(seatY), q0, q1], normal: up.clone().negate() },
+      { points: [p0, p1, q1, q0], normal: p0.clone().sub(capCenter) },
+    ], { facet: i })
   }
   const finialBase = vec(center.x, capY, center.z)
   beam(model, 'finial-stem', 'wood', timberLight, finialBase, finialBase.clone().addScaledVector(up, .20), .065, .065,
     { info: { detail: 'turned-wood' } })
   const basePoints = Array.from({ length: 6 }, (_, i) => vec(center.x + .095 * Math.cos(i * tau / 6), ridgeY + .22, center.z + .095 * Math.sin(i * tau / 6)))
   const tip = vec(center.x, ridgeY + .48, center.z)
+  const underside = vec(center.x, basePoints[0].y, center.z)
   for (let i = 0; i < basePoints.length; i++) {
-    addSurface(model, 'finial', 'wood', timber, [basePoints[i], basePoints[(i + 1) % basePoints.length], tip],
-      { facet: i }, vec(Math.cos(i * tau / 6), .3, Math.sin(i * tau / 6)))
+    const a = basePoints[i], b = basePoints[(i + 1) % basePoints.length]
+    addFaces(model, 'finial', 'wood', timber, [
+      { points: [a, b, tip], normal: vec(Math.cos(i * tau / 6), .3, Math.sin(i * tau / 6)) },
+      { points: [a, b, underside], normal: up.clone().negate() }
+    ], { facet: i })
   }
 }
 
@@ -276,11 +293,22 @@ function addDeck(model, s, frame) {
   for (let i = 0; i < sides; i++) {
     const a = polyPoint(center, deckRadius, cornerAngles[i], deckY)
     const b = polyPoint(center, deckRadius, cornerAngles[(i + 1) % sides], deckY)
-    const part = addSurface(model, 'deck-board', 'wood', colorTone(timber, s.seed ^ (i * 4871), .07),
-      [centerPoint, a, b], { sector: i }, up, 'deck')
+    // The soffit rests on the joists. Close the perimeter and radial cuts
+    // so the deck also reads from below and during assembly.
+    const top = [centerPoint, a, b], thickness = .065
+    const bottom = top.map(p => p.clone().addScaledVector(up, -thickness))
+    const faces = [{ points: top, normal: up }, { points: bottom, normal: up.clone().negate() }]
+    for (let j = 0; j < 3; j++) {
+      const k = (j + 1) % 3
+      faces.push({ points: [top[j], top[k], bottom[k], bottom[j]],
+        normal: up.clone().cross(top[k].clone().sub(top[j])) })
+    }
+    const part = addFaces(model, 'deck-board', 'wood', colorTone(timber, s.seed ^ (i * 4871), .07),
+      faces, { sector: i })
+    model.plan.surfaces.push({ id: part.id, role: 'deck', points: top.map(xyz), below: thickness })
     frame.deckParts.push(part.id)
     const joistA = polyPoint(center, .25, cornerAngles[i], deckY - .12)
-    const joistB = polyPoint(center, deckRadius - .06, cornerAngles[i], deckY - .12)
+    const joistB = polyPoint(center, deckRadius + .05, cornerAngles[i], deckY - .12)
     beam(model, 'deck-joist', 'wood', timber, joistA, joistB, .09, .11, { info: { sector: i } })
   }
 }
@@ -355,23 +383,32 @@ function addFrame(model, s, frame) {
   const { support, cornerAngles, center, sides, deckY, eaveY, postTopY, postSize, postIds } = frame
   for (let i = 0; i < sides; i++) {
     const p = support[i]
-    const base = vec(p.x, deckY + .02, p.z)
-    const footing = beam(model, 'post-shoe', 'wood', timberLight,
-      base, base.clone().addScaledVector(up, .12), postSize + .11, .08,
+    const base = vec(p.x, deckY, p.z), seat = vec(p.x, deckY + .14, p.z)
+    beam(model, 'post-shoe', 'wood', timberLight,
+      base, seat, postSize + .11, .08,
       { info: { support: i, station: i } })
     const post = beam(model, 'timber-post', 'wood', timber,
-      base.clone().addScaledVector(up, .12), vec(p.x, postTopY, p.z), postSize, postSize,
+      seat, vec(p.x, postTopY, p.z), postSize, postSize,
       { info: { support: i, station: i, measuredFooting: p } })
     beam(model, 'post-cap', 'wood', timberLight, vec(p.x, postTopY, p.z), vec(p.x, eaveY - .15, p.z),
       postSize + .07, .11, { info: { support: i, postId: post.id } })
     postIds.push(post.id)
   }
-  const eaveYCenter = eaveY - .075
+  // The roof extends beyond the columns. The underside of each pitched
+  // rafter must land on the ring at the column line, even at maximum rise.
+  const pitch = (frame.ridgeY - eaveY) / frame.eaveRadius
+  const hipDepth = .0425 * Math.hypot(1, pitch)
+  const commonDepth = .035 * Math.hypot(1, pitch / Math.cos(Math.PI / sides))
+  const drop = Math.max(.085, hipDepth + .06 * pitch * Math.tan(Math.PI / sides) + .012)
+  frame.rafterDrop = drop
+  const bearing = pitch * (frame.eaveRadius - frame.supportRadius) - drop - Math.min(hipDepth, commonDepth)
+  const lift = Math.max(0, bearing + .012)
+  const eaveYCenter = eaveY - .075 + lift / 2
   for (let i = 0; i < sides; i++) {
     const j = (i + 1) % sides
     beam(model, 'eave-beam', 'wood', timberLight,
       vec(support[i].x, eaveYCenter, support[i].z), vec(support[j].x, eaveYCenter, support[j].z),
-      .16, .15, { info: { side: i, fromSupport: i, toSupport: j } })
+      .16, .15 + lift, { info: { side: i, fromSupport: i, toSupport: j } })
     const m = support[i].clone().lerp(support[j], .5)
     const tangent = support[j].clone().sub(support[i]).normalize()
     const inward = vec(Math.cos(cornerAngles[i] + Math.PI / sides), 0,
@@ -380,7 +417,7 @@ function addFrame(model, s, frame) {
       const post = support[end ? j : i]
       const toward = end ? -1 : 1
       const a = vec(post.x, eaveY - .18, post.z)
-      const b = vec(m.x + tangent.x * toward * .24, eaveY - .02, m.z + tangent.z * toward * .24)
+      const b = vec(post.x + tangent.x * toward * .24, eaveY - .02, post.z + tangent.z * toward * .24)
       beam(model, 'knee-bracket', 'wood', timber,
         a, b, .075, .075, { info: { side: i, support: end ? j : i } })
     }
@@ -428,17 +465,17 @@ function addFrame(model, s, frame) {
   }
 
   // Radial hip rafters bear at every post and meet over the central finial axis.
-  const ridge = vec(center.x, frame.ridgeY, center.z)
+  const ridge = vec(center.x, frame.ridgeY - drop, center.z)
   for (let i = 0; i < sides; i++) {
-    const start = vec(frame.eave[i].x, eaveY - .02, frame.eave[i].z)
-    beam(model, 'rafter', 'wood', timber, start, ridge.clone().addScaledVector(up, -.07), .12, .085,
+    const start = vec(frame.eave[i].x, eaveY - drop, frame.eave[i].z)
+    beam(model, 'rafter', 'wood', timber, start, ridge, .12, .085,
       { info: { corner: i, measured: true } })
     const mid = lerp(frame.eave[i], frame.eave[(i + 1) % sides], .5)
-    beam(model, 'rafter', 'wood', timberLight, vec(mid.x, eaveY - .02, mid.z), ridge.clone().addScaledVector(up, -.07), .09, .07,
+    beam(model, 'rafter', 'wood', timberLight, vec(mid.x, eaveY - drop, mid.z), ridge, .09, .07,
       { info: { side: i, location: 'edge-centre' } })
   }
   const purlinFraction = .47
-  const ring = frame.eave.map(point => lerp(point, ridge, purlinFraction).setY(eaveY + (frame.ridgeY - eaveY) * purlinFraction - .11))
+  const ring = frame.eave.map(point => lerp(point, ridge, purlinFraction).setY(eaveY + (frame.ridgeY - eaveY) * purlinFraction - drop - .03))
   for (let i = 0; i < sides; i++) beam(model, 'purlin', 'wood', timberLight,
     ring[i], ring[(i + 1) % sides], .085, .075, { info: { side: i, fraction: purlinFraction } })
 }
@@ -484,7 +521,7 @@ export function buildGazebo(kind, points, options = {}, heightAt = () => 0, site
   const ridgeY = eaveY + roofRise
   const eaveRadius = supportRadius + .48
   const eave = cornerAngles.map(a => polyPoint(center, eaveRadius, a, eaveY))
-  const deckRadius = innerRadius - .008
+  const deckRadius = innerRadius
   let actualSteps = s.steps, stairEndRadius = 0, outsideGrade = 0
   for (let iteration = 0; iteration < 6; iteration++) {
     stairEndRadius = stairStartRadius + actualSteps * stepDepth + landingDepth

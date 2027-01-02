@@ -3,7 +3,7 @@
 This package vendors the core real-time fire, smoke, spread front, volcanic molten flow, propulsion exhaust, thermal material, and synthesized stereo audio modules from [FireyJS](https://github.com/maxliebscher/FireyJS) under the MIT license so Lucia Engine can export them directly to Three.js and pair them with a native C++20 procedural geometry, thermal simulation, and acoustic-parameter port.
 
 - **Upstream repository:** `https://github.com/maxliebscher/FireyJS.git`
-- **Pinned commit:** `d3d525f7a61bf79b019858e063eab95c5f26e527`
+- **Pinned commit:** `9b89c5858d35d91600dbf154db921ae96ae3f1b9`
 - **Upstream version:** `0.2.0`
 - **License:** MIT (`Licenses/LICENSE.txt` and `upstream/LICENSE.txt`)
 
@@ -39,7 +39,22 @@ All 26 files under `Packages/firey-js/upstream/` are copied verbatim from `src/`
 | `upstream/ash-flow.js` | `src/ash-flow.js` | Pyroclastic current runtime |
 | `upstream/volcanic.js` | `src/volcanic.js` | Re-export barrel for `createLava` and `createAshFlow` |
 | `upstream/workshop.js` | `src/workshop.js` | Shared procedural surface/material helper used by `lava.js` (`prepareMetal` requires optional `steel.webp`, omitted here) |
-| `upstream/LICENSE.txt` | `LICENSE` | Verbatim MIT license notice |
+| `upstream/LICENSE.txt` | `LICENSE` |
+| `upstream/package.json` | `package.json` |
+
+## Upstream Changelog (`d3d525f7a6..9b89c5858d`, 7 commits)
+
+- Applied upstream bug-fix rollup `#8` (`d3d2108`) across vendored files:
+  - `math.js`: added allocation-free in-place `sortDescending(list, key)` (re-exported from `web/core.mjs`); used by `chimney.js` and `stack.js`.
+  - `host.js`: calm wind (`windSpeed: 0`) now sends `[0, 0]` through `createFireModule` (while `readFireWeather` omits zero wind); preserves an effect's configured baseline `cooling`/`rain` when weather dampness rises and clears.
+  - `fire.js`: `depth` honors `preset.depth`; `centreLamp()` centers lights across multi-port `wall`/`gas` rigs.
+  - `area.js`, `lava.js`, `ash-flow.js`, `channel.js`, `lava-field.js`: added `rain`/`cooling` getters, `ash-flow` `smoke` option, and orthographic camera view direction handling (`fyEye.w = 0`).
+  - `shader.js`: logarithmic depth buffer support for vertex-stage WebGL shaders and orthographic linear depth for WebGPU.
+  - `spread.js`: passed numeric max `1` (not boolean `true`) for `fuel`/`moisture` clamping.
+  - `stack.js`: replaced string-key cache with `Int32Array` and preserved `fyForm.w`.
+  - `sound.js`: immediately cleans up fading voices when `context.state !== 'running'`.
+- Also prepared upstream npm package metadata (`#12`). Unvendored upstream files (`fluid.js`, `fluid-view.js`, `fixtures.js`, `metalwork.js`, `wicks.js`) are not imported by the 26 vendored modules.
+- Native parity: no preset, thermal, acoustic, or PRNG/wind-history math tables changed upstream, so no native C++20 edits were required. Verbatim MIT license notice |
 
 ## Updating From Upstream
 

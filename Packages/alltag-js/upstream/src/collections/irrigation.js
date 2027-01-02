@@ -1,4 +1,5 @@
 import { X, Y, Z, add, sub, mul, unit } from '../math.js'
+import { wellBucket } from '../cooperage.js'
 import { bend, signs, circle, paintOf } from '../geometry.js'
 import { tau, smooth, tone, turn, knurl, hex, threads, barb, stub, clamp, pad, flat, oval, loft, ribbon, stud } from './irrigation-parts.js'
 
@@ -400,44 +401,6 @@ function footValve(b,m) {
     q(A-.004,.0045)],.004,{holes:[circle(.0028,b.detail(10,8,6),eye[0],eye[1])],rot:[0,-Math.PI/2,0],at:[.014,0,0],
     color:tone.brass,wear:(x,y,z)=>.3+.5*smooth(pz+.03,pz+A,z),dirt:.15})
   b.ring('lever.ring','steel',[.014,eye[1]-.0065,eye[0]],.007,.0012,{...steel,axis:Z,n:b.detail(20,12,8),sides:b.detail(6,4,4)})
-}
-
-function wellBucket(b,m) {
-  const rb=m.radius, rt=m.topRadius, h=m.lip, [,py]=m.pivot, R=m.bailRadius, wall=.016
-  const at=y=>rb+(rt-rb)*y/h
-  const oak={color:0x8f6a40,
-    wear:(x,y,z)=>Math.min(1,.2+.5*smooth(h-.03,h,y)+.3*(1-smooth(0,.02,y))),
-    // The inside stays dark from standing water, the chime from wet ground.
-    dirt:(x,y,z)=>Math.hypot(x,z)<at(y)-wall*.6&&y>m.base-.002?.6:Math.min(1,.15+.5*(1-smooth(0,.06,y)))}
-  turn(b,'staves','wood',[0,0,0],Y,[[0,m.base-.012],[rb-wall,m.base-.012],[rb-wall,0],[rb,0],[rt,h],[rt-wall,h],
-    [at(m.base)-wall,m.base],[0,m.base]],{...oak,n:b.detail(48,32,16)})
-  if (!b.far) for (let i=0;i<m.staves;i++) {
-    const a=(i+.5)*tau/m.staves, c=Math.cos(a), s=Math.sin(a)
-    b.rod('stave.joint.'+i,'wood',[at(.004)*c,.004,at(.004)*s],[at(h-.002)*c,h-.002,at(h-.002)*s],.0011,{n:3,color:0x4d3824,dirt:.5})
-  }
-  const iron={color:tone.iron,wear:.45,dirt:.3}
-  for (const y of [.06,.235]) {
-    turn(b,'hoop.'+y,'steel',[0,0,0],Y,[[at(y-.011)+.0002,y-.011],[at(y-.011)+.0028,y-.011],[at(y+.011)+.0028,y+.011],
-      [at(y+.011)+.0002,y+.011]],{...iron,n:b.detail(48,32,16)})
-    for (const k of signs) stud(b,'hoop.rivet.'+y+'.'+k,[k*.012,y,-at(y)-.0026],back,.0035,{color:tone.iron})
-  }
-  for (const s of signs) {
-    // Two staves run on above the rim as ears for the bail.
-    b.plate('ear.'+s,'wood',[[-.025,h-.012],[.025,h-.012],[.025,py+.008],[.016,py+.02],[0,py+.024],[-.016,py+.02],[-.025,py+.008]],
-      wall,{holes:[circle(.0065,b.detail(12,8,6),0,py)],rot:[0,-Math.PI/2,0],at:[s*(rt-wall*.5),0,0],color:0x8f6a40,wear:.5,dirt:.2})
-    if (!b.far) b.ring('ear.eye.'+s,'steel',[s*(rt+.0006),py,0],.0085,.0018,{...iron,axis:X,n:b.detail(16,10,8),sides:4})
-  }
-
-  b.rig='bail'
-  const arc=Array.from({length:21},(_,i)=>[R*Math.cos(i*Math.PI/20),py+R*Math.sin(i*Math.PI/20),0])
-  b.tube('bail.wire','steel',arc,.004,{steps:b.detail(40,20,10),sides:b.detail(8,6,5),color:tone.iron,
-    wear:(x,y)=>Math.min(1,.2+.6*smooth(py+R*.8,py+R,y)),dirt:.2})
-  for (const s of signs) {
-    b.rod('bail.hook.'+s,'steel',[s*R,py,0],[s*(rt-.022),py,0],.004,{...iron,n:b.detail(8,6,5)})
-    b.ball('bail.peen.'+s,'steel',[s*(rt-.022),py,0],.006,{...iron,n:b.detail(10,8,6)})
-  }
-  b.ring('bail.eye','steel',[0,py+R+.009,0],.007,.003,{...iron,axis:Z,n:b.detail(16,12,8),sides:b.detail(6,5,4)})
-  b.ring('bail.swivel','steel',[0,py+R+.021,0],.012,.003,{...iron,axis:X,n:b.detail(20,12,8),sides:b.detail(6,5,4)})
 }
 
 // Spray lance standing in its holders: ferrule crimped on the hose end, grip,

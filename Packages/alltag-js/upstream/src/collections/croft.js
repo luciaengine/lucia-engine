@@ -1,5 +1,5 @@
 import { signs } from '../geometry.js'
-import { TAU, mix, rnd, noise, path, limit } from '../skin.js'
+import { TAU, mix, rnd, noise, path, limit, sheetThickness, aboveFloor, softClamp } from '../skin.js'
 import { outdoor, beam, pole, cord, stone, wisp, tone, oak, bark } from '../craft.js'
 
 const {sin,cos,abs,PI}=Math
@@ -19,6 +19,10 @@ const emitters={
       const n=noise(u,t,64,7,11),f=noise(u,t,190,26,23),bed=noise(u*.3,t,5,24,5),a=u*TAU,r=R(t)-.09+.10*n*limit(t*6)+.025*f,y=.05+t*(m.eaveY-.05)
       return [r*cos(a),y,r*sin(a),u*28,t*5,.86+.30*n+.20*f+.22*bed-.45*limit((t-.90)/.10)]
     },{seam:true,wear:0,dirt:.1,reverse:true})
+    w.skin('underside','hay',hay[2],U,1,(u,v)=>{
+      const r=(R(0)-.09+.025*noise(u,0,190,26,23))*v,a=u*TAU
+      return [r*cos(a),.05,r*sin(a),r*cos(a)*3,r*sin(a)*3,.68]
+    },{centre:true,reverse:true})
     for (let i=0;i<w.detail(1500,400,0);i++) {
       const r=k=>rnd(w.seed,3000+i*6+k),a=TAU*r(0),t=.03+.90*r(1),q=R(t)-.045,l=mix(.10,.34,r(2)**2),y=.05+t*(m.eaveY-.05),d=(r(3)-.5)*.8*l/q,h=-(.35+.65*r(4))*l*.9,o=.01+.05*r(5)
       w.sweep('stalk.'+i,'hay',hay[i%4],[0,.5,1].map(k=>[(q+o*sin(k*PI))*cos(a+d*k),Math.max(.01,y+h*k-.03*k*k),(q+o*sin(k*PI))*sin(a+d*k)]),w.detail(.0016,.0026,.004),{n:3,cap:false,wear:0,dirt:0,light:.7+.7*r(5)})
@@ -39,7 +43,7 @@ const emitters={
     }
     for (let i=0,n=w.detail(2200,1100,300);i<n;i++) {
       const d=k=>rnd(w.seed,33000+i*6+k),t=.06+.90*(i+d(0))/n,a=i*2.39996+.2*d(1),q=R(t)-.02,l=mix(.26,.5,d(2))*w.detail(1,1,1.4)
-      wisp(w,'hay.'+i,[q*cos(a),.05+t*(m.eaveY-.05),q*sin(a)],[cos(a),0,sin(a)],{color:hay[i%4],length:l,width:l*mix(.34,.56,d(3)),angle:(d(4)+d(2)-1)*1.1,lift:.03+.05*d(5),root:.04,shade:mix(.88,1.12,d(5)),key:i,bound:p=>[p[0],Math.max(.01,p[1]),p[2]]})
+      wisp(w,'hay.'+i,[q*cos(a),.05+t*(m.eaveY-.05),q*sin(a)],[cos(a),0,sin(a)],{color:hay[i%4],length:l,width:l*mix(.34,.56,d(3)),angle:(d(4)+d(2)-1)*1.1,lift:.03+.05*d(5),root:.04,shade:mix(.88,1.12,d(5)),key:i,bound:p=>[p[0],aboveFloor(p[1],.01,.04*l),p[2]]})
     }
     const eave=path(w.detail(64,32,16),t=>[(m.eave-.05)*cos(t*TAU),m.eaveY-.12,(m.eave-.05)*sin(t*TAU)])
     w.sweep('eave','paper',thatch[1],eave,.05,{closed:true,n:w.detail(8,8,4),wear:0,dirt:0,light:.8})
@@ -47,10 +51,27 @@ const emitters={
     // Straw ropes weighted with stones hold the thatch in a storm.
     for (let i=0;i<m.ropes;i++) {
       const a=(i+.5)/m.ropes*TAU,k=limit(rnd(w.seed,i+90)),drop=.35+.35*k,pts=path(w.detail(14,9,5),t=>{const [r,y]=P(1-t);return [(r+.055)*cos(a),y+.05,(r+.055)*sin(a)]})
-      cord(w,'rope.'+i,[...pts,[(m.eave-.02)*cos(a),m.eaveY-.12-drop,(m.eave-.02)*sin(a)]],.012,{color:0x9c7f42,n:w.detail(6,5,3)})
-      if (w.lod!=='far') stone(w,'weight.'+i,[(m.eave-.075)*cos(a),m.eaveY-.16-drop,(m.eave-.075)*sin(a)],[.055,.075,.055],{key:i+100})
+      cord(w,'rope.'+i,[...pts,[(m.eave-.02)*cos(a),m.eaveY-.12-drop,(m.eave-.02)*sin(a)]],.019,{color:0x6a4928,n:w.detail(6,5,3)})
+      const y=m.eaveY-.16-drop,r=m.eave-.075
+      cord(w,'sling.'+i,path(w.detail(16,10,6),t=>{
+        const d=r+.063*cos(t*TAU)
+        return [d*cos(a),y+.078*sin(t*TAU),d*sin(a)]
+      }),.009,{closed:true,n:4,color:0x654421})
+      stone(w,'weight.'+i,[(m.eave-.075)*cos(a),m.eaveY-.16-drop,(m.eave-.075)*sin(a)],[.061,.08,.066],{key:i+100})
     }
-    for (const [j,t] of [.28,.62].entries()) { const [r,y]=P(t);cord(w,'band.'+j,path(w.detail(48,24,12),k=>[(r+.05)*cos(k*TAU),y+.03,(r+.05)*sin(k*TAU)]),.013,{color:0x9c7f42,closed:true,n:w.detail(6,5,3)}) }
+    for (const [j,t] of [.28,.62].entries()) { const [r,y]=P(t);cord(w,'band.'+j,path(w.detail(48,24,12),k=>[(r+.05)*cos(k*TAU),y+.03,(r+.05)*sin(k*TAU)]),.018,{color:0x735533,closed:true,n:w.detail(6,5,3)}) }
+    // Cross lashings keep adjacent radial ropes from slipping off the stack.
+    for (let i=0;i<m.ropes;i++) {
+      const a=(i+.5)*TAU/m.ropes
+      cord(w,'stay.'+i,path(w.detail(18,10,6),u=>{
+        const [r,y]=P(.28+.34*u),q=a+u*TAU/m.ropes
+        return [(r+.066)*cos(q),y+.052,(r+.066)*sin(q)]
+      }),.015,{color:0x74502d,n:w.detail(6,4,3)})
+    }
+    cord(w,'binding',path(w.detail(36,20,10),t=>{
+      const r=.125-.024*t
+      return [r*cos(3*t*TAU),m.peak+.012+t*.055,r*sin(3*t*TAU)]
+    }),.012,{color:0x694529,n:5})
     // Twisted top knot around the rick pole.
     pole(w,'pole',[0,m.peak-.35,0],[0,m.peak+.27,0],[.035,.028],{color:tone(w,7,oak),key:7,bow:0,n:w.detail(10,7,5)})
     w.sweep('knot','paper',thatch[0],[[0,m.peak-.22,0],[0,m.peak-.06,0],[0,m.peak+.06,0],[0,m.peak+.17,0]],t=>mix(.17,.05,t)+.03*sin(t*PI),{n:w.detail(18,12,8),wear:0,dirt:0})
@@ -116,9 +137,9 @@ const emitters={
     w.skin('thatch','hay',thatch[1],U,V,(u,v)=>{const q=rnd(w.seed,Math.round(u*U)*31+Math.round(v*V)*7),e=Math.min(u,1-u,v,1-v)*9,x=mix(X1,-X1,u),z=mix(z0,z1,v);return [x,roof(z)+.05+th*limit(e)**.5*(1-.10*q*limit(e)),z,u*5,v*4,.74+.42*q]},{wear:0,dirt:0})
     for (let i=0,n=w.detail(1200,640,180);i<n;i++) {
       const d=k=>rnd(w.seed,21000+i*6+k),x=mix(-X1+.05,X1-.05,(i*.6180340+.03*d(0))%1),z=mix(z0+.07,z1-.07,(i+d(1))/n),g=(ef-eb)/(m.front-m.back),q=Math.hypot(1,g),l=mix(.24,.46,d(2))*w.detail(1,1,1.3),e=Math.min(X1-abs(x),z-z0,z1-z)
-      wisp(w,'straw.'+i,[x,roof(z)+.05+th*limit(e*4)**.5*.93,z],[0,1/q,-g/q],{color:thatch[i%5],length:l,width:l*mix(.34,.52,d(3)),angle:(d(4)-.5)*.5,lift:.012+.018*d(5),root:.02,shade:mix(.90,1.12,d(5)),key:i,sag:.05,bound:p=>[Math.max(-X1,Math.min(X1,p[0])),Math.min(1.62,p[1]),Math.max(z0,Math.min(z1,p[2]))]})
+      wisp(w,'straw.'+i,[x,roof(z)+.05+th*limit(e*4)**.5*.93,z],[0,1/q,-g/q],{color:thatch[i%5],length:l,width:l*mix(.34,.52,d(3)),angle:(d(4)-.5)*.5,lift:.012+.018*d(5),root:.02,shade:mix(.90,1.12,d(5)),key:i,sag:.05,bound:p=>[softClamp(p[0],-X1,X1,.04*l),Math.min(1.62,p[1]),softClamp(p[2],z0,z1,.04*l)]})
     }
-    w.skin('thatch.under','paper',0x5f4e2c,4,4,(u,v)=>{const x=mix(-X1,X1,u),z=mix(z0,z1,v);return [x,roof(z)+.05,z,u*5,v*4,.6]},{wear:0,dirt:0})
+    w.skin('thatch.under','paper',0x5f4e2c,4,4,(u,v)=>{const x=mix(-X1,X1,u),z=mix(z0,z1,v);return [x,roof(z)+.05,z,u*5,v*4,.6]},{normalOffset:sheetThickness,wear:0,dirt:0})
     // Trodden litter and a hollowed trough.
     w.skin('litter','earth',dung[1],w.detail(20,12,6),w.detail(24,14,6),(u,v)=>{const n=noise(u,v,18,20,9);return [mix(H-.05,-H+.05,u),.004+.045*n*limit(Math.min(u,1-u,v,1-v)*8),mix(m.back+.05,m.run-.05,v),u*5,v*8,.6+.6*n]},{wear:0,dirt:0})
     const t=[.52,m.run-.42],s=.40

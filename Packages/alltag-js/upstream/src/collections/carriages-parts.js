@@ -30,7 +30,7 @@ export function coachWheel(w,id,[x,y,z],R,s,{spokes=12,paint,line,width=.044}) {
  * Closed carriage body. A plan quarter runs from the door post along the side,
  * round the corner and to the middle of the end. Side and end lean with height.
  */
-export function coachBody(w,b,m,{paint,upper=hide,top=upper,line,lining,seats}) {
+export function coachBody(w,b,m,{paint,upper=hide,top=upper,line,lining,seats,roofRise=.075}) {
   const D=m.door,F=m.floor,B=m.belt,H=m.roof,r=.085,g=.022
   // Lower panels tuck in towards the floor like a boat.
   const k=y=>y>=B?1:1-.62*((B-y)/(B-F))**2.1
@@ -74,7 +74,7 @@ export function coachBody(w,b,m,{paint,upper=hide,top=upper,line,lining,seats}) 
       panel('end.in.'+part+'.'+id,'cloth',lining,[sx,sz],a,c,2,3,{inset:g,inner:true})
     }
     // Door post, closing the wall thickness.
-    w.skin('post.'+id,'lacquer',upper,1,n,(u,v)=>{const y=mix(F,H,v),x=W(y)-g*u;return [sx*x,y,sz*D,u*.1,y/.28,.8]},{reverse:sx*sz>0})
+    w.skin('post.'+id,'lacquer',upper,1,n,(u,v)=>{const y=mix(F,H,v),x=W(y)-g*u;return [sx*x,y,sz*D,u*.1,y/.28,.8]},{reverse:sx*sz<0})
   }
   // Front window: post, frame and two panes.
   const zf=L(1.6),xw=W(1.6)-r
@@ -92,7 +92,7 @@ export function coachBody(w,b,m,{paint,upper=hide,top=upper,line,lining,seats}) 
     return [sx*x*v,y+rise*(1-v**3),sz*z*v,x*v/.28,z*v/.28,1]
   },{centre:true,seam:true,reverse:down,wear:.05,dirt:.1})
   lid('floor','lacquer',upper,F,0,0,true);lid('floor.top','cloth',lining,F+.03,.09,0,false)
-  lid('roof','lacquer',top,H+.012,-.022,.075,false,w.detail(6,3,1));lid('ceiling','cloth',lining,H-.01,g,.03,true)
+  lid('roof','lacquer',top,H+.012,-.022,roofRise,false,w.detail(6,3,1));lid('ceiling','cloth',lining,H-.01,g,.03,true)
   rail('cornice','lacquer',upper,H,.022,-.010);rail('cornice.line','brass',line,H-.026,.006,-.004)
   for (const sx of signs) {
     beam(w,'cornice.door.'+sx,[sx*(W(H)+.010),H,-D],[sx*(W(H)+.010),H,D],[.044,.044],{name:'lacquer',color:upper,rough:0,cut:.012})

@@ -1,16 +1,25 @@
 import * as T from 'three/webgpu'
 import {
   uniform, vec2, vec3, vec4, float, dot, sin, length, max, abs, fwidth, mix, varying,
-  normalView, positionViewDirection, diffuseColor, roughness
+  normalView, positionView, positionViewDirection, diffuseColor, roughness, screenCoordinate, bool
 } from 'three/tsl'
 
 import {random,finite,positive,unit} from './seed.js'
 import {contactUniforms} from './contact-node.js'
 import {seasonName,seasonalDrying} from './seasons.js'
+import {leafTransmissionNode,leafTransmittance} from './transmission-node.js'
 export {random,cellSeed,finite,positive,unit} from './seed.js'
 
 // Integer IDs for the bounded square [-limit, limit). Fall back to
 // coordinate pairs when a product could round two tiles to the same ID.
+// Uploads the filled front of a reused buffer. `range` belongs to the caller and is handed in again each time,
+// so that walking allocates nothing. The renderer clears the list after the upload.
+export function uploadPrefix(buffer,range,count){
+  range.start=0;range.count=count
+  buffer.updateRanges.length=0;buffer.updateRanges.push(range)
+  buffer.needsUpdate=true
+}
+
 export function tileKeyFor(limit){
   const width=limit*2
   if(!Number.isSafeInteger(limit)||!Number.isSafeInteger(width*width))return (x,z)=>x+':'+z
@@ -49,10 +58,12 @@ export function createGrassWind(x=0,z=0){
 
 // World weather is shared, but every plot owns its local transform and uniforms.
 export function fieldState(group,windDirection,height,conditions={}){
+  const {translucency=1,lens=0}=conditions
   const direction=new T.Vector2(...windDirection)
   positive(direction.length(),'windDirection length')
   direction.normalize()
   const u={
+    translucency:unit(translucency,'translucency'),lens:finite(lens,'lens'),
     time:uniform(0),wind:uniform(.65),direction:uniform(direction),eye:uniform(new T.Vector3()),
     flowX:uniform(new T.Vector4()),flowZ:uniform(new T.Vector4()),drift:uniform(new T.Vector2()),
     height:uniform(height),growth:uniform(1),gusts:uniform(1),
@@ -148,35 +159,42 @@ export const maps=(u,wind,patch,push,wet,stress,ripe)=>centroid(vec4(
 // The host supplies lights, shadows, fog and output transforms. Broad, filtered
 // highlights keep thin backlit leaves legible while the camera is moving.
 class LeafLighting extends T.LightingModel {
-  constructor(optics,finish){
+  constructor(material){
     super()
-    this.optics=optics
-    this.cuticle=finish
+    this.optics=material.opticsNode
+    this.cuticle=material.cuticleNode
+    this.pass=material.leafTransmissionNode
+    this.vein=material.veinNode
+    this.blade=material.bladeNormalNode
   }
   direct({lightDirection,lightColor,reflectedLight}){
-    const {x:thin,y:exposure,z:cover,w:wet}=this.optics
+    const {x:exposure,y:cover,z:wet}=this.optics
     const nl=dot(normalView,lightDirection)
     const wrap=mix(nl.mul(.69).add(.31).saturate(),nl.saturate(),cover)
-    const forward=dot(positionViewDirection,lightDirection).negate().saturate()
-    const lobe=forward.mul(forward)
-    const transmit=lobe.mul(lobe).mul(.65).add(nl.negate().saturate().mul(.27))
-    const through=vec3(1.40,1.055,.61).mul(transmit.mul(thin))
-    const incoming=lightColor.mul(exposure).mul(1/Math.PI)
+    const beam=lightColor.mul(exposure.saturate())
+    const incoming=beam.mul(1/Math.PI)
     const half=positionViewDirection.add(lightDirection)
     const nh=dot(normalView,half).div(max(.001,length(half))).saturate()
     const g2=nh.mul(nh),g4=g2.mul(g2),g8=g4.mul(g4),g16=g8.mul(g8)
     const edge=float(1).sub(abs(dot(positionViewDirection,normalView)).saturate())
     const film=wet.mul(float(1).sub(cover))
-    const spec=mix(g8,g16.mul(g16),film).mul(film.mul(.32).add(.009))
+    let spec=mix(g8,g16.mul(g16),film).mul(film.mul(.32).add(.009))
       .mul(edge.mul(edge).mul(1.25).add(.54)).mul(nl.saturate())
     // Waxy cuticles have a tighter highlight within the broad sky
     // reflection. Thin leaves keep their original response.
     if(this.cuticle){
       const g32=g16.mul(g16),g64=g32.mul(g32)
       const glint=g64.mul(g64).mul(this.cuticle).mul(film).mul(.458).mul(nl.saturate())
-      reflectedLight.directSpecular.addAssign(incoming.mul(spec.add(glint)))
-    }else reflectedLight.directSpecular.addAssign(incoming.mul(spec))
-    reflectedLight.directDiffuse.addAssign(diffuseColor.rgb.mul(incoming).mul(through.add(wrap)).mul(float(1).sub(film.mul(.055))))
+      spec=spec.add(glint)
+    }
+    // Divide the light left after the wet highlight between the two faces.
+    const filmShare=spec.saturate(),remaining=beam.mul(filmShare.oneMinus())
+    reflectedLight.directSpecular.addAssign(incoming.mul(filmShare))
+    const reflection=diffuseColor.rgb.saturate().mul(wrap).mul(film.mul(-.055).add(1))
+    reflectedLight.directDiffuse.addAssign(remaining.mul(reflection).mul(1/Math.PI))
+    if(this.pass)reflectedLight.directDiffuse.addAssign(leafTransmissionNode({
+      lightColor:remaining,lightDirection,transmittance:this.pass,vein:this.vein,normal:this.blade
+    }))
   }
   indirect({context}){
     const sky=context.irradiance.add(context.iblIrradiance)
@@ -187,7 +205,7 @@ class LeafLighting extends T.LightingModel {
     // Keep this response light-dependent, attenuated in the inner canopy.
     const facing=abs(dot(positionViewDirection,normalView)).saturate()
     const rim=float(1).sub(facing)
-    const film=this.optics.w.mul(this.optics.y).mul(float(1).sub(this.optics.z))
+    const film=this.optics.z.mul(this.optics.x).mul(float(1).sub(this.optics.y))
     const reflectivity=film.mul(rim.mul(rim).mul(.073).add(.012))
     const reflected=context.radiance?context.radiance.add(context.irradiance.mul(1/Math.PI)):sky.mul(1/Math.PI)
     context.reflectedLight.indirectSpecular.addAssign(reflected.mul(reflectivity).mul(context.ambientOcclusion))
@@ -196,21 +214,42 @@ class LeafLighting extends T.LightingModel {
 
 export class LeafMaterial extends T.MeshStandardNodeMaterial {
   static get type(){return 'FieldLeafMaterial'}
-  setupVariants(){roughness.assign(float(.91).sub(this.opticsNode.w.mul(.54)))}
-  setupLightingModel(){return new LeafLighting(this.opticsNode,this.cuticleNode)}
+  setupVariants(){roughness.assign(float(.91).sub(this.opticsNode.z.mul(.54)))}
+  setupLightingModel(){return new LeafLighting(this)}
   setupLighting(builder){
     const lit=super.setupLighting(builder)
     const mode=this.fieldNode.a
     const diagnostic=mode.greaterThan(2.5).select(normalView.mul(.5).add(.5),this.fieldNode.rgb)
     return mode.greaterThan(.5).select(diagnostic,lit)
   }
-  surface(thin,exposure,cover,wet,skin){
-    const optics=centroid(vec4(thin,exposure,cover,wet))
+  surface(thin,exposure,cover,wet,{u,species,petal,evergreen,skin,vein}={}){
+    const enabled=thin!==0&&u.translucency>0
+    // Whatever comes this close to the camera dissolves, pixel by pixel.
+    if(u?.lens>0){
+      const grain=dot(screenCoordinate.xy.floor(),vec2(.06711056,.00583715)).fract().mul(52.9829189).fract()
+      this.maskNode=positionView.length().smoothstep(u.lens*.55,u.lens).greaterThan(grain.mul(.998).add(.001))
+      this.maskShadowNode=bool(true)
+    }
+    // Keep the four existing optics components. The sign of thinness
+    // distinguishes petals without sending another colour per vertex.
+    const amount=enabled&&petal?petal.select(thin.negate(),thin):thin
+    const optics=centroid(enabled?vec4(exposure,cover,wet,amount):vec3(exposure,cover,wet))
     const variation=fwidth(normalView)
     const aa=float(1).div(dot(variation,variation).mul(4).add(1))
-    const film=skin?optics.w.mul(skin.polish.add(1)).saturate():optics.w
+    const film=skin?optics.z.mul(skin.polish.add(1)).saturate():optics.z
     if(skin)this.cuticleNode=skin.finish
-    this.opticsNode=vec4(optics.xyz,film.mul(aa))
+    this.opticsNode=vec3(optics.xy,film.mul(aa))
+    if(enabled){
+      const leaf=new T.Vector3(...leafTransmittance(species,u.translucency))
+      const pass=uniform(leaf)
+      if(!evergreen){
+        const turned=new T.Vector3(...leafTransmittance(species,u.translucency,'autumn'))
+        pass.onRenderUpdate(()=>u.autumn.value>0?turned:leaf)
+      }
+      const flower=petal&&vec3(...leafTransmittance('petal',u.translucency))
+      this.leafTransmissionNode=petal?optics.w.lessThan(0).select(flower,pass).mul(abs(optics.w)):pass.mul(optics.w)
+      if(vein)this.veinNode=this.veinNode?this.veinNode.max(vein):vein
+    }
   }
 }
 

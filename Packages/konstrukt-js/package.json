@@ -8,7 +8,7 @@
     "name": "KonstruktJS",
     "url": "https://github.com/maxliebscher/KonstruktJS.git",
     "ref": "HEAD",
-    "commit": "05b9cf5c39d4513c89bf5618be7c2c1feae9a08b",
+    "commit": "a001d2e64f0cf53687af5adfb78845dc4a6143d3",
     "track": "ref"
   },
   "description": "Procedural structures with terrain contact, water-aware crossings, fences, timber frames, pergolas, pools, playgrounds, masonry, and roads for native C++20 and Three.js web exports. Includes MIT-licensed code adapted from KonstruktJS; not affiliated with its upstream authors.",

@@ -29,7 +29,7 @@ function writePort(out, input, preset, i, seed) {
   out.tiltX = tilt[0]; out.tiltZ = tilt[1]
   out.width = valid(input.width ?? preset.width,'width',1e-5,1e5)
   out.height = valid(input.height ?? preset.height,'height',1e-5,1e5)
-  out.depth = valid(input.depth ?? out.width,'depth',1e-5,1e5)
+  out.depth = valid(input.depth ?? preset.depth ?? out.width,'depth',1e-5,1e5)
   out.gain = valid(input.gain ?? 1,'gain',0,2)
   out.phase = valid(input.phase ?? indexSeed(seed + i*173),'phase')
   return out
@@ -57,13 +57,12 @@ export async function createFire({
   const chase=capacity>1&&(preset==='gas'||preset==='wall')
   const bornCold=!!coldStart&&!['spark','ember','arc'].includes(profile.kind)
   const ignition=bornCold?0:-Infinity
-  const shape = { ...profile, width:width ?? profile.width, height:height ?? profile.height }
+  const shape = { ...profile, width:width ?? profile.width, height:height ?? profile.height, depth }
   if(groundY!=null){
     valid(groundY,'groundY')
     if(!rocket||capacity!==1)throw new RangeError('groundY applies to a single exhaust port')
   }
   let ambient=preset==='vacuum'||preset==='hall'?0:1
-  if (depth !== undefined) ports = ports.map(p=>({depth,...p}))
   const object = new Group()
   object.name = 'FireyJS • ' + preset
   const state = { time:0,power:0,windX:0,windZ:0,draftX:0,draftZ:0,palette:null,fracture:null,burstAt:null,radiance:1,ash:0,soot:0,debug:0,lit:true }
@@ -150,12 +149,23 @@ export async function createFire({
     if(lamp&&active.length===1&&['campfire','barrel','stove','brazier'].includes(preset)){
       lamp.position.y=active[0].y+active[0].height*.405
     }
-    if(lamp&&preset==='wall'&&active.length>1)lamp.position.set(0,.67,0)
-    if(lamp&&preset==='gas'&&active.length>1){
-      lamp.position.set(0,.028,0)
-      lamp.distance=.29
-    }
+    if(lamp&&(preset==='wall'||preset==='gas')&&active.length>1)centreLamp()
     volume?.commit(active.length)
+  }
+  // A row or ring of ports shares one light above its middle. The offsets
+  // keep their proportion to the flames of the stock wall and burner.
+  function centreLamp() {
+    const n=active.length
+    let x=0,y=0,z=0,tall=0,wide=0,radius=0
+    for(let i=0;i<n;i++){
+      const p=active[i]
+      x+=p.x;y+=p.y;z+=p.z;tall+=p.height;wide+=p.width
+    }
+    x/=n;y/=n;z/=n
+    if(preset==='wall'){lamp.position.set(x,y+tall/n*.261,z);return}
+    for(let i=0;i<n;i++)radius=Math.max(radius,Math.hypot(active[i].x-x,active[i].y-y,active[i].z-z))
+    lamp.position.set(x,y+tall/n*.933,z)
+    lamp.distance=(radius+wide/n*.5)*5.92
   }
   function update(seconds) {
     if (disposed) return state

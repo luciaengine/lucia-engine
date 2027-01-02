@@ -3,13 +3,18 @@
   "version": "0.24.1",
   "description": "Procedural grass, crops, vineyards, gardens and woodland for Three.js and WebGPU.",
   "license": "MIT",
-  "type": "module",
-  "sideEffects": false,
-  "homepage": "https://maxliebscher.github.io/WeedsJS/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/maxliebscher/WeedsJS.git"
   },
+  "bugs": {
+    "url": "https://github.com/maxliebscher/WeedsJS/issues"
+  },
+  "type": "module",
+  "sideEffects": [
+    "./src/canopy/worker.js"
+  ],
+  "homepage": "https://maxliebscher.github.io/WeedsJS/",
   "keywords": [
     "three",
     "threejs",
@@ -20,6 +25,7 @@
     "tsl"
   ],
   "main": "./src/field.js",
+  "types": "./src/field.d.ts",
   "exports": {
     ".": "./src/field.js",
     "./grass": "./src/grass.js",
@@ -34,14 +40,46 @@
     "./turf": "./src/turf.js",
     "./rows": "./src/rows.js",
     "./grove": "./src/grove.js",
+    "./grove-nodes": "./src/grove-nodes.js",
     "./floating": "./src/floating.js",
     "./coat": "./src/coat.js",
     "./arches": "./src/arches.js",
-    "./cards": "./src/cards.js"
+    "./cards": "./src/cards.js",
+    "./contact-node": {
+      "types": "./src/contact-node.d.ts",
+      "default": "./src/contact-node.js"
+    },
+    "./limbs": {
+      "types": "./src/limbs.d.ts",
+      "default": "./src/limbs.js"
+    },
+    "./limbs-node": {
+      "types": "./src/limbs-node.d.ts",
+      "default": "./src/limbs-node.js"
+    },
+    "./transmission": {
+      "types": "./src/transmission.d.ts",
+      "default": "./src/transmission.js"
+    },
+    "./transmission-node": {
+      "types": "./src/transmission-node.d.ts",
+      "default": "./src/transmission-node.js"
+    },
+    "./canopy": {
+      "types": "./src/canopy/index.d.ts",
+      "default": "./src/canopy/index.js"
+    },
+    "./canopy/worker": {
+      "types": "./src/canopy/worker.d.ts",
+      "default": "./src/canopy/worker.js"
+    }
   },
   "files": [
     "src",
-    "docs/API.md"
+    "NOTICE",
+    "docs/API.md",
+    "docs/MATURE.md",
+    "docs/BROADLEAVES.md"
   ],
   "scripts": {
     "dev": "vite lab",
@@ -58,8 +96,13 @@
     "three": ">=0.185.1 <0.189.0"
   },
   "devDependencies": {
+    "allweatherjs": "git+https://github.com/maxliebscher/AllWeatherJS.git#fcc75ac9be2605d47d7d13066182d4a1203cd855",
+    "groundsjs": "git+https://github.com/maxliebscher/GroundsJS.git#d475ec5cfc5eeace678a6c20feaae9991093001f",
     "playwright": "1.60.0",
     "three": "0.187.0",
     "vite": "8.2.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

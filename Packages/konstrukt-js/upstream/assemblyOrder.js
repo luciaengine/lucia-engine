@@ -63,7 +63,7 @@ const stages = {
   culvert:['channel-bed','jamb','headwall','wing-wall','lintel','carriageway','wing-cap coping'],
   stairs:['upright','tie brace','stringer','riser tread board',...railing],
   pergola:lattice, trellis:lattice,
-  pavilion:['column','joist','deck-board','column-base','rail tie','saltire',...roof],
+  pavilion:['column','cross-bearer','joist','deck-board','column-base','rail tie','saltire',...roof],
   playTower:['tower-post','deck-brace joist rim-joist end-joist','deck-board','safety-rail','guard-slat post-cap',...roof],
   archBridge:['abutment','arch-rib lamination','cross-tie','plank','guard-post post-collar',
     'lower-rail','baluster','handrail bolt','post-cap finial'],

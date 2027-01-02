@@ -4,7 +4,7 @@ import { animalSpecies, regionalAnimalKeys } from './animals.js'
 // Evaluate when a tile or its weather changes, never once per animal draw.
 export const biomes=Object.freeze({
   meadow:'Meadow',garden:'Garden',hedgerow:'Hedgerow',farmland:'Farmland',
-  woodland:'Woodland',pond:'Pond margin',river:'Riverbank',town:'Town',alpine:'Alpine slopes',
+  woodland:'Woodland',pond:'Pond margin',river:'Riverbank',town:'Town',alpine:'Alpine slopes',sea:'Coastal waters',
 })
 const locations={}
 const garden='garden hedgerow woodland town'
@@ -54,6 +54,10 @@ patch('common-mosquito','pond river garden woodland hedgerow town meadow','air',
 patch('common-midge',banks+' garden meadow farmland','air','swarm',3,10)
 patch('common-pipistrelle','town garden woodland hedgerow pond river meadow farmland','air','night',4,10)
 patch('roach stickleback',banks,'water','any')
+patch('brown-trout','river','water','any')
+patch('european-eel','river sea','water','night')
+patch('atlantic-herring atlantic-mackerel atlantic-cod european-sea-bass common-stingray moon-jellyfish harbour-seal','sea','water','any')
+patch('shore-crab common-starfish','sea','ground','any')
 patch('domestic-cat','town garden hedgerow meadow farmland','ground','any')
 patch('red-fox','woodland hedgerow farmland meadow garden town','ground','any')
 patch('red-squirrel','woodland garden town hedgerow','canopy','day')
@@ -156,7 +160,7 @@ function readSite(site) {
     !Number.isInteger(month)||month<1||month>12||!Number.isFinite(hour)||hour<0||hour>=24||
     !(sunrise>=0&&sunrise<sunset&&sunset<=24)||!Number.isFinite(sunrise+sunset))
     throw new RangeError('Expected a biome, local hour, weather and season or month')
-  const nearWater=site.nearWater??(biome==='pond'||biome==='river')
+  const nearWater=site.nearWater??(biome==='pond'||biome==='river'||biome==='sea')
   const wet=site.moisture??(weather==='rain'?0.94:nearWater?0.79:weather==='cloud'?0.51:0.28)
   const cover=site.cover??(biome==='woodland'||biome==='hedgerow'?0.85:0.33)
   if(!(wet>=0&&wet<=1&&cover>=0&&cover<=1&&Number.isFinite(wet+cover)))
@@ -172,7 +176,7 @@ function inactive(key,rule,s) {
   if(s.range==='central'&&key==='reindeer') return 'Outside Central Europe'
   if(!rule.biomes.includes(s.biome)) return 'Different biome'
   if(s.month<rule.start||s.month>rule.end) return 'Out of season'
-  if((rule.layer==='water'||rule.layer==='shore'&&['river','pond'].includes(s.biome)||
+  if((rule.layer==='water'||s.biome==='sea'||rule.layer==='shore'&&['river','pond'].includes(s.biome)||
     ['dragonfly','damselfly','tree-frog','marsh-frog','water-vole'].includes(key))&&!s.nearWater) return 'Needs nearby water'
   if(rule.layer==='flowers'&&!s.flowers) return 'No flowers available'
   switch(rule.cycle) {

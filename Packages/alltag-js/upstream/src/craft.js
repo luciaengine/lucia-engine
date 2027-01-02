@@ -172,19 +172,25 @@ export function turned(w,id,name,color,profile,{at=[0,0,0],axis='y',crisp=true,n
 }
 
 /** Spoked wheel with felloes, iron tyre and turned hub. Its axle runs along X. */
-export function wheel(w,id,at,R,{width=.07,spokes=10,hub=.10,key=1,color}={}) {
+export function wheel(w,id,at,R,{width=.07,spokes=10,hub=.10,key=1,color,plain=false}={}) {
   const c=color??tone(w,key,oak),h=width/2,f=.085*Math.sqrt(R/.5)
   const loop=(r0,r1,x)=>[[r1,-x],[r1,x],[r0,x],[r0,-x],[r1,-x]],joints=Math.max(5,Math.round(spokes/2))
-  turned(w,id+'.felloe','wood',c,loop(R-f,R-.008,h),{at,axis:'x',n:w.detail(60,36,20),
+  // For a distant wheel one shell can carry both the felloes and tread.
+  const felloe=plain?[[R,h],[R-f,h],[R-f,-h],[R,-h]]:loop(R-f,R-.008,h)
+  turned(w,id+'.felloe','wood',c,felloe,{at,axis:'x',n:w.detail(60,36,20),
     light:u=>Math.abs((u*joints+.25)%1-.5)>.485?.55:.95+.06*wobble(w.seed,key,u,3)})
-  turned(w,id+'.tyre','steel',iron,loop(R-.010,R,h*.98),{at,axis:'x',n:w.detail(60,36,20),wear:.55})
-  turned(w,id+'.hub','wood',tone(w,key+3,oak),[[0,-hub],[.045,-hub],[.058,-hub*.8],[.075,-.03],[.075,.03],[.058,hub*.8],[.045,hub],[0,hub]],{at,axis:'x',n:w.detail(24,16,10)})
-  for (const s of [-1,1]) {
+  turned(w,id+'.tyre','steel',iron,plain?[[R,-h],[R,h]]:loop(R-.010,R,h*.98),{at,axis:'x',n:w.detail(60,36,20),wear:.55})
+  const boss=plain?[[0,-hub],[.067,-hub],[.067,hub],[0,hub]]:
+    [[0,-hub],[.045,-hub],[.058,-hub*.8],[.075,-.03],[.075,.03],[.058,hub*.8],[.045,hub],[0,hub]]
+  turned(w,id+'.hub','wood',tone(w,key+3,oak),boss,{at,axis:'x',n:plain?8:w.detail(24,16,10)})
+  if (!plain) for (const s of [-1,1]) {
     turned(w,id+'.band.'+s,'steel',iron,[[.056,s*hub*.72-.010],[.064,s*hub*.72-.010],[.064,s*hub*.72+.010],[.056,s*hub*.72+.010]],{at,axis:'x',n:w.detail(24,16,10)})
   }
   for (let i=0;i<spokes;i++) {
     const a=(i+.5)*TAU/spokes,d=[0,Math.cos(a),Math.sin(a)]
-    beam(w,id+'.spoke.'+i,add(at,mul(d,.06)),add(at,mul(d,R-f+.01)),[.030,.042],{side:[1,0,0],color:tone(w,key+i+7,oak),key:key+i,cut:.009,taper:.82,rough:.0006})
+    const idSpoke=id+'.spoke.'+i,a0=add(at,mul(d,.06)),a1=add(at,mul(d,R-f+.01)),wood=tone(w,key+i+7,oak)
+    if (plain) w.sweep(idSpoke,'wood',wood,[a0,a1],[.019,.025],{normal:[1,0,0],n:4,cap:false})
+    else beam(w,idSpoke,a0,a1,[.030,.042],{side:[1,0,0],color:wood,key:key+i,cut:.009,taper:.82,rough:.0006})
   }
 }
 

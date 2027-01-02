@@ -20,7 +20,7 @@ const emitters={
     w.frame=new Matrix4().makeRotationX(-m.lift).setPosition(0,ty,tz)
     const L=front-back,at=t=>back+t*L,body=[[0,at(0)-.10],[.030,at(0)-.10],[.042,at(0)-.075],[.034,at(0)-.045],[.030,at(0)-.03],[.100,at(0)-.02],[.152,at(0)],[.152,at(.018)],[.140,at(.026)],[.138,at(.16)],
       [.146,at(.165)],[.146,at(.18)],[.135,at(.185)],[.126,at(.40)],[.134,at(.405)],[.134,at(.42)],[.120,at(.425)],[.112,at(.52)],[.120,at(.525)],[.120,at(.54)],[.108,at(.545)],[.086,at(.90)],[.094,at(.905)],[.094,at(.92)],[.088,at(.925)],[.112,at(.985)],[.106,at(1)],[m.bore,at(1)],[m.bore,at(1)-.34]]
-    turned(w,'barrel','brass',bronze,body,{axis:'z',n:w.detail(40,24,12),wear:.12,dirt:.25})
+    turned(w,'barrel','brass',bronze,body,{axis:'z',n:w.detail(38,22,10),wear:.12,dirt:.25})
     turned(w,'bore','brass',0x15120d,[[m.bore*.98,at(1)-.33],[0,at(1)-.32]],{axis:'z',n:w.detail(20,12,8),wear:0})
     turned(w,'trunnions','brass',bronze,[[0,-.245],[.046,-.245],[.046,.245],[0,.245]],{axis:'x',n:w.detail(18,12,8)})
     if (w.lod!=='far') {
@@ -71,6 +71,10 @@ const emitters={
   gabion(w,b,m) {
     const {radius:R,height:H,stakes:N}=m,rods=[0x7d6446,0x6b543a,0x8c7353,0x5f4b35]
     for (let i=0;i<N;i++) { const a=i/N*TAU,h=i%3?m.stake-.02-.09*rnd(w.seed,i):m.stake;pole(w,'stake.'+i,[R*cos(a),0,R*sin(a)],[R*cos(a),h,R*sin(a)],[.017,.013],{color:tone(w,i,rods),key:i,bow:0,n:w.detail(7,5,4),steps:1}) }
+    if (b.near) for (let i=0;i<N;i++) {
+      const a=i/N*TAU
+      cord(w,'lash.'+i,path(32,t=>[R*cos(a)+.031*cos(t*TAU*3),H-.082+.044*t,R*sin(a)+.031*sin(t*TAU*3)]),.005)
+    }
     // Rods pass before one stake and behind the next, the row above the other way round.
     if (w.lod==='far') {
       w.skin('weave','wood',rods[0],N*2,10,(u,v,i,j)=>{const a=u*TAU,r=R+(j%2?.020:.004);return [r*cos(a),.01+v*(H-.02),-r*sin(a),u*9,v*4,(j%2?.95:.45)+.12*rnd(w.seed,i%(N*2)+j*31)]},{seam:true,wear:0,dirt:.15})
@@ -95,6 +99,10 @@ const emitters={
     const n=w.detail(44,24,12),rows=[[R*.85,H-.055],[R*.86,H+.01],[R*.70,H+.065],[.050,H+.125],[.042,H+.14],[.075,H+.17],[.115,m.neck]]
     w.skin('neck','cloth',leather,n,rows.length-1,(u,v,i,j)=>{const [r,y]=rows[j],f=j>1?.16*Math.min(1,(j-1)/2)*cos(u*TAU*11):0,q=r*(1+f*.9);return [q*sin(u*TAU),y-(j===rows.length-1?.012*abs(sin(u*TAU*5.5)):0),q*cos(u*TAU),u*4,v*1.2,.80+.9*f]},{seam:true,wear:.3,dirt:.1})
     cord(w,'tie',path(w.detail(26,16,9),t=>[.052*cos(t*TAU*2),H+.128+.012*t,.052*sin(t*TAU*2)]),.006)
+    if (!b.far) {
+      cord(w,'knot',path(28,t=>[.052+.009*sin(2*t*TAU),H+.136+.012*sin(t*TAU),.017*cos(t*TAU)]),.005)
+      w.sweep('seam','cloth',0x392519,rows.slice(0,5).map(([r,y])=>[0,y,r*(y>H+.01?1.144:1)]),.0025)
+    }
     cord(w,'tie.end',[[.05,H+.135,.01],[.10,H+.10,.03],[.135,H+.045,.045],[.17,H+.012,.05]],.006)
   },
   fireBasket(w,b,m) {
@@ -112,22 +120,38 @@ const emitters={
     w.skin('ash','earth',0x3a3632,w.detail(18,12,8),2,(u,v)=>[R*.86*v*cos(u*TAU),P+.12+.03*(1-v),-R*.86*v*sin(u*TAU),u,v,.8],{seam:true,centre:true,reverse:true,wear:0,dirt:0})
   },
   mountingBlock(w,b,m) {
-    const X0=m.steps*m.going/2,D=m.depth
+    const X0=m.steps*m.going/2,D=m.depth,limestone=[0x887f6c,0x948b78,0x787263]
     for (let i=0;i<m.steps;i++) {
       const W=(m.steps-i)*m.going,x0=X0-W,n=m.steps-i,y=i*m.rise
       let x=x0
       for (let k=0;k<n;k++) {
         const e=k===n-1?X0:x0+(k+1)*m.going+(rnd(w.seed,i*7+k)-.5)*.10,key=i*7+k+3,top=y+m.rise,worn=k===0
+        // Point-tool dressing left on the exposed faces of the risers.
+        const marks=w.detail(29,15,0)
+        if (worn) for (let j=0;j<marks;j++) {
+          const z=((j+rnd(w.seed,31*j+key)*.55)/marks-.5)*(D-.092),base=y+.035+.039*rnd(w.seed,j+key)
+          w.skin('chisel.'+i+'.'+j,'clay',0x635c50,1,2,(u,v)=>[
+            x+.0016,base+v*(.042+.048*rnd(w.seed,51*j+key)),z+v*.021+u*.004*sin(v*PI),u,v,.85+.3*v
+          ])
+        }
         // Tread of the open step is hollowed by boots.
-        if (worn&&w.lod!=='far') {
+        if (worn) {
           const U=w.detail(14,8,3),V=w.detail(16,9,3),L=e-x-.004,c=(x+e)/2
-          block(w,'stone.'+i+'.'+k,'clay',tone(w,key,ashlar),[[y,L/2,D/2,c,0],[top-.024,L/2,D/2,c,0]],{cut:.012,wear:.1})
+          block(w,'stone.'+i+'.'+k,'clay',tone(w,key,limestone),[[y,L/2-.012,D/2-.012,c,0],[y+.012,L/2,D/2,c,0],[top-.024,L/2,D/2,c,0]],{cut:.012,wear:.1})
           const lid=(u,v)=>{const g=sin(u*PI)*sin(v*PI),e2=Math.min(u,1-u,v,1-v);return [c+(.5-u)*(L-.012*(1-Math.min(1,e2*30))),top-.018*g**.8-.010*(1-Math.min(1,e2*22)),(v-.5)*(D-.012)]}
-          w.skin('tread.'+i,'clay',tone(w,key,ashlar),U,V,(u,v)=>{const p=lid(u,v);return [...p,p[0]/.28,p[2]/.28,1.05]},{wear:.1})
-          for (const s of [0,1]) { w.skin('edge.x.'+i+'.'+s,'clay',tone(w,key,ashlar),V,1,(u,v)=>{const p=lid(s,s?u:1-u);return [p[0],mix(top-.024,p[1],v),p[2],p[2]/.28,v*.1,.95]},{wear:.1});w.skin('edge.z.'+i+'.'+s,'clay',tone(w,key,ashlar),U,1,(u,v)=>{const p=lid(s?1-u:u,s);return [p[0],mix(top-.024,p[1],v),p[2],p[0]/.28,v*.1,.95]},{wear:.1}) }
+          w.skin('tread.'+i,'clay',tone(w,key,limestone),U,V,(u,v,a,b)=>{
+            const p=lid(u,v),traffic=sin(u*PI)*sin(v*PI)
+            return [...p,p[0]/.28,p[2]/.28,.75+.43*traffic+.14*rnd(w.seed,a*53+b+i)]
+          },{wear:.35,dirt:.24})
+          for (const s of [0,1]) { w.skin('edge.x.'+i+'.'+s,'clay',tone(w,key,limestone),V,1,(u,v)=>{const p=lid(s,s?u:1-u);return [p[0],mix(top-.024,p[1],v),p[2],p[2]/.28,v*.1,.95]},{wear:.1});w.skin('edge.z.'+i+'.'+s,'clay',tone(w,key,limestone),U,1,(u,v)=>{const p=lid(s?1-u:u,s);return [p[0],mix(top-.024,p[1],v),p[2],p[0]/.28,v*.1,.95]},{wear:.1}) }
           // One true corner keeps the surveyed height at the back of the top step.
-          if (i===m.steps-1) block(w,'arris','clay',tone(w,key,ashlar),[[top-.026,L/2,.03,c,-D/2+.032],[top,L/2-.004,.026,c,-D/2+.032]],{cut:.006})
-        } else dressed(w,'stone.'+i+'.'+k,[(x+e)/2,y,0],[e-x-.004,m.rise,D],key)
+          if (i===m.steps-1) block(w,'arris','clay',tone(w,key,limestone),[[top-.026,L/2,.03,c,-D/2+.032],[top,L/2-.004,.026,c,-D/2+.032]],{cut:.006})
+        } else {
+          const a=(e-x)/2-.003,c=(x+e)/2
+          block(w,'stone.'+i+'.'+k,'clay',tone(w,key,limestone),[
+            [y,a-.009,D/2-.01,c],[y+.012,a,D/2,c],[top-.014,a,D/2,c],[top,a-.012,D/2-.012,c]
+          ],{cut:.019,dirt:.28})
+        }
         x=e
       }
     }
@@ -172,8 +196,18 @@ const emitters={
       beam(w,'post.'+s,[s*H,0,0],[s*H,m.post-.045,0],[.14,.14],{side:[1,0,0],color:tone(w,s+2,grey),key:s+2,cut:.016,rough:0})
       block(w,'head.'+s,'wood',tone(w,s+2,grey),[[m.post-.046,.07,.07,s*H,0],[m.post,.035,.035,s*H,0]],{cut:.016})
       stone(w,'wedge.'+s,[s*(H+.03),.05,.03],[.048,.05,.048],{key:s+20,color:0x8b8068,rough:.05})
+      for (const y of [m.rail-.087,m.rail+.086]) {
+        block(w,'strap.'+s+'.'+y,'steel',iron,[[y-.016,.073,.071,s*H],[y+.016,.073,.071,s*H]],{cut:.016,dirt:.24})
+        for (const t of signs) pole(w,'stud.'+s+'.'+y+'.'+t,[s*H,y,t*.069],[s*H,y,t*.074],.012,{name:'steel',color:iron,bow:0,n:6,steps:1})
+      }
+      beam(w,'knee.'+s,[s*H,m.rail-.39,0],[s*(H-.36),m.rail-.025,0],[.075,.078],{side:[0,0,1],cut:.008,color:tone(w,s+4,grey)})
+      for (const t of signs) pole(w,'peg.'+s+'.'+t,[s*H,m.rail,t*.065],[s*H,m.rail,t*.074],.017,
+        {name:'wood',color:oak[0],bow:0,n:w.detail(12,8,6),steps:1})
+      hoop(w,'ferrule.'+s,[s*(H+.114),m.rail,0],s>0?.046:.050,.006,{axis:'x'})
+      // A saddle plate seats the staple against the round underside.
+      hoop(w,'saddle.'+s,[s*.45,m.rail,0],.049,.005,{axis:'x'})
       // Rubbed rings on staples through the rail.
-      hoop(w,'ring.'+s,[s*.45,m.rail-.092,.052],.036,.006,{axis:'z',n:w.detail(22,14,8)});pole(w,'staple.'+s,[s*.45,m.rail-.052,-.055],[s*.45,m.rail-.052,.060],.007,{name:'steel',color:iron,bow:0,n:6,steps:1})
+      hoop(w,'ring.'+s,[s*.45,m.rail-.092,.052],.036,.006,{axis:'z',n:w.detail(22,14,8)});pole(w,'staple.'+s,[s*.45,m.rail-.048,-.055],[s*.45,m.rail-.052,.060],.007,{name:'steel',color:iron,bow:0,n:6,steps:1})
     }
     pole(w,'rail',[-H-.15,m.rail,0],[H+.15,m.rail,0],[.050,.046],{color:tone(w,8,oak),key:8,bow:0,n:w.detail(14,9,6)})
     // A halter rope left hanging.

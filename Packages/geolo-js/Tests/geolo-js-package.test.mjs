@@ -12,6 +12,7 @@ import {
   formation,
   formations,
   gravelData,
+  hull,
   listGeoloCatalog,
   lithologies,
   outcrop,
@@ -199,4 +200,20 @@ test('compile() and createLuciaGeoloSite() batch formations and stones into Thre
   }
   built.dispose();
   assert.ok(built.meshes.every((m) => m.geometry.disposed));
+});
+
+test('hull preserves input order and tsingy shallow corridors remain watertight', () => {
+  const pts = [[1, 1], [-1, 1], [1, -1], [-1, -1]];
+  const copy = pts.map((p) => [...p]);
+  const out = hull(pts);
+  assert.deepEqual(pts, copy);
+  assert.equal(out.length, 4);
+
+  const shallow = formation({ kind: 'tsingy', form: 'corridor', size: [4, 3, 2.2], seed: 42, lod: 'far' });
+  assert.equal(shallow.audit.boundaryEdges, 0);
+  assert.ok(shallow.audit.signedVolume > 0);
+  assert.throws(
+    () => formation({ kind: 'tsingy', form: 'corridor', size: [4, 3, 1.0], seed: 42, lod: 'far' }),
+    RangeError,
+  );
 });

@@ -1,4 +1,5 @@
 import { Float32BufferAttribute, Uint16BufferAttribute, Vector3 } from 'three'
+import { aquaticSkin } from './aquatic-skin.js'
 
 function readScenes(gltf) {
   if (!gltf?.scenes?.length) throw new TypeError('Expected gltf.scenes')
@@ -52,6 +53,7 @@ function readScenes(gltf) {
         geo.deleteAttribute('_bones').deleteAttribute('_blend')
         geo.setAttribute('skinIndex',joints).setAttribute('skinWeight',blend)
       }
+      if (anchors.aquatic) aquaticSkin(mat,geo,scene.userData)
       if (!geo.boundingSphere) geo.computeBoundingSphere()
       const bound = geo.boundingSphere
       radius = Math.max(radius, mesh.position.length() + bound.center.length() + bound.radius)
@@ -111,6 +113,7 @@ export function disposeInsectLibrary(models) {
         // The GLB owns its pigment. Releasing a generated close material
         // separately decrements the reference count of shared coat tiles.
         if (lod!==model.close && part.mat.map) resources.add(part.mat.map)
+        if (lod!==model.close && model.anchors?.aquatic && part.mat.normalMap) resources.add(part.mat.normalMap)
       }
     }
   }

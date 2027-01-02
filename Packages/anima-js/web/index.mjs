@@ -9,6 +9,7 @@ export {
   makeAnimalView,
   makeInsectView,
   makeAnimalGroup,
+  makeFishSchool,
   makeInsectGroup,
   makeAnimalMotion,
   makeFieldInsect,

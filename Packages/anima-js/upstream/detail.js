@@ -26,7 +26,7 @@ function fibers(part,model,amount) {
   const coat=hooved?hoofCoat(model):null
   const furLength=coat==='hide'?.0039:coat==='short'?.0048:coat==='fleece'?.0144:.0086
   const stride=animalSpecies[model.key]?.motion==='stride'
-  const swimmer=animalSpecies[model.key]?.pack==='riverbank'||model.key==='otter'
+  const swimmer=animalSpecies[model.key]?.pack==='riverbank'||model.key==='otter'||model.key==='harbour-seal'
   const rodent=animalSpecies[model.key]?.pack==='farmSmall'
   const persian=model.key.startsWith('persian-'),forest=model.key.startsWith('norwegian-')
   const longhair=persian||forest,siam=model.key.startsWith('siamese-')
@@ -35,7 +35,7 @@ function fibers(part,model,amount) {
   const woodland=!a.uv&&animalSpecies[model.key]?.motion==='bound'
   const chestFur=(id,x,y)=>longhair&&id>=2&&id<=4&&x>model.anchors.head[0]-.048*size&&
     y<model.anchors.jaw[1]-.015*size&&y>model.foot*.314
-  const bodyLength=persian?.033:forest?.0265:siam?.0051:swimmer?.0043:rodent?(model.key==='guinea-pig'?.012:.0044):hooved?furLength:model.key==='bernese-mountain-dog'?.018:stride?.0092:.011
+  const bodyLength=persian?.033:forest?.0265:siam?.0051:model.key==='harbour-seal'?.0018:swimmer?.0043:rodent?(model.key==='guinea-pig'?.012:.0044):hooved?furLength:model.key==='bernese-mountain-dog'?.018:stride?.0092:.011
   const count=p.count,nt=part.triangles
   const A=new Vector3(),B=new Vector3(),C=new Vector3(),N=new Vector3(),D=new Vector3()
   const across=new Vector3(),tip=new Vector3(),tint=new Vector3()

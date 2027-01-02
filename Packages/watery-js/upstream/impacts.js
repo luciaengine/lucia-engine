@@ -50,11 +50,13 @@ float computeShoreWetness(float worldY, float waterLevel, float waveHeight, floa
  * Create a zero-allocation ring buffer of water impact ripples (`[x, z, startTime, strength]` per slot).
  *
  * @param {object} [options]
- * @param {number} [options.maxImpacts=16]
- * @param {number} [options.decaySeconds=3.5]
+ * @param {number} [options.maxImpacts=16] At most MAX_IMPACTS, the size of uImpacts.
+ * @param {number} [options.decaySeconds=3.5] Kept on the ring for the host.
+ *   IMPACT_RIPPLE_GLSL has its own fixed decay.
  */
 export function createImpactRing({ maxImpacts = MAX_IMPACTS, decaySeconds = 3.5 } = {}) {
-  const capacity = Math.max(1, Math.floor(maxImpacts))
+  // The shader reads MAX_IMPACTS slots. A later one would never be drawn.
+  const capacity = Math.min(MAX_IMPACTS, Math.max(1, Math.floor(maxImpacts)))
   const buffer = new Float32Array(capacity * 4)
   let cursor = 0
   let written = 0

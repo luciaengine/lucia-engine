@@ -102,8 +102,38 @@ const emitters={
     for (const s of signs) {beam(w,'gutter.z'+s,[-X+.01,.018,s*(D-.030)],[X-.01,.018,s*(D-.030)],[.05,.006],{side:[0,0,1],name:'zinc',color:zinc,rough:0});beam(w,'gutter.x'+s,[s*(X-.030),.018,-D+.01],[s*(X-.030),.018,D-.01],[.05,.006],{side:[1,0,0],name:'zinc',color:zinc,rough:0})}
     if (w.lod==='near') for (const s of signs) for (let i=0;i<17;i++) turned(w,'rivet.'+s+'.'+i,'steel',cast,s>0?[[.008,.007],[.005,.012],[0,.013]]:[[0,-.013],[.005,-.012],[.008,-.007]],{at:[(i-8)*.145,S,s*D],axis:'z',n:6})
     for (const [k,sx] of [-.42,.42].entries()) for (const s of signs) {const l=rows(-.004).slice(1);w.sweep('rib.'+k+'.'+s,'steel',zinc,l.map(([y,x,z])=>[sx*mix(1,nx/X*1.2,limit((y-S)/(H-S))),y,s*z]),[.012,.006],{normal:[1,0,0],n:4})}
-    turned(w,'collar','steel',cast,[[m.pipe+.05,H-.004],[m.pipe+.05,H+.012],[m.pipe+.012,H+.020],[m.pipe+.012,H+.05],[m.pipe,H+.055]],{n:w.detail(32,20,12)});w.skin('crown','zinc',zinc,4,1,(u,v,i)=>{const [x,z]=[[nx,-nz],[nx,nz],[-nx,nz],[-nx,-nz],[nx,-nz]][i];return [x*v,H,z*v,x*v/.28,z*v/.28,1]},{centre:true})
-    turned(w,'pipe','zinc',zinc,[[m.pipe,H],[m.pipe,m.top]],{n:w.detail(32,20,12)});for (const y of [m.top-.02]) turned(w,'pipe.ring.'+y,'steel',cast,[[m.pipe,y-.018],[m.pipe+.012,y-.014],[m.pipe+.012,y+.014],[m.pipe,y+.018]],{n:w.detail(32,20,12)})
+    // Each octant must end on a vertex so the crown meets all four corners.
+    const count=w.detail(32,24,16)
+    turned(w,'collar','steel',cast,[[m.pipe+.05,H-.004],[m.pipe+.05,H+.012],[m.pipe+.012,H+.020],[m.pipe+.012,H+.05],[m.pipe,H+.055]],{n:count})
+    // Close the transition around the flue, leaving the throat open.
+    w.skin('crown','zinc',zinc,count,1,(u,v)=>{
+      const a=u*TAU,c=cos(a),s=sin(a),q=Math.max(abs(c),abs(s))
+      const x=c*mix(m.pipe,nx/q,v),z=s*mix(m.pipe,nz/q,v)
+      return [x,H,z,x/.28,z/.28,1]
+    },{seam:true})
+    turned(w,'pipe','zinc',zinc,[[m.pipe,H],[m.pipe,m.top],[m.pipe-.005,m.top],[m.pipe-.005,H]],{n:count})
+    for (const y of [m.top-.02]) turned(w,'pipe.ring.'+y,'steel',cast,[[m.pipe,y-.018],[m.pipe+.012,y-.014],[m.pipe+.012,y+.014],[m.pipe,y+.018]],{n:count})
+    // Rolled standing seams on the two short faces.
+    for (const s of signs) for (const t of signs) {
+      const pts=rows(-.004).slice(1).map(([y,x,z])=>[x*s,y,z*t*.58])
+      w.sweep('fold.'+s+'.'+t,'steel',cast,pts,[.009,.006],{normal:[0,0,1],n:6})
+    }
+    // Removable inclined baffles over the grease trough.
+    for (let i=-12;i<=12;i++) {
+      const x=i*.094
+      beam(w,'baffle.'+i,[x,.063,-D+.038],[x,.063,D-.038],[.084,.009],{
+        side:[1,.46,0],name:'zinc',color:zinc,rough:0,cut:.003})
+    }
+    for (const s of signs) {
+      beam(w,'support.'+s,[-X+.02,.034,s*.48],[X-.02,.034,s*.48],[.035,.023],
+        {side:[0,0,1],name:'steel',color:cast,rough:0})
+      // Riveted lifting handles on each side of the folded skirt.
+      for (const t of signs) {
+        const x=t*.75
+        w.sweep('handle.'+s+'.'+t,'steel',cast,[[x-.10,.06,s*D],[x-.085,.06,s*(D+.009)],
+          [x+.085,.06,s*(D+.009)],[x+.10,.06,s*D]],.004,{n:w.detail(10,8,5),wear:.55})
+      }
+    }
     // Damper key and the four hanging rods.
     bar(w,'damper.stem',[m.pipe-.01,m.top-.05,0],[m.pipe+.07,m.top-.05,0],.006,cast);b.box('damper.key','brass',[m.pipe+.075,m.top-.05,0],[.008,.024,.09],{color:brass,radius:.003})
     for (const i of signs) for (const j of signs) {const x=i*m.rods[0],z=j*m.rods[1],id=i+'.'+j,t=1-(1-limit(Math.min((X-m.rods[0])/(X-nx),(D-m.rods[1])/(D-nz))))**(1/1.7),y=mix(S,H,t);bar(w,'rod.'+id,[x,y-.01,z],[x,m.top,z],.007,cast);turned(w,'eye.'+id,'steel',cast,[[.03,y-.02],[.03,y+.012],[.010,y+.024]],{at:[x,0,z],n:w.detail(12,8,6)})}

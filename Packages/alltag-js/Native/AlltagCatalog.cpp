@@ -869,7 +869,7 @@ void PoseStreet(PoseBuilder& pb, const AlltagCatalogEntry& entry)
         pb.SetRig("door", Math::HingeInPlace(Math::kAxisY, -door * 1.15f, Mathematics::Vector3(-0.455f, 0.16f, 0.49f)));
         pb.FourFeet(0.46f, 0.43f);
         pb.Anchor("door-handle", "hand", Mathematics::Vector3(0.37f, 1.03f, 0.50f), "door", Math::kAxisX);
-        pb.Anchor("telephone", "use", Mathematics::Vector3(0.415f, 1.28f, -0.05f));
+        pb.Anchor("telephone", "use", Mathematics::Vector3(0.0f, 1.43f, -0.24f));
         pb.Box("booth", Mathematics::Vector3(0.0f, 1.195f, 0.0f), Mathematics::Vector3(1.10f, 2.39f, 1.02f));
         pb.Box("door", Mathematics::Vector3(0.0f, 1.155f, 0.45f), Mathematics::Vector3(0.91f, 1.99f, 0.10f), "door");
         pb.Access(1.06f, 1.20f);

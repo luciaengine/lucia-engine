@@ -1,6 +1,6 @@
 # Credits and redistribution
 
-The [MIT license](LICENSE) covers animaJS code, documentation and original geometry. The 252 original models consist of 12 butterflies, nine lowland insects and 231 animals in the [wildlife packs](assets/animals.json). Each original GLB contains the full license in `asset.extras.license`. All gallery images and animations are renders of the models in this repository.
+The [MIT license](LICENSE) covers animaJS code, documentation and original geometry. The 266 original models consist of 12 butterflies, nine lowland insects and 245 animals in the [wildlife packs](assets/animals.json). Each original GLB contains the full license in `asset.extras.license`. All gallery images and animations are renders of the models in this repository.
 
 ## Optional sculpted animals
 
@@ -74,3 +74,33 @@ The articulated cat and fox use original procedural poses, joint weights, invers
 - Eadweard Muybridge, [Animal locomotion, plate 716](https://commons.wikimedia.org/wiki/File:Animal_locomotion._Plate_716_(Boston_Public_Library).jpg), Boston Public Library, public domain. The walk cycle also draws on measured [overground cat locomotion](https://pmc.ncbi.nlm.nih.gov/articles/PMC4137248/) and [crouched gait](https://pubmed.ncbi.nlm.nih.gov/8899606/).
 
 No third-party rig, animation track, footage or photograph is embedded in the animal packs. The references above retain their own terms.
+
+## Forest stream demo
+
+[WeedsJS](https://github.com/maxliebscher/WeedsJS/tree/e77e1dfe76c0d726bd64e31d4befcfbeb12228b7) and [AllWeatherJS](https://github.com/maxliebscher/AllWeatherJS/tree/4cdd9a40fd5213f17d17a15e8ab302f883368a52) are MIT-licensed development dependencies pinned to the linked commits. The demo uses AllWeatherJS daylight and mist. `example/stag-beech.bin` and `example/stag-shoots.bin` derive from the WeedsJS beech stand in `lab/stands.js` and `lab/wood.bin`. The loader, opening materials and preparation tool adapt `lab/packed.js`, `lab/opening.js` and `scripts/bake-start.mjs`, respectively. See the [WeedsJS notice](https://github.com/maxliebscher/WeedsJS/blob/e77e1dfe76c0d726bd64e31d4befcfbeb12228b7/NOTICE) for the beech scaffold attribution and the [AllWeatherJS notice](https://github.com/maxliebscher/AllWeatherJS/blob/4cdd9a40fd5213f17d17a15e8ab302f883368a52/NOTICE) for method references.
+
+```text
+MIT License
+
+Copyright (c) 2026 maxliebscher
+Copyright (c) 2026 Max Liebscher and AllWeatherJS contributors
+Copyright (c) 2026 SamG-Coder and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```

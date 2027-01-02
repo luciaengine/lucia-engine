@@ -166,8 +166,11 @@ function face(g,kind,id,labels) {
     frame('#bfbc99',.005)
     text('HEUTE',.148,.084,paper)
     text('vom Hof',.241,.074,'#d8bc74','italic')
-    for (const [i,s] of (labels.prices??['Äpfel   1,20','Birnen   1,40','Trauben   2,10']).entries()) {
-      text(s,.407+i*.14,.087,'#efead4','italic')
+    const prices=labels.prices??['Äpfel   1,20','Birnen   1,40','Trauben   2,10']
+    // Longer lists close up so the last row stays above the footer.
+    const step=Math.min(.14,.42/Math.max(1,prices.length-1))
+    for (const [i,s] of prices.entries()) {
+      text(s,.407+i*step,.087*step/.14,'#efead4','italic')
     }
     text('DM / kg',.879,.053,'#e7cb8d','normal')
   } else if (id==='produce') {
@@ -220,7 +223,9 @@ export function createGraphics({labels={},draw,canvas=()=>document.createElement
   return {
     get(plan,panel) {
       if (disposed) throw new Error('Graphics bank is disposed')
-      const key=[plan.kind,panel.id,plan.style.year,draw?plan.id:'',+(panel.width/panel.height).toFixed(3)].join('/')
+      const name=[plan.kind,panel.id,plan.style.year,draw?plan.id:'',+(panel.width/panel.height).toFixed(3)].join('/')
+      // A custom draw may read anything in the plan or panel.
+      const key=draw?JSON.stringify([plan,panel]):name
       if (bank.has(key)) return bank.get(key)
       const c=canvas()
       const aspect=panel.width/panel.height
@@ -232,7 +237,7 @@ export function createGraphics({labels={},draw,canvas=()=>document.createElement
       const map=new CanvasTexture(c)
       map.colorSpace=SRGBColorSpace
       map.anisotropy=4
-      const material=new MeshStandardMaterial({name:'print.'+key,map,alphaTest:.42,roughness:.72,
+      const material=new MeshStandardMaterial({name:'print.'+name,map,alphaTest:.42,roughness:.72,
         polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1})
       bank.set(key,material)
       return material

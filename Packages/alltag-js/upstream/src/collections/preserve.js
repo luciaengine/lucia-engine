@@ -309,14 +309,35 @@ export function pickleWeight(b,plan) {
   halfStones(b,'stone',m.radius,m.thickness,m.gap,m.hole,m.notch,[0,0,0],{color:saltGlaze,wear:.45,dirt:(x,y)=>y<.004?.6:.15})
   for (const s of signs) {
     const z=s*m.gap*.5,k=b.detail(48,28,12)
+    // Glaze pooled around the lift hole.
+    const lip=Array.from({length:k/2+1},(_,i)=>{
+      const a=i*2*Math.PI/k,r=m.hole+.004
+      return [r*Math.cos(a),m.thickness-.0008,z+s*r*Math.sin(a)]
+    })
+    b.tube('lip.'+s,'clay',lip,.0015,{steps:k/2,sides:6,color:0x866342,wear:.7})
+    // Pressed arc follows the rim. Leave the gripping notch clear.
+    for (const side of signs) {
+      const arc=Array.from({length:k/2+1},(_,i)=>{
+        const a=.1+i*2/k*1.25,r=m.radius-.014
+        return [side*r*Math.cos(a),m.thickness-.0008,z+s*r*Math.sin(a)]
+      })
+      b.tube('rib.'+s+'.'+side,'clay',arc,.0016,{steps:k/2,sides:6,color:0x987754,wear:.56})
+    }
+    // Unglazed contact ridge left by stacking the stones in the kiln.
+    b.tube('foot.'+s,'clay',Array.from({length:k+1},(_,i)=>{
+      const a=.12+i*(Math.PI-.24)/k,r=m.radius-.019
+      return [r*Math.cos(a),.0008,z+s*r*Math.sin(a)]
+    }),.0012,{steps:k,sides:5,color:0x855937,dirt:.31})
     // Brine has left a pale salt line round the upper edge and a crust on top.
     b.tube('brine.line.'+s,'earth',Array.from({length:k+1},(_,i)=>{
       const a=.25+i*(Math.PI-.5)/k
-      return [(m.radius+bevel+.0003)*Math.cos(a),m.thickness*.62,z+s*(m.radius+bevel+.0003)*Math.sin(a)]
+      const d=Math.abs(a-Math.PI/2),w=m.notch/m.radius
+      const r=m.radius+bevel-(d<w?m.notch*.5*Math.cos(d/w*Math.PI/2):0)
+      return [r*Math.cos(a),m.thickness*(.62+.04*Math.sin(6*a)),z+s*r*Math.sin(a)]
     }),.0007,{steps:k,sides:4,color:0xd8d2c2})
-    if (!b.far) for (let i=0;i<5;i++) {
-      const a=.5+i*.5+jitter(plan,'crust',i+(s>0?5:0),.2),r=m.radius*(.45+.3*sample(plan.seed,'crust-r',i,s))
-      b.ball('salt.crust.'+s+'.'+i,'earth',[r*Math.cos(a),m.thickness,z+s*r*Math.sin(a)],[.006,.0006,.004],
+    if (!b.far) for (let i=0;i<9;i++) {
+      const a= .35+i*.30+jitter(plan,'crust',i+(s>0?5:0),.2),r=m.radius*(.45+.3*sample(plan.seed,'crust-r',i,s))
+      b.ball('salt.crust.'+s+'.'+i,'earth',[r*Math.cos(a),m.thickness,z+s*r*Math.sin(a)],[.001+.0025*sample(plan.seed,'salt',i,s),.0005,.0015],
         {n:6,rot:[0,a,0],color:0xe1dccd})
     }
   }

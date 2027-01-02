@@ -1,6 +1,6 @@
 import { Matrix4, Vector2, Vector3 } from 'three'
 import { animalSpecies } from './animals.js'
-import { makeFrame, orient, offset, smooth, TAU } from './frame.js'
+import { makeFrame, orient, offset, smooth, TAU, followPath } from './frame.js'
 import { makeBirdSupport } from './bird-support.js'
 import { birdLegs,birdSteps,foldDigits } from './bird-legs.js'
 import { makePaddles } from './bird-paddles.js'
@@ -13,11 +13,22 @@ import { gamebirdKeys, yardSwimmers, youngBirdKeys, makeGamebird } from './gameb
 // birds hop there, which the walking gait cannot show.
 export const strollingBirdKeys=new Set(['magpie','starling'])
 
+// Adult birds on the ground or water take wing when a frame asks for flight.
+// Flight has its own silhouette, so its sampler is built on first use.
+function takingWing(sample,options) {
+  const {model,ground,water}=options
+  if(youngBirdKeys.has(model.key)||typeof (ground??water)?.sample!=='function')return sample
+  let air
+  return frame=>frame.gait==='flight'?
+    (air??=makeBird({...options,activity:'flight',ground:ground??water}))(frame):sample(frame)
+}
+
 export function makeBird(options={}) {
   const {model,ground,water,bed,perch,path,phase=0,wingControl}=options
   let {activity}=options
-  if(gamebirdKeys.has(model?.key)||yardSwimmers.has(model?.key)&&['ground','walk','alert','forage'].includes(activity))
-    return makeGamebird(options)
+  if(gamebirdKeys.has(model?.key))return makeGamebird(options)
+  if(yardSwimmers.has(model?.key)&&['ground','walk','alert','forage'].includes(activity))
+    return takingWing(makeGamebird(options),options)
   const entry=animalSpecies[model.key], profile=entry.profile
   activity=activity??entry.activity
   const {key}=model
@@ -105,18 +116,19 @@ export function makeBird(options={}) {
   const speed=TAU/(quick?3.29:flyHigh?7.34:4.65+L)
   const cycle=profile==='wagtail'?5.72:Math.max(1.42,3.8-1.6*L)
 
-  function soaring(t,wind) {
+  function soaring(t,wind,facing=phase) {
     const a=t*speed+phase, c=Math.cos(a), s=Math.sin(a)
     const r=patrolRadius
     let dx=c,dz=0.71*s
     if (path) {
-      path(t,uv)
-      path(t-0.007,before)
-      path(t+0.007,after)
+      followPath(path,t,uv)
+      followPath(path,t-0.007,before)
+      followPath(path,t+0.007,after)
       if(!Number.isFinite(uv.x+uv.y+before.x+before.y+after.x+after.y))
         throw new RangeError('Bird path must return finite metre coordinates')
       dx=after.x-before.x
       dz=after.y-before.y
+      if(dx*dx+dz*dz<=1e-14) {dx=Math.cos(facing);dz=Math.sin(facing)}
     } else uv.set(r*s,-0.71*r*c)
     surface.sample(uv.x,uv.y,t,base)
     const stroke=wingControl?.stroke??(hz*t+phase)
@@ -169,13 +181,18 @@ export function makeBird(options={}) {
       const r=swim?Math.min(0.94,L*1.52):wade?0.39:Math.min(L,0.39)
       uv.set(Math.sin(a)*r,-0.49*r*Math.cos(a))
       if(path) {
-        path(t,uv);path(t-.007,before);path(t+.007,after)
+        followPath(path,t,uv);followPath(path,t-.007,before);followPath(path,t+.007,after)
         if(!Number.isFinite(uv.x+uv.y+before.x+before.y+after.x+after.y))throw new RangeError('Bird path must return finite metre coordinates')
       }
       const site=support||surface
       site.sample(uv.x,uv.y,t,base)
       heading.copy(base.forward).multiplyScalar(Math.cos(a)).addScaledVector(base.across,0.49*Math.sin(a))
-      if(path&&after.distanceToSquared(before)>1e-14)heading.copy(base.forward).multiplyScalar(after.x-before.x).addScaledVector(base.across,after.y-before.y)
+      // A path that stands still has no tangent. Keep the host's facing.
+      if(path) {
+        const moving=after.distanceToSquared(before)>1e-14,face=frame.heading??phase
+        heading.copy(base.forward).multiplyScalar(moving?after.x-before.x:Math.cos(face))
+          .addScaledVector(base.across,moving?after.y-before.y:Math.sin(face))
+      }
       orient(pose,base.up,heading)
       const y=swim?ay*((swan?0.224:0.285)+(waterTrack?.heave??0.029)*Math.sin(t*3.71+phase)): -model.foot*(wade&&!bed?0.797:1)
       offset(pose.position,base,0,y,0)
@@ -192,10 +209,15 @@ export function makeBird(options={}) {
     }
     return true
   }
+  // A grounded or perched adult takes wing when a frame asks for flight.
+  const canLeave=!flight&&!youngBirdKeys.has(key)&&typeof (ground??water)?.sample==='function'
+  let air
   return frame=>{
+    if(canLeave&&frame.gait==='flight')
+      return (air??=makeBird({...options,activity:'flight',ground:ground??water}))(frame)
     const t=pose.seconds=frame.seconds
     if(!Number.isFinite(t)) throw new TypeError('Expected finite elapsed seconds')
-    if (flight) soaring(t,frame.wind)
+    if (flight) soaring(t,frame.wind,frame.heading)
     else if (!settled(frame,t)) return null
     const observed=groundTrack&&!flight&&(!branch||wingControl?.feeding)?sampleBirdGroundTrack(key,t,groundSample):null
     const sway=Math.sin(t*2.49+phase)
@@ -287,7 +309,7 @@ export function makeBird(options={}) {
     if(upright&&swim)transforms.tail.premultiply(transforms.body)
     if(stream||flight&&owl)transforms.tail.setPosition(v.copy(tail).applyMatrix4(transforms.body))
     if(flight) transforms.tail.multiply(temp.makeScale(1,1,1+(1-folded)*(.08+0.32*glide+0.63*(wingControl?.lift??0))))
-    if(steps)steps(pose,t,plant)
+    if(steps)steps(pose,t,plant,undefined,undefined,frame.heading)
     else if(legs&&!walking) for(let j=0;j<2;j++) {
       const sign=j*2-1,theta=t*cycle+phase+j*Math.PI
       if(trailing) {

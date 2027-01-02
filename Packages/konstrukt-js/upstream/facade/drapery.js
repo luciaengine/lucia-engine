@@ -1,9 +1,9 @@
 import { counts, measures } from '../limits.js'
 import { Vector3 } from 'three'
+import { draw } from './draw.js'
 
 const tau = Math.PI * 2, mix = (a, b, t) => a + (b - a) * t, soft = t => t * t * (3 - 2 * t), clamp = t => Math.min(1, Math.max(0, t))
-/** Even draws from 0 to 1 for whole numbers. */
-export const draw = (a, b = 0) => { let h = Math.imul(a + 374761393, 668265263) ^ Math.imul(b + 982451653, 1274126177); h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296 }
+export { draw }
 
 /**
  * Curtain of heavy cloth between s0 and s1, from y0 up to y1: close pleats at the heading that open into deep, uneven folds.

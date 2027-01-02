@@ -93,7 +93,7 @@ void AccumulateGerstnerWave(float sx, float sz,
                             float steepness, float wavelength, float speed, float time,
                             float& tx, float& ty, float& tz,
                             float& bx, float& by, float& bz,
-                            float& dispY)
+                            float& dispX, float& dispY, float& dispZ)
 {
     const float len = std::hypot(dirX, dirZ);
     const float dx = len > 1e-6f ? dirX / len : 1.0f;
@@ -113,7 +113,9 @@ void AccumulateGerstnerWave(float sx, float sz,
     bx += -dx * dz * sSin;
     by += dz * sCos;
     bz += -dz * dz * sSin;
+    dispX += dx * (a * cosF);
     dispY += a * sinF;
+    dispZ += dz * (a * cosF);
 }
 
 std::uint32_t NextLcg(std::uint32_t& state)
@@ -183,17 +185,34 @@ WaveSample SampleWaveHeight(float x, float z, float time, const WaveSampleParams
     const float px = -wz;
     const float pz = wx;
 
-    const float sx = x - params.FlowDirX * params.FlowSpeed * time;
-    const float sz = z - params.FlowDirZ * params.FlowSpeed * time;
+    const float flowX = params.FlowDirX * params.FlowSpeed * time;
+    const float flowZ = params.FlowDirZ * params.FlowSpeed * time;
 
     float tx = 1.0f, ty = 0.0f, tz = 0.0f;
     float bx = 0.0f, by = 0.0f, bz = 1.0f;
-    float dispY = 0.0f;
+    float dispX = 0.0f, dispY = 0.0f, dispZ = 0.0f;
 
-    AccumulateGerstnerWave(sx, sz, wx, wz, 0.16f * windAmp, 14.0f, 1.00f, time, tx, ty, tz, bx, by, bz, dispY);
-    AccumulateGerstnerWave(sx, sz, wx * 0.85f + px * 0.52f, wz * 0.85f + pz * 0.52f, 0.12f * windAmp, 8.5f, 1.15f, time, tx, ty, tz, bx, by, bz, dispY);
-    AccumulateGerstnerWave(sx, sz, wx * 0.72f - px * 0.69f, wz * 0.72f - pz * 0.69f, 0.09f * windAmp, 4.8f, 1.30f, time, tx, ty, tz, bx, by, bz, dispY);
-    AccumulateGerstnerWave(sx, sz, -wx * 0.35f + px * 0.93f, -wz * 0.35f + pz * 0.93f, 0.06f * windAmp, 2.6f, 1.45f, time, tx, ty, tz, bx, by, bz, dispY);
+    auto evalGerstner = [&](float sx, float sz) {
+        tx = 1.0f; ty = 0.0f; tz = 0.0f;
+        bx = 0.0f; by = 0.0f; bz = 1.0f;
+        dispX = 0.0f; dispY = 0.0f; dispZ = 0.0f;
+        AccumulateGerstnerWave(sx, sz, wx, wz, 0.16f * windAmp, 14.0f, 1.00f, time, tx, ty, tz, bx, by, bz, dispX, dispY, dispZ);
+        AccumulateGerstnerWave(sx, sz, wx * 0.85f + px * 0.52f, wz * 0.85f + pz * 0.52f, 0.12f * windAmp, 8.5f, 1.15f, time, tx, ty, tz, bx, by, bz, dispX, dispY, dispZ);
+        AccumulateGerstnerWave(sx, sz, wx * 0.72f - px * 0.69f, wz * 0.72f - pz * 0.69f, 0.09f * windAmp, 4.8f, 1.30f, time, tx, ty, tz, bx, by, bz, dispX, dispY, dispZ);
+        AccumulateGerstnerWave(sx, sz, -wx * 0.35f + px * 0.93f, -wz * 0.35f + pz * 0.93f, 0.06f * windAmp, 2.6f, 1.45f, time, tx, ty, tz, bx, by, bz, dispX, dispY, dispZ);
+    };
+
+    // Invert horizontal Gerstner displacement so height and normal are evaluated at
+    // the rest-plane point that ends up above (x, z), matching src/buoyancy.js.
+    float sourceX = x;
+    float sourceZ = z;
+    for (int i = 0; i < 4; ++i)
+    {
+        evalGerstner(sourceX - flowX, sourceZ - flowZ);
+        sourceX = x - dispX;
+        sourceZ = z - dispZ;
+    }
+    evalGerstner(sourceX - flowX, sourceZ - flowZ);
 
     const float cx = by * tz - bz * ty;
     const float cy = bz * tx - bx * tz;

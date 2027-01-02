@@ -18,9 +18,9 @@ function woodFern(b,rng,h,variant){
   const {vec,direction,across,paint,leaf}=h
   const root=vec(),up=vec(0,1,0)
   const colors=[
-    [0x186c3a,0x228d47,0x52ac46],
-    [0x136850,0x248753,0x6bae47],
-    [0x206639,0x37883a,0x6ea63d]
+    [0x2f5a22,0x436f2a,0x6c943a],
+    [0x345526,0x4b6c2f,0x7b9a42],
+    [0x395c24,0x50752c,0x809d3e]
   ][variant]
   const greens=colors.map((c,i)=>paint(c,[0x71632d,0x8c7c34,0xaea74e][i],.79,leaf))
   const rib=paint(0x74974d,0xaa8041,.46),stipe=paint(0x436930,0x775024,.35)

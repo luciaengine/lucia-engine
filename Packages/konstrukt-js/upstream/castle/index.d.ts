@@ -1,4 +1,5 @@
 import type { BufferGeometry, Group, Material, MeshStandardMaterial } from 'three'
+import type { RoomMaterial, RoomOpening } from '../terrain/webgpu.js'
 
 /** `[x, z]` in metres. */
 export type PlanPoint = readonly number[]
@@ -6,11 +7,13 @@ export type GroundHeight = (x: number, z: number) => number
 export type CastleMaterial = 'stone' | 'brick' | 'tiles' | 'rubble' | 'dressed' | 'core' | 'earth' | 'paving' | 'cobbles' | 'slate' | 'lead' | 'thatch' | 'plaster' | 'timber' | 'door' | 'glass' | 'void' | 'iron' | (string & {})
 /** Wall coordinates: `u` along the wall, `v` height, `d` depth behind the face. */
 export interface WallMap { (u: number, v: number, d?: number): number[]; readonly length: number; readonly du: number; readonly slope: number; normal(u?: number): number[]; tangent(u?: number): number[] }
-export interface WallOpening { u: number; v: number; w: number; h: number; head?: 'flat' | 'round' | 'pointed' | 'segment'; /** Of a segmental head. */ rise?: number; depth?: number; back?: CastleMaterial | null; trim?: boolean; lights?: number; transom?: number; bars?: number; sill?: boolean }
+export interface WallOpening extends RoomOpening { u: number; v: number; w: number; h: number; head?: 'flat' | 'round' | 'pointed' | 'segment'; /** Of a segmental head. */ rise?: number; depth?: number; back?: CastleMaterial | null; trim?: boolean; lights?: number; transom?: number; bars?: number; sill?: boolean }
 export interface Parapet { breast: number; merlon: number }
 export const PARAPET: Parapet
 
 export class Stonework {
+  /** Use the borrowed material on openings with back: 'glass'. */
+  constructor(options?: { rooms?: RoomMaterial })
   /** Broken edge as height by position. While it is set, every part keeps only what lies below. */
   cut?: ((x: number, z: number) => number) | null
   /** Leaves out what stands behind openings, for roofless walls. */

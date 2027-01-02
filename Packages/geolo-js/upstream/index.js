@@ -55,7 +55,7 @@ export function compile(input={}) {
   const sectionTerrains=new Map()
   const sectionLinings=[]
   for(const section of sections) {
-    if(section.lining)sectionLinings.push({...section.lining,id:section.id+'/lining',rock:section.rock??rock})
+    if(section.lining)sectionLinings.push({...section.lining,id:section.id+'/lining',rock:section.lining.rock??section.rock??rock})
     if(section.terrain)sectionTerrains.set(section.id,section.terrain)
   }
   const localTerrain=id=>id.includes('/')?sectionTerrains.get(id.slice(0,id.lastIndexOf('/')))??terrain:terrain
@@ -113,6 +113,8 @@ export function compile(input={}) {
     })
     add(raw,{...info,audit:raw.audit,colliders},{...spec,rock:raw.rock})
   }
+  // Whatever rests on an excluded support leaves with it.
+  const cleared=new Set()
   for(const spec of detached?[detached,...plan]:plan) {
     const {id,size=[1,.6,.8],x=0,z=0,restOn=[]}=spec
     if(typeof id!=='string'||!id||seen.has(id)) throw Error('Missing or duplicate stone id '+id)
@@ -122,7 +124,10 @@ export function compile(input={}) {
     const material=spec.rock??rock
     const split=spec===detached?wall.detached:null
     const span=split?split.bounds.max.map((v,k)=>v-split.bounds.min[k]):size
-    if(excluded(x,z,.51*Math.hypot(...span),exclude)) continue
+    if(restOn.some(k=>cleared.has(k))||excluded(x,z,.51*Math.hypot(...span),exclude)) {
+      cleared.add(id)
+      continue
+    }
     if(Math.max(...size)<metresPerPixel&&!restOn.length&&!required.has(id)) {
       fines.push({id,x,z,material,diameter:size[0],area:Math.PI*size[0]*size[2]/4,color:lithologies[material].color})
       continue
@@ -229,7 +234,7 @@ export class Corridor {
         continue
       }
       if(!affected.has(id))changed.push(id)
-      const linings=section.lining?[{...section.lining,id:id+'/lining',rock:section.rock??input.rock}]:[]
+      const linings=section.lining?[{...section.lining,id:id+'/lining',rock:section.lining.rock??section.rock??input.rock}]:[]
       staged.set(id,compile({...input,terrain,sections:[],pieces:plans.get(id).pieces,formations:[],cliff:null,linings}))
     }
     // Publish only after every replacement compiled successfully.

@@ -160,7 +160,7 @@ function strip(model, role, color, site, sections, offset, width, info = {}, ext
   })
 }
 
-function archFrame(site, start, end, springStart, springEnd, rise) {
+export function archFrame(site, start, end, springStart, springEnd, rise) {
   const horizontal = end - start
   const dy = springEnd - springStart
   const chord = Math.hypot(horizontal, dy)
@@ -197,7 +197,7 @@ function profileCourse(site, stations, elevation, offset = 0, extendEnds = 0) {
 
 // Bond courses on shared survey stations. The half-stone offset changes
 // the joints, never the grade or the seam shared by two adjacent courses.
-function* blocks(segments, count, stagger = false) {
+export function* blocks(segments, count, stagger = false) {
   let start = 0
   for (let i = 1; start < segments; i++) {
     const end = Math.min(segments, Math.round((i - (stagger ? .5 : 0)) * segments / count))

@@ -1,20 +1,13 @@
 // Random stream, branch growth and round wood shared by trees and shrubs. CPU only.
 import * as THREE from 'three'
+import {stream, tau} from './random.js'
 
-export function stream(seed) {
-  let a = seed >>> 0
-  const next = () => {
-    a = a + 0x6d2b79f5 | 0
-    let t = Math.imul(a ^ a >>> 15, 1 | a)
-    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
-    return ((t ^ t >>> 14) >>> 0) / 4294967296
-  }
-  next.range = (a, b) => a + (b - a) * next()
-  next.pick = list => list[Math.floor(next() * list.length)]
-  return next
-}
+export {stream, tau}
 
-export function skeleton(f, r) {
+export const clamp01 = x => Math.max(0, Math.min(1, x))
+export const ease = x => THREE.MathUtils.smoothstep(x, 0, 1)
+
+export function skeleton(f, r, footY) {
   const nodes = [], add = (p, parent, dir) => nodes.push({ p, parent, dir, n: 0, pull: new THREE.Vector3() }) - 1
   const stems = f.stems ?? 1
   for (let s = 0; s < stems; s++) {
@@ -24,15 +17,25 @@ export function skeleton(f, r) {
       d.x += r.range(-1, 1) * f.crook * 0.25; d.z += r.range(-1, 1) * f.crook * 0.25; d.y = 1; d.normalize()
       last = add(nodes[last].p.clone().addScaledVector(d, f.step), last, d.clone())
     }
+    // Raise only inverted leaders, before distributing the scaffolds.
+    if (footY !== undefined && nodes[2].p.y <= footY) {
+      const rise = footY + 0.5 * f.step - nodes[2].p.y
+      for (const n of nodes) n.p.y += rise
+    }
     // Scaffold limbs, so that the crown opens instead of following one leader.
     const limbsHere = stems > 1 ? 1 : f.up ? 9 : 5, turn = r() * 6.28
     for (let b = 0; b < limbsHere; b++) {
-      const az = turn + b * 2.4 + r.range(-0.3, 0.3), rise = f.up ? 1.6 : r.range(0.45, 1.0), dir = new THREE.Vector3(Math.cos(az), rise, Math.sin(az)).normalize()
+      const az = turn + b * 2.4 + r.range(-0.3, 0.3), rise = f.scaffoldRise ?? (f.up ? 1.6 : r.range(0.45, 1.0)), dir = new THREE.Vector3(Math.cos(az), rise, Math.sin(az)).normalize()
       let at = stems > 1 ? last : f.up ? last - (last < 24 ? Math.round(b * last / 9) : b * 3) : last - b % 3
-      const count = Math.round(f.crown[0] * r.range(0.45, 0.65) / f.step)
+      if (f.firstFork) at = Math.round(f.firstFork + (last - f.firstFork) * b / limbsHere)
+      const plan = f.scaffold?.(dir, b)
+      if (plan) at = plan.at
+      const count = plan?.steps ?? Math.round(f.crown[0] * r.range(0.45, 0.65) / f.step)
       for (let i = 0; i < count; i++) {
         dir.x += r.range(-1, 1) * f.crook * 0.7; dir.y += r.range(-1, 1) * f.crook * 0.7; dir.z += r.range(-1, 1) * f.crook * 0.7; dir.normalize()
+        f.guide?.(dir, nodes[at], plan, (i + 1) / count)
         at = add(nodes[at].p.clone().addScaledVector(dir, f.step), at, dir.clone())
+        if (plan) nodes[at].bough = b
       }
     }
   }
@@ -42,20 +45,21 @@ export function skeleton(f, r) {
     const u = new THREE.Vector3(r.range(-1, 1), r.range(-1, 1), r.range(-1, 1)), l = u.length()
     if (l > 1 || r() > 0.25 + l * l) continue
     const lump = 1 + 0.16 * Math.sin(u.x * 5 + f.points) * Math.cos(u.z * 4.2) + 0.1 * Math.sin(u.y * 6)
-    targets.push(new THREE.Vector3(u.x * f.crown[0] * lump, f.centre + u.y * f.crown[1] * (u.y < 0 ? 0.85 : 1), u.z * f.crown[2] * lump))
+    if (f.target) targets.push(f.target(u, lump))
+    else targets.push(new THREE.Vector3(u.x * f.crown[0] * lump, f.centre + u.y * f.crown[1] * (u.y < 0 ? 0.85 : 1), u.z * f.crown[2] * lump))
   }
   for (let round = 0; round < 90 && targets.length; round++) {
     const live = new Set()
     for (const t of targets) {
       let best = -1, d = (round < 3 ? f.crown[0] : f.reach) ** 2
-      for (let i = 0; i < nodes.length; i++) { const e = nodes[i].p.distanceToSquared(t); if (e < d) { d = e; best = i } }
+      for (let i = f.firstFork ?? 0; i < nodes.length; i++) { const e = nodes[i].p.distanceToSquared(t); if (e < d) { d = e; best = i } }
       if (best >= 0) { const n = nodes[best]; n.pull.add(t.clone().sub(n.p).normalize()); n.n++; live.add(best) }
     }
     const fresh = []
     for (const i of live) {
       const n = nodes[i], d = n.pull.clone().normalize().multiplyScalar(0.62).addScaledVector(n.dir, 0.38)
       d.x += r.range(-1, 1) * f.crook; d.y += r.range(-1, 1) * f.crook + (f.up ?? 0); d.z += r.range(-1, 1) * f.crook
-      d.normalize(); n.pull.set(0, 0, 0); n.n = 0
+      d.normalize(); f.guide?.(d, n); n.pull.set(0, 0, 0); n.n = 0
       // Balanced pulls would sprout the same twig for ever.
       if (n.grown?.some(g => g.dot(d) > 0.82) || n.grown?.length > 2) continue
       ;(n.grown ??= []).push(d)
@@ -65,11 +69,15 @@ export function skeleton(f, r) {
     targets = targets.filter(t => !fresh.some(i => nodes[i].p.distanceToSquared(t) < f.kill ** 2))
     if (nodes.length > 5000) break
   }
+  return pipeRadii(nodes, f.tip)
+}
+
+function pipeRadii(nodes, tip) {
   const area = new Float32Array(nodes.length)
   nodes.forEach(n => { n.kids = [] })
   nodes.forEach((n, i) => { if (n.parent >= 0) nodes[n.parent].kids.push(i) })
   for (let i = nodes.length - 1; i >= 0; i--) {
-    if (!area[i]) area[i] = f.tip ** 2.3
+    if (!area[i]) area[i] = tip ** 2.3
     nodes[i].radius = area[i] ** (1 / 2.3)
     if (nodes[i].parent >= 0) area[nodes[i].parent] += area[i] * 1.02
   }
@@ -109,16 +117,19 @@ export function limbs(nodes, f, close = false) {
     x.normalize(); z.crossVectors(x, d)
     return Array.from({ length: sides + 1 }, (_, i) => {
       const a = i / sides * Math.PI * 2, o = x.clone().multiplyScalar(Math.cos(a)).addScaledVector(z, Math.sin(a)), flare = n.p.y < 0.35 ? 1 + (0.35 - n.p.y) * 1.1 : 1
+      if (f.ridge) return f.ridge(n, o, i / sides, flare)
       return { p: n.p.clone().addScaledVector(o, n.radius * flare), o, u: i / sides }
     })
   }
   nodes.forEach(n => {
     if (n.parent < 0) return
-    const a = nodes[n.parent], sides = close ? n.radius > 0.05 ? 18 : n.radius > 0.015 ? 10 : 6 : n.radius > 0.05 ? 10 : n.radius > 0.02 ? 6 : 4, thin = a.radius > n.radius * 1.9 ? { ...a, radius: n.radius * 1.25 } : a
+    const a = nodes[n.parent], sides = f.sides ? f.sides(n) : close ? n.radius > 0.05 ? 18 : n.radius > 0.015 ? 10 : 6 : n.radius > 0.05 ? 10 : n.radius > 0.02 ? 6 : 4, thin = a.radius > n.radius * (f.branchRatio ?? 1.9) ? { ...a, radius: n.radius * 1.25 } : a
+    if(!sides)return
     const A = ringAt(thin, a.parent < 0 ? n.dir : a.dir, sides), B = ringAt(n, n.dir, sides)
     // Bark that peels in plates shows several colours side by side.
     const tone = i => { const h = Math.abs(Math.sin(Math.floor(i / 2 + n.p.y * 1.7) * 12.9898 + Math.floor(n.p.y * 2.3 + i * 0.37) * 78.233)) * 43758.5453 % 1; return h < 0.3 ? bark : flakes[Math.floor((h - 0.3) / 0.7001 * flakes.length)] }
     for (let i = 0; i < sides; i++) for (const [q, v] of [[A[i], 0], [A[i + 1], 0], [B[i + 1], 1], [A[i], 0], [B[i + 1], 1], [B[i], 1]]) {
+      if (f.ridge) { pos.push(...q.p.toArray()); nor.push(...q.o.toArray()); uv.push(q.u, q.p.y); col.push(...q.color); continue }
       if (close) { pos.push(...q.p.toArray()); nor.push(...q.o.toArray()); uv.push(q.u * Math.max(0.03, n.radius * 6.28), v ? n.along : a.along); if (flakes) c.copy(tone(i)); col.push(c.r, c.g, c.b); continue }
       if (flakes) c.copy(tone(i)); pos.push(...q.p.toArray()); nor.push(...q.o.toArray()); uv.push(q.u * Math.max(0.15, n.radius * 6), q.p.y * 1.0); const k = 0.85 + 0.15 * v; col.push(c.r * k, c.g * k, c.b * k)
     }

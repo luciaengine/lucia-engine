@@ -1,3 +1,4 @@
+import { stitches, quads } from '../still.js'
 import { signs } from '../geometry.js'
 import { TAU, mix, path, curve } from '../skin.js'
 import { crafted, beam, block, turned, tone, oak } from '../craft.js'
@@ -20,6 +21,9 @@ function amphora(w,id,x,k) {
 const emitters={
   amphoraStand(w) {
     amphora(w,'amphora',0,2)
+    if (w.lod!=='far') for (const [i,[y,r]] of [[.62,.165],[.631,.165],[.72,.158]].entries()) {
+      w.sweep('slip.'+i,'clay',0x783c28,path(48,t=>[r*sin(TAU*t),y,r*cos(TAU*t)]),[.003,.0015],{closed:true,n:6})
+    }
     const wood=tone(w,5,oak)
     turned(w,'ring','wood',wood,[[.108,.275],[.150,.275],[.158,.285],[.158,.312],[.150,.322],[.112,.322],[.104,.312],[.104,.285],[.108,.275]],{n:w.detail(40,24,16)})
     turned(w,'ring.low','wood',wood,[[.050,.11],[.085,.11],[.085,.135],[.050,.135],[.050,.11]],{n:w.detail(32,20,12)})
@@ -82,6 +86,14 @@ const emitters={
     // Leather seat, wrapped over the rails and sagging a little.
     const k=w.detail(24,14,8),hide=0x74452b,at=(u,v,d)=>[mix(-.262,.262,u),.480-.030*sin(u*PI)-d-(Math.abs(u-.5)>.46?.004:0),mix(-.175,.175,v),u*1.9,v*1.2,.92+.06*sin(u*PI)]
     w.skin('seat','cloth',hide,k,2,(u,v)=>at(u,1-v,0),{wear:.35})
+    for (const s of signs) {
+      const row=u=>at(u,s>0?1:0,0).slice(0,3)
+      w.skin('hem.'+s,'cloth',0x56321f,k,1,(u,v)=>at(u,s>0?1:0,.005*v),{reverse:s>0})
+      if (b.near) quads(w,'thread.'+s,'cloth',0xd1a977,stitches(path(k,u=>{
+        const [x,y,z]=row(u)
+        return [x,y+.0004,z-s*.007]
+      }),[0,1,0]))
+    }
     w.skin('seat.under','cloth',hide,k,2,(u,v)=>at(u,v,.005),{})
     for (const s of signs) w.skin('seat.wrap.'+s,'cloth',hide,w.detail(10,6,4),1,(u,v)=>{const a=mix(.5*PI,-.7*PI,u);return [s*(.262+.0165*cos(a)),.467+.0165*sin(a)-.001,mix(-.175,.175,v),u,v,1]},{reverse:s>0})
   },

@@ -1,6 +1,7 @@
-import {BufferGeometry,Color,DataTexture,LinearFilter,LinearMipmapLinearFilter,DoubleSide,Float32BufferAttribute,Mesh,MeshStandardMaterial,Vector3} from 'three'
+import {BufferGeometry,Color,DataTexture,LinearFilter,LinearMipmapLinearFilter,DoubleSide,Float32BufferAttribute,Mesh,MeshDepthMaterial,MeshStandardMaterial,RGBADepthPacking,Vector3} from 'three'
 import {cellSeed,positive,random,finite} from './seed.js'
 import {blade,cluster,template,tau,vinePixels} from './vine-form.js'
+import {leafTransmittance,patchLeafShader} from './transmission.js'
 
 const v=(...args)=>new Vector3(...args)
 const offset=(p,d,length)=>p.clone().addScaledVector(d,length)
@@ -134,7 +135,7 @@ function bloom(g,p,yaw,level){
     const f=i/count,r=.053*(1-.82*f)
     const radial=side.clone().applyAxisAngle(axis,i*2.4)
     const tangent=axis.clone().cross(radial)
-    const part={color:new Color(0xf65775).lerp(new Color(0x860f34),f)}
+    const part={color:new Color(0xf65775).lerp(new Color(0x860f34),f),petal:true}
     const base=g.vertex(p,axis,part,0,0,.4)
     const tip=offset(p,radial,r).addScaledVector(axis,.02+.031*f)
     for(let j=-2;j<=2;j++){
@@ -171,7 +172,7 @@ function surfaceMap(){
   return map.clone()
 }
 
-export function createClimbingPlant({curves,species='houseVine',lod='near',seed=1,season='summer',radius=.033,density=1,fruit=false}={}){
+export function createClimbingPlant({curves,species='houseVine',lod='near',seed=1,season='summer',radius=.033,density=1,fruit=false,translucency=1,receiveShadow=true,castShadow=false}={}){
   const level=levels.indexOf(lod)
   if(level<0||!Object.hasOwn(palettes,species)||!['spring','summer','autumn','winter'].includes(season))
     throw new RangeError('Invalid climber lod, species or season')
@@ -179,13 +180,15 @@ export function createClimbingPlant({curves,species='houseVine',lod='near',seed=
   positive(radius,'radius')
   positive(density,'density')
   finite(seed,'seed')
+  const leaf=new Vector3(...leafTransmittance(species,translucency,species==='ivy'?'summer':season))
   const uv=[],positions=[],colors=[],normals=[],flex=[],indices=[]
   const grape=new Color(0x423157),bark=new Color(0x674023)
   const g=template({indices,vertex(p,n,part,u,w,light=1){
     const c=part.kind===3?grape:part.color??bark
     if(part.base&&species==='houseVine')uv.push(u,w*.5)
     else if(part.kind===9)uv.push(u,.51+w*part.scale)
-    else uv.push(.002,.001)
+    // Both signs sample the neutral corner of the clamped atlas.
+    else uv.push(part.petal?-.002:.002,.001)
     positions.push(p.x,p.y,p.z)
     normals.push(n.x,n.y,n.z)
     colors.push(c.r*light,c.g*light,c.b*light)
@@ -201,8 +204,8 @@ export function createClimbingPlant({curves,species='houseVine',lod='near',seed=
   const map=surfaceMap()
   const material=new MeshStandardMaterial({map,color:new Color(1.42,1.42,1.42),vertexColors:true,side:DoubleSide})
   const time={value:0},wind={value:0}
-  material.customProgramCacheKey=()=>'weedsjs-climbing-plant-v1'
-  material.onBeforeCompile=shader=>{
+  material.customProgramCacheKey=()=>'weedsjs-climbing-plant-v2/'+species+'/'+!!translucency
+  function bend(shader){
     shader.uniforms.vineTime=time
     shader.uniforms.vineWind=wind
     shader.vertexShader='attribute float flex; uniform float vineTime, vineWind;\n'+shader.vertexShader.replace(
@@ -211,12 +214,30 @@ export function createClimbingPlant({curves,species='houseVine',lod='near',seed=
       transformed.x+=vineWind*(.004*sin(phase)*smoothstep(0.,1.,position.y)+.018*flex*sin(phase*2.+position.y*4.));
       transformed.y+=vineWind*.013*flex*cos(phase*2.3);`)
   }
+  material.onBeforeCompile=shader=>{
+    bend(shader)
+    if(!translucency)return
+    shader.uniforms.uWeedsLeaf={value:leaf}
+    shader.uniforms.uWeedsPetal={value:new Vector3(...leafTransmittance('petal',translucency))}
+    shader.vertexShader='uniform vec3 uWeedsLeaf,uWeedsPetal; varying vec3 vWeedsPass;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>',`#include <begin_vertex>
+      vWeedsPass=uv.x<0.?uWeedsPetal:(flex>0.?uWeedsLeaf:vec3(0.));`)
+    shader.fragmentShader='varying vec3 vWeedsPass;\n'+shader.fragmentShader
+    patchLeafShader(shader,{pass:'vWeedsPass',vein:species==='houseVine'?'(sampledDiffuseColor.r-.71)*4.':'0.'})
+  }
   const mesh=new Mesh(geometry,material)
+  mesh.receiveShadow=receiveShadow
+  mesh.castShadow=castShadow
+  if(castShadow){
+    mesh.customDepthMaterial=new MeshDepthMaterial({side:DoubleSide,depthPacking:RGBADepthPacking})
+    mesh.customDepthMaterial.onBeforeCompile=bend
+  }
   return {mesh,update(seconds,strength=.5){
     time.value=finite(seconds,'seconds')
     wind.value=finite(strength,'strength')
   },dispose(){
     map.dispose()
+    mesh.customDepthMaterial?.dispose()
     geometry.dispose()
     material.dispose()
   }}

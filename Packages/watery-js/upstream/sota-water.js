@@ -46,8 +46,9 @@ void main() {
     return;
   }
 
-  // Solid obstacle mask (rocks, piers, hulls)
-  float obsC = texture(uObstacleMap, advectedUv).r;
+  // Solid obstacle mask (rocks, piers, hulls). It lies in the current window
+  // and stays put: only the field is advected.
+  float obsC = texture(uObstacleMap, vUv).r;
   if (obsC > 0.5) {
     fragOut = vec2(0.0);
     return;
@@ -63,10 +64,10 @@ void main() {
   vec2 uvU = advectedUv + vec2(0.0, uTexelSize.y);
 
   // Neumann reflection at obstacle boundaries: substitute hC so dh/dn = 0
-  float hL = texture(uObstacleMap, uvL).r > 0.5 ? hC : texture(uPrevField, uvL).r;
-  float hR = texture(uObstacleMap, uvR).r > 0.5 ? hC : texture(uPrevField, uvR).r;
-  float hD = texture(uObstacleMap, uvD).r > 0.5 ? hC : texture(uPrevField, uvD).r;
-  float hU = texture(uObstacleMap, uvU).r > 0.5 ? hC : texture(uPrevField, uvU).r;
+  float hL = texture(uObstacleMap, vUv - vec2(uTexelSize.x, 0.0)).r > 0.5 ? hC : texture(uPrevField, uvL).r;
+  float hR = texture(uObstacleMap, vUv + vec2(uTexelSize.x, 0.0)).r > 0.5 ? hC : texture(uPrevField, uvR).r;
+  float hD = texture(uObstacleMap, vUv - vec2(0.0, uTexelSize.y)).r > 0.5 ? hC : texture(uPrevField, uvD).r;
+  float hU = texture(uObstacleMap, vUv + vec2(0.0, uTexelSize.y)).r > 0.5 ? hC : texture(uPrevField, uvU).r;
 
   float laplacian = (hL + hR + hD + hU) - 4.0 * hC;
   float c2 = uWaveSpeed * uWaveSpeed;
@@ -147,6 +148,21 @@ export function createSWERippleField({
       originTexelZ = tz
       originWorldX = tx * texelWorldSize + 0
       originWorldZ = tz * texelWorldSize + 0
+
+      // Queued impulses keep their place in the world.
+      if (dx !== 0 || dz !== 0) {
+        let kept = 0
+        for (let i = 0; i < impulseCount; i++) {
+          const u = impulses[4 * i] - dx / safeSize, v = impulses[4 * i + 1] - dz / safeSize
+          if (u < 0 || u > 1 || v < 0 || v > 1) continue
+          impulses[4 * kept] = u
+          impulses[4 * kept + 1] = v
+          impulses[4 * kept + 2] = impulses[4 * i + 2]
+          impulses[4 * kept + 3] = impulses[4 * i + 3]
+          kept++
+        }
+        impulseCount = kept
+      }
 
       shiftResult.dx = dx
       shiftResult.dz = dz
@@ -398,11 +414,16 @@ export function createWaterAudioBus() {
     size: 0,
   }
 
+  let emitting = 0, gaps = false
+
   function off(type, fn) {
     const list = listeners[type]
     if (!list) return
     const idx = list.indexOf(fn)
-    if (idx !== -1) list.splice(idx, 1)
+    if (idx === -1) return
+    // A running emit keeps its index: leave a gap and close it afterwards.
+    if (emitting) { list[idx] = null; gaps = true }
+    else list.splice(idx, 1)
   }
 
   function on(type, fn) {
@@ -425,10 +446,24 @@ export function createWaterAudioBus() {
     scratchEvent.impulse = impulse
     scratchEvent.size = size
 
-    for (let i = 0; i < list.length; i++) {
-      list[i](scratchEvent)
+    let called = 0
+    emitting++
+    try {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i]) { list[i](scratchEvent); called++ }
+      }
+    } finally {
+      if (--emitting === 0 && gaps) {
+        gaps = false
+        for (const name in listeners) {
+          const all = listeners[name]
+          let kept = 0
+          for (let i = 0; i < all.length; i++) if (all[i]) all[kept++] = all[i]
+          all.length = kept
+        }
+      }
     }
-    return list.length
+    return called
   }
 
   function clear() {

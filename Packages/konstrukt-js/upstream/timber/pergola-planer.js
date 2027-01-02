@@ -157,7 +157,7 @@ export function planePergola({ centerline, settings: quelle = {}, heightAt = () 
       const start = lower;
       const top = setzeKnoten(`r${index}-pfeiler-${seite}-${row}-oben`, { ...fuss, y: topY }, 'maueranschluss', { rahmen: index, seite, kurs: row });
       setzeMitglied(`r${index}-pfeiler-${seite}-${row}`, 'steinpfeiler', 'mauerpfeiler', start, top, width, width,
-        { rahmen: index, seite, kurs: row, ankerId: fuss.id, anschluss: 'geschichteter-mauerpfeiler' });
+        { rahmen: index, seite, kurs: row, ankerId: fuss.id, querAchse: { x: tangente.x, y: 0, z: tangente.z }, anschluss: 'geschichteter-mauerpfeiler' });
       lower = top;
     }
     const capLower = lower;
@@ -208,7 +208,7 @@ export function planePergola({ centerline, settings: quelle = {}, heightAt = () 
     const rechtsFuss = setzeKnoten(`r${r.index}-rechts-fuss`, { ...r.rechtsXZ, y: r.rechtsY }, 'fundament', { rahmen: r.index, seite: 'rechts' });
     const linksKopf = setzeKnoten(`r${r.index}-links-kopf`, { ...r.linksXZ, y: dachY }, 'auflager', { rahmen: r.index, seite: 'links' });
     const rechtsKopf = setzeKnoten(`r${r.index}-rechts-kopf`, { ...r.rechtsXZ, y: dachY }, 'auflager', { rahmen: r.index, seite: 'rechts' });
-    const querBreite = clamp(settings.breiteM / 27, settings.traegerBreiteM, 0.22);
+    const querBreite = clamp(Math.max(settings.breiteM, settings.supportWidthM) / 27, settings.traegerBreiteM, 0.22);
     const linksPfostenM = clamp((dachY - r.linksY) / 21.5, settings.pfostenM, 0.26), rechtsPfostenM = clamp((dachY - r.rechtsY) / 21.5, settings.pfostenM, 0.26);
     const pfostenKopfY = dachY - settings.traegerHoeheM * 0.5;
     const linksPfostenKopf = setzeKnoten(`r${r.index}-links-pfostenkopf`, { ...r.linksXZ, y: pfostenKopfY }, 'holzanschluss', { rahmen: r.index, seite: 'links' });
@@ -577,7 +577,8 @@ export function planePergola({ centerline, settings: quelle = {}, heightAt = () 
     // Public paths use left = -Z when walking in the +X direction.
     supportAxes: trellis ? [] : rahmen.map(r => ({ station: r.station,
       left: punkt({ ...r.rechtsXZ, y:r.rechtsY }), right: punkt({ ...r.linksXZ, y:r.linksY }) })),
-    clearWidthM: trellis ? 0 : settings.supportWidthM - Math.max(...rahmen.map(r => (r.linksPfostenM + r.rechtsPfostenM) / 2)),
+    clearWidthM: trellis ? 0 : settings.supportWidthM - (settings.stonePiers ? Math.max(settings.pfostenM + 0.16, 0.34) + 0.10 // the cap of a pier
+      : Math.max(...rahmen.map(r => (r.linksPfostenM + r.rechtsPfostenM) / 2))),
     eavesWidthM: trellis ? 0 : settings.breiteM + 2 * settings.dachUeberstandM,
     laufmeter: Number(tabelle.gesamt.toFixed(4)), jochAnzahl, knoten, mitglieder,
     ...(stoffbahnen.length ? { stoffbahnen, stoffschlaufen } : {}) };

@@ -4,7 +4,7 @@ This package vendors the core runtime water surface, optical transit, wave spect
 
 - **Upstream repository:** `https://github.com/maxliebscher/WateryJS`
 - **Upstream version:** `0.8.4`
-- **Pinned commit:** `650551bb4cb1cf0032b1c7b107a3aa0a3a06396f`
+- **Pinned commit:** `93e2b6f4452339f45f83230300f4d4af21786fb6`
 - **License:** MIT (`Licenses/LICENSE.txt` and `upstream/LICENSE.txt`)
 
 ## Verbatim Synced Files
@@ -44,3 +44,9 @@ The native runtime under `Packages/watery-js/Native/` ports the core algorithms 
 
 1. Run `node --test Packages/watery-js/Tests/watery-js-package.test.mjs`.
 2. Build and run the native `WateryJsTests` GTest target once wired in the root `CMakeLists.txt`.
+
+## Upstream Changelog (`650551bb4cb1` -> `93e2b6f44523`, 7 commits)
+
+- **Vendored runtime fixes:** `src/buoyancy.js` now runs 4 fixed-point iterations to invert horizontal Gerstner displacement before sampling height and normal (ported to `Native/WateryJsSimulation.cpp`), and reads `Vector3.z` before `Vector2.y`; `src/water-surface.js` adds `secondAxis()` for horizontal `Vector3`/`Vector2` directions; `src/impacts.js` clamps `createImpactRing` capacity to `MAX_IMPACTS` (already fixed at `kMaxImpacts = 16` in native `ImpactRing`); `src/sota-water.js` samples `uObstacleMap` at unadvected `vUv`, shifts queued SWE impulses on window moves, and handles re-entrant `off()` during `createWaterAudioBus().emit()`; `src/ice/thermal.js` initializes `past`/`future` water temperatures in `winterGrid`; `src/transit.js` applies `params.originXZ` in `lightBend`.
+- **Unported new upstream subsystems:** `src/ice/wall.js`, `src/pipelines.js`, `src/surface-prune.js`, `src/surface-variant.js`, and WebGPU shader startup optimizations.
+- **License note:** Upstream remains **MIT** (`LICENSE` unchanged, no `NOTICE`).

@@ -1,4 +1,5 @@
 import {BufferAttribute,BufferGeometry,Color,Triangle,Vector3} from 'three'
+import {carryCoatMaps} from './coat-maps.js'
 
 // Optional tack for the equids. Every strap is fitted to the model at load
 // time by slicing its coat, so one recipe suits a pony and a heavy horse.
@@ -243,7 +244,7 @@ function tailor(model,geo,coarse) {
     }
   }
   const area=c=>c.reduce((s,q,i)=>{const r=c[(i+1)%c.length];return s+q.x*r.y-r.x*q.y},0)
-  return {band,taut,rod,ring,plate,joint,slice,reach,done(part) {
+  return {band,taut,rod,ring,plate,joint,slice,reach,done(part,roughness) {
     const count=p.count,mass=count+pos.length/3,out=new BufferGeometry()
     const join=(source,extra,Type)=>{
       const data=new Type(mass*source.itemSize)
@@ -258,6 +259,7 @@ function tailor(model,geo,coarse) {
     for(let i=0;i<3*triangles;i++) faces[i]=corners[i]
     index.forEach((k,i)=>{faces[3*triangles+i]=k+count})
     out.setIndex(new BufferAttribute(faces,1))
+    carryCoatMaps(out,geo,mass,roughness)
     out.computeBoundingSphere()
     return {...part,geo:out,triangles:faces.length/3}
   }}
@@ -349,7 +351,7 @@ strap({name:'throat lash',at:v(head.x-.016*H,m.jaw[1],0),normal:v(1,-.12,0).norm
     t.rod(from,to,.008*H,leather,u=>u<.5?head:tail,.025*H)
     if(!coarse) t.ring(to,X,.022*H,.004*H,metal,tail)
   }
-  const dressed=t.done(part)
+  const dressed=t.done(part,o.roughness)
   return {...lod,parts:[dressed,...lod.parts.slice(1)],radius:max(lod.radius,dressed.geo.boundingSphere.center.length()+dressed.geo.boundingSphere.radius)}
 }
 
@@ -367,7 +369,7 @@ export function addHarness(model,{set='shafts',leather=0x241a14,metal=0xa8823c,p
   if(poleEnd!=null&&!wear.includes('collar')) throw new RangeError('poleEnd needs a collar')
   if(swingletree&&!(traceEnd&&wear.includes('traces'))) throw new RangeError('A swingletree needs traces and traceEnd')
   if(model.parts[0].geo.attributes.uv) throw new TypeError('Textured models cannot wear a harness yet')
-  const o={leather,metal,pad,wood,blinkers,traceEnd,reinEnd,poleEnd,swingletree},out=dress(model,wear,o)
+  const o={leather,metal,pad,wood,blinkers,traceEnd,reinEnd,poleEnd,swingletree,roughness:model.parts[0].mat.roughness??1},out=dress(model,wear,o)
   if(model.distant) out.distant=dress(model.distant,wear,o)
   if(model.close) out.close=dress(model.close,wear,o)
   return out

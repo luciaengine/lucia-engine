@@ -1,6 +1,8 @@
 // Closed coats of leaves for the classic WebGLRenderer: climbers on whole facades and the skin of clipped hedges. Every blade
 // is real, hangs from its stalk and overlaps the one below. Metres, x along the face, y up, z out of it. Needs only Three.js.
 import * as THREE from 'three'
+import {applyLeafTransmission} from './transmission.js'
+import {applyLeafTransmissionNode} from './transmission-node.js'
 import {positive,unit} from './seed.js'
 
 /** Half outlines from the stalk to the tip in units of the blade length, with the fold along the middle and the droop of the tip. */
@@ -77,15 +79,39 @@ export function boxFaces({length,width,height,overlap=.045}){
   return[face(-o,0,w,0,0,length,height+o),face(length+o,0,-w,Math.PI,0,length,height+o),face(0,0,-w-o,-Math.PI/2,0,width,height+o),face(length,0,w+o,Math.PI/2,0,width,height+o),{...face(-o,height,w+o,0,-Math.PI/2,length,width+2*o),lying:true}]
 }
 
+// Preserve the supplied material on the first coat. If it is reused with
+// different settings, clone just that variant, without the first coat's hook.
+const coats=new WeakMap()
+function coatMaterial(material,species,translucency){
+  if(material.isNodeMaterial?!material.lights:
+    !(material.isMeshStandardMaterial||material.isMeshLambertMaterial||material.isMeshPhongMaterial))return material
+  const first=coats.get(material)
+  let target=material
+  if(first){
+    if(first.species===species&&first.translucency===translucency)return material
+    target=material.clone()
+    Object.assign(target,first.hooks)
+  }else{
+    const {onBeforeCompile,customProgramCacheKey,setupLightingModel}=material
+    const hooks=material.isNodeMaterial?{setupLightingModel}:{onBeforeCompile,customProgramCacheKey}
+    coats.set(material,{species,translucency,hooks})
+  }
+  const apply=target.isNodeMaterial?applyLeafTransmissionNode:applyLeafTransmission
+  return apply(target,{species,translucency})
+}
+
 /**
  * One instanced mesh for all `faces`, each `{matrix, width, height, ...}` with the options of `growCoat`, over the common
- * `options`. The material needs `side: DoubleSide`; it stays the one of the host.
+ * `options`. Use a double-sided leaf material. The host retains ownership.
  */
-export function createCoat(faces,{material,leaf='bostonIvy',size=.13,seed=1,...options}={}){
+export function createCoat(faces,{material,leaf='bostonIvy',size=.13,seed=1,translucency=1,...options}={}){
+  unit(translucency,'translucency')
   if(!material)throw new RangeError('A coat needs a material')
   if(!faces.length)throw new RangeError('A coat needs a face')
   const rows=faces.map(({matrix,...face},i)=>({matrix,...growCoat({...options,leaf,size,seed:seed+i*101,...face})})),count=rows.reduce((n,r)=>n+r.count,0)
-  const mesh=new THREE.InstancedMesh(coatBlade(leaf,size),material,Math.max(1,count)),m=new THREE.Matrix4()
+  const blades=coatMaterial(material,leaf,translucency)
+  const mesh=new THREE.InstancedMesh(coatBlade(leaf,size),blades,Math.max(1,count)),m=new THREE.Matrix4()
+  if(blades!==material)mesh.addEventListener('dispose',()=>blades.dispose())
   mesh.name='leaf coat';mesh.count=count;mesh.castShadow=mesh.receiveShadow=true;mesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1,count)*3),3)
   let at=0
   for(const row of rows){

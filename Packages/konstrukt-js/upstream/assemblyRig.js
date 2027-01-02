@@ -81,13 +81,14 @@ function instances({mesh,ranges},up) {
       if(t<=start)break
       const shift=t>=start+duration?0:lift*(1-(t-start)/duration)**2
       const i=16*count++
-      matrices.array.set(rest.subarray(index*16,index*16+16),i)
+      for(let j=0;j<16;j++)matrices.array[i+j]=rest[index*16+j]
       matrices.array[i+12]+=up.x*shift
       matrices.array[i+13]+=up.y*shift
       matrices.array[i+14]+=up.z*shift
     }
     copy.count=count
-    copy.boundingBox=copy.boundingSphere=null
+    copy.boundingBox=null
+    if(copy.boundingSphere)copy.computeBoundingSphere() // refills the same sphere
     matrices.needsUpdate=true
   }
   return {copy,set}

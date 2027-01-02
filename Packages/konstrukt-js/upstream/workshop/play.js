@@ -65,7 +65,10 @@ export function ladder(f,o) {
     f.beam('stringer',pos(0,s*d),pos(1,s*d),.095,.072,cedar,'wood',[0,1,0])
     f.box('socket',[-r,(bottom+f.ground(-r,s*d))/2-.015,s*d],[.098,bottom-f.foot(-r,s*d,.098)+.055,.084],walnut)
     if(o.handles!==false) {
-      f.tube('handgrip',[pos(.7,s*d),[r-.25*f.L,top+.18,s*d],[r-.13*f.L,top+.305,s*d],[r,top+.27,s*d],pos(1,s*d)],.025,teal)
+      // The return bends past vertical. A transverse radial stays normal
+      // to the entire grip and cannot flip over the last bend.
+      f.tube('handgrip',[pos(.7,s*d),[r-.25*f.L,top+.18,s*d],[r-.13*f.L,top+.305,s*d],[r,top+.27,s*d],pos(1,s*d)],
+        .025,teal,'metal',undefined,.025,[0,0,1])
     }
   }
   for(let i=1;i<n;i++){

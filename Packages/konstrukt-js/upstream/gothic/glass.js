@@ -312,6 +312,7 @@ export function mellow(p, seed = 1, amount = .1) {
 export function glassSheet(pictures, { scale = 256, gap = 8 } = {}) {
   measures({ scale }, .0001, 16384)
   counts({ gap }, 0, 4096)
+  gap = Math.max(8, Math.ceil(gap / 8) * 8) // whole pixels and a free bleed at every `coarse`
   const list = Object.entries(pictures).map(([name, c]) => ({ name, ...c, nx: Math.ceil(c.w * (c.scale ?? scale) / 8) * 8, ny: Math.ceil(c.h * (c.scale ?? scale) / 8) * 8 })).sort((a, b) => b.ny - a.ny || b.nx - a.nx)
   for (let width = 256; width <= 8192; width *= 2) {
     let x = 0, y = 0, row = 0; for (const c of list) { if (x + c.nx + gap > width) { x = 0; y += row; row = 0 } c.x = x + gap / 2; c.y = y + gap / 2; x += c.nx + gap; row = Math.max(row, c.ny + gap) }

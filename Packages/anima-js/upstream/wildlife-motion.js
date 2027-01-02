@@ -4,6 +4,7 @@ import { makeAnimalMotion } from './animal-motion.js'
 import { gaitTransition } from './stride-blend.js'
 import { makeAnimalGroup } from './batching.js'
 import { makeBird } from './birds.js'
+import { liveSite } from './wildlife-sites.js'
 import { suspendSmall, suspendedPaws } from './mammals.js'
 import { gamebirdKeys, gamebirdLaunchStroke, youngBirdKeys, yardSwimmers } from './gamebirds.js'
 import { pivotRadius, strideLength, travelGait } from './wildlife-gaits.js'
@@ -355,7 +356,7 @@ function birdRig(model,actor,site,frame,path,world,contacts,source) {
     }
     if(steps&&M.feet&&!open&&(!contacts||walking)) {
       const plant=legs&&a.y<.01&&a.rigScale>.99
-      steps(pose,t,plant,input.pathDistance,hypot(a.vx,a.vz)/a.rigLength)
+      steps(pose,t,plant,input.pathDistance,hypot(a.vx,a.vz)/a.rigLength,input.heading)
       if(plant)legs(pose,t,base)
     }else if(M.feet&&!model.anchors.webbed) {
       const dist=a.distance/max(0.027,entry.length*0.372)
@@ -447,7 +448,8 @@ export function makeWildlifePose({world,actor,model,ground=flat,water=ground}={}
   const wader=entry.habitat==='wade'
   const prints=entry.kind==='bird'&&!!model.anchors?.digit&&!gamebirdKeys.has(key)&&entry.habitat!=='swim'
   const groundStride=tracked||shoreBird||gamebirdKeys.has(key)||prints
-  const native=tracked||['reptiles','gastropods'].includes(entry.pack)
+  const benthic=key==='shore-crab'||key==='common-starfish'
+  const native=tracked||benthic||['reptiles','gastropods'].includes(entry.pack)
   const aquatic=motion==='paddle'||key==='otter'
   const base=makeFrame(),frame=makeFrame(),axis=new Vector3()
   const mouth=new Vector3(),tip=entry.motion==='hop'?extremity(model):null
@@ -520,7 +522,7 @@ export function makeWildlifePose({world,actor,model,ground=flat,water=ground}={}
   const supportGround=resize?fittedSurface(rigGround,a,frame):rigGround
   const opts={model,ground:native?supportGround:flat,water:aquatic?water:flat,perchSurface:flat,
     flower:()=>flat.frame,perch:()=>flat.frame,home:flat.frame,phase:a.phase}
-  if(native||entry.kind==='fish'||entry.pack==='twilight') opts.path=path
+  if(native||entry.kind==='fish'||entry.pack==='twilight'||entry.pack==='coast') opts.path=path
   const trunk=gait?.climb?{climb:null,captor:null}:null,bark=trunk&&climbingSurface(ground,world,trunk)
   const contacts=gait?makeBirdContacts({model,gait,sample:(at,t,out)=>sampleSurface(chart,p,at,t,out),
     bark:(route,u,v,t,out)=>{trunk.climb=route;return bark.sample(u,v,t,out)}}):null
@@ -532,6 +534,17 @@ export function makeWildlifePose({world,actor,model,ground=flat,water=ground}={}
   const latch=new Vector3()
   // The field samplers return world-space feet. A chart controlled by a
   // wildlife actor needs its own tripod contacts, including when inverted.
+  // Ashore a paddler steps with its distance over ground, in the water with
+  // the simulation's clock. Adding the increments keeps the phase whole when
+  // the stride length or the element changes.
+  let stride,swum,walked
+  function paddlePhase(a,afloat,length) {
+    if(stride===undefined||a.distance<walked)stride=afloat?a.stridePhase:a.phase/TAU+a.distance/a.rigLength/length
+    else stride+=afloat?a.stridePhase-swum:(a.distance-walked)/a.rigLength/length
+    swum=a.stridePhase
+    walked=a.distance
+    return stride
+  }
   function insectFeet(pose,pace) {
     const stride=model.span*.346,weight=smooth(.00024,p.speed*.58,pace)
     const damp=p.submerged||p.water
@@ -664,11 +677,11 @@ export function makeWildlifePose({world,actor,model,ground=flat,water=ground}={}
     if(groundStride) {
       input.turning=abs(a.turnRate)*pivotRadius(p)>.011
       const length=strideLength(key,p,a.state,climb?p.speed:speed,afloat)
-      input.stridePhase=aquatic&&!afloat?a.phase/TAU+input.pathDistance/length:a.stridePhase
+      input.stridePhase=aquatic?paddlePhase(a,afloat,length):a.stridePhase
       input.strideSeconds=pace>.005?clamp(length/pace,small||key==='house-mouse'?.064:.132,2.4):undefined
     }
     if(entry.motion==='signal'||entry.motion==='glimmer'){
-      const site=world.site
+      const site=world[liveSite]?.()??world.site
       input.hour=site.hour
       input.sunrise=site.sunrise
       input.sunset=site.sunset
@@ -800,8 +813,18 @@ export function makeWildlifePose({world,actor,model,ground=flat,water=ground}={}
       const burrow=a.state==='burrow'?smooth(0,0.47,age)*model.span*0.089:0
       if(!native) {
         orient(pose,frame.up,frame.forward)
-        pose.position.copy(base.position).addScaledVector(base.up,a.y-burrow-
-          (p.submerged?0:model.foot*a.rigScale))
+        let height=a.y-burrow-(p.submerged?0:model.foot*a.rigScale)
+        if(model.anchors.aquatic&&p.submerged){
+          const margin=model.span*.55*max(a.rigScale,a.rigLength)
+          height=min(height,-margin)
+          if(ground!==water){
+            ground.sample(a.x,a.z,seconds,support)
+            const depth=axis.subVectors(base.position,support.position).dot(base.up)
+            if(depth<2*margin)return null
+            height=max(height,margin-depth)
+          }
+        }
+        pose.position.copy(base.position).addScaledVector(base.up,height)
         if(pose.feet?.length&&entry.kind==='insect') {
           pose.contact=null
           insectFeet(pose,pace)
@@ -824,7 +847,7 @@ export function makeWildlifePose({world,actor,model,ground=flat,water=ground}={}
           }
         }
         pose.position.addScaledVector(base.up,height-burrow)
-        if(!climb&&pace<0.003&&entry.pack!=='reptiles') orient(pose,frame.up,frame.forward)
+        if(!climb&&!benthic&&pace<0.003&&entry.pack!=='reptiles') orient(pose,frame.up,frame.forward)
       }
       if(aquatic)pose.afloat=afloat
       transition?.end(pose,base)
@@ -841,6 +864,8 @@ export function makeWildlifePose({world,actor,model,ground=flat,water=ground}={}
           mouth.applyMatrix4(pose.skin[4]).lerp(axis,.5)
           if(pose.meal)mouth.lerp(pose.meal.grip,pose.meal.transfer)
         }else mouth.applyMatrix4(pose.skin[9]??pose.skin[4])
+      } else if(key==='harbour-seal'){
+        mouth.fromArray(model.anchors.nose).applyMatrix4(pose.skin[4])
       } else if(entry.kind==='reptile') {
         mouth.fromArray(model.anchors.snout).applyMatrix4(pose.skin[model.anchors.headBone])
 
@@ -882,7 +907,7 @@ export function makeWildlifeLayer({parent,world,models,ground=flat,water=ground,
   parent.add(root)
   const rigs=new Map(),groups=new Map(),poses=new Map(),requested=new Map(),missing=new Set(),counts=new Map()
   const visual={},chartPoint=makeFrame(),grasp=new Vector3()
-  const origin=new Vector3(),point=new Vector3(),norm=new Vector3(),direction=new Vector3(),base=makeFrame()
+  const origin=new Vector3(),anchor=new Vector3(),point=new Vector3(),norm=new Vector3(),direction=new Vector3(),base=makeFrame()
   const stats={visible:0,near:0,close:0,far:0,calls:0,triangles:0,culled:0,sampled:0,missing:0}
   const keys=['visible','near','close','far','calls','triangles','culled']
   const q=new Quaternion(),size=new Vector3(),matrix=new Matrix4(),inverse=new Matrix4()
@@ -926,16 +951,18 @@ export function makeWildlifeLayer({parent,world,models,ground=flat,water=ground,
       if(view&&chart.point&&visual.y===0) {
         chart.point(visual.x,visual.z,time,origin)
         radius+=abs(model.foot)
+        anchor.copy(origin)
       } else {
         sampleSurface(chart,rule,visual,time,base)
         origin.copy(base.position).addScaledVector(base.up,visual.y-model.foot)
+        anchor.copy(base.position).addScaledVector(base.up,visual.y)
       }
       if(view&&!view.visible(origin,radius)) {stats.culled++;continue}
       let rig=rigs.get(a.id)
       if(!rig||rig.model!==model) {
         const display=Object.create(a)
         rig={actor:a,model,display,sample:makeWildlifePose({world,actor:display,ground,water,model}),next:-Infinity,
-          state:null,pose:null,center:origin.clone()}
+          state:null,pose:null,center:anchor.clone()}
         rigs.set(a.id,rig)
       }
       const distance=view?view.eye.distanceTo(origin)/(model.span*a.rigLength):0
@@ -947,15 +974,15 @@ export function makeWildlifeLayer({parent,world,models,ground=flat,water=ground,
         rig.next=seconds+interval
         rig.at=seconds
         rig.state=a.state
-        rig.center.copy(origin)
+        rig.center.copy(anchor)
         stats.sampled++
       } else {
-        norm.subVectors(origin,rig.center)
+        norm.subVectors(anchor,rig.center)
         rig.pose.position.add(norm)
         rig.pose.grip?.add(norm)
         if(rig.pose.feet)for(const foot of rig.pose.feet)foot.position.add(norm)
         if(rig.pose.paws)for(const paw of rig.pose.paws){paw.position.add(norm);paw.toe?.add(norm)}
-        rig.center.copy(origin)
+        rig.center.copy(anchor)
       }
       if(!rig.pose?.visible) continue
       poses.set(a.id,rig.pose)

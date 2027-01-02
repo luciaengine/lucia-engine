@@ -13,7 +13,8 @@ const pair = (v, name) => { if (!Array.isArray(v) || v.length !== 2 || !(v[0] > 
 export function courseLevels(v0, v1, { height = [.27, .35], seed = 1 } = {}) {
   pair(height, 'height'); if (!(v1 > v0)) throw new RangeError('Courses need v1 above v0')
   const r = random(seed), list = [v0]
-  while (list.at(-1) < v1 - height[0] * .5) list.push(list.at(-1) + height[0] + (height[1] - height[0]) * r())
+  do list.push(list.at(-1) + height[0] + (height[1] - height[0]) * r())
+  while (list.at(-1) < v1 - height[0] * .5)
   const k = (v1 - v0) / (list.at(-1) - v0)
   return list.map((v, i) => i === list.length - 1 ? v1 : v0 + (v - v0) * k)
 }
@@ -30,10 +31,14 @@ class Store {
 
 /** Curve of an arch head: half width at a height above the springing, for the intrados widened by q. */
 function headCurve(o, q) {
-  const { w, h, head } = o, rise = head === 'round' ? Math.min(w / 2, h) : head === 'pointed' ? Math.min(o.rise ?? w * .86, h) : 0
+  const { w, h, head } = o, rise = head === 'round' ? Math.min(w / 2, h) : head === 'pointed' ? Math.min(o.rise ?? w * .86, h) : head === 'segment' ? Math.min(o.rise ?? w * .18, w / 2, h) : 0
   if (!rise) return null
+  if (head === 'segment') { // one arc whose centre lies `cy` under the springing; `from` is the angle of its skewbacks
+    const R = (rise * rise + w * w / 4) / (2 * rise), cy = rise - R, from = Math.asin(Math.max(0, Math.min(1, -cy / R))), crown = rise + q
+    return { R, c: 0, cy, from, rise, crown, spring: o.v + h - rise, half: y => (y <= q * Math.sin(from) ? w / 2 + q * Math.cos(from) : y >= crown ? 0 : Math.sqrt(Math.max(0, (R + q) ** 2 - (y - cy) ** 2))) }
+  }
   const R = (rise * rise + w * w / 4) / w, c = w / 2 - R, crown = Math.sqrt(Math.max(0, (R + q) ** 2 - c * c))
-  return { R, c, rise, crown, spring: o.v + h - rise, half: y => (y <= 0 ? w / 2 + q : y >= crown ? 0 : c + Math.sqrt(Math.max(0, (R + q) ** 2 - y * y))) }
+  return { R, c, cy: 0, from: 0, rise, crown, spring: o.v + h - rise, half: y => (y <= 0 ? w / 2 + q : y >= crown ? 0 : c + Math.sqrt(Math.max(0, (R + q) ** 2 - y * y))) }
 }
 
 /**
@@ -125,9 +130,9 @@ export class AshlarFacing {
 
   /** Ring of wedge stones round an arch head `{ u, v, w, h, head }`. `d` is the depth of their face, `back` that of their rear. */
   voussoirs(map, o, { ring = .27, size = .24, ...more } = {}) {
-    const a = headCurve(o, 0), b = headCurve(o, ring); if (!a) throw new RangeError('Voussoirs need a round or pointed head')
-    const top = (q, R) => Math.acos(Math.max(-1, Math.min(1, -a.c / R))), A = top(a, a.R), B = top(b, a.R + ring), n = Math.max(2, Math.round(a.R * A / size))
-    const P = (t, R, end, s) => [o.u + s * (a.c + R * Math.cos(t * end)), a.spring + R * Math.sin(t * end)]
+    const a = headCurve(o, 0), b = headCurve(o, ring); if (!a) throw new RangeError('Voussoirs need a round, pointed or segment head')
+    const top = (q, R) => Math.acos(Math.max(-1, Math.min(1, -a.c / R))), A = top(a, a.R), B = top(b, a.R + ring), n = Math.max(2, Math.round(a.R * (A - a.from) / size))
+    const P = (t, R, end, s) => { const angle = a.from + t * (end - a.from); return [o.u + s * (a.c + R * Math.cos(angle)), a.spring + a.cy + R * Math.sin(angle)] }
     for (const s of [-1, 1]) for (let k = 0; k < n; k++) {
       const t0 = k / n, t1 = (k + 1) / n, m = (t0 + t1) / 2
       this.polygon(map, [P(t0, a.R, A, s), P(m, a.R, A, s), P(t1, a.R, A, s), P(t1, a.R + ring, B, s), P(m, a.R + ring, B, s), P(t0, a.R + ring, B, s)], more)

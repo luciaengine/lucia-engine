@@ -101,6 +101,14 @@ const emitters={
     tube('rail',[[-L/2+.02,D+.24,-.27],[-L/2+.02,D+.24,.27]],.011)
     for (const z of [-.13,0,.13]) tube('bar.'+z,[[-L/2+.03,D-.01,z],[-L/2+.02,D+.24,z]],.008)
     turned(w,'grip','wood',tone(w,30,oak),[[.017,-.16],[.021,-.155],[.022,0],[.021,.155],[.017,.16]],{at:[gx,gy,0],axis:'z',n:w.detail(18,12,8),wear:.5})
+    b.rod('draw.plate','steel',[L/2-.04,D-.03,0],[L/2+.026,D-.03,0],.017,{color:cast})
+    if (!b.far) for (const s of signs) {
+      for (let i=0;i<6;i++) {
+        const x=s*(L/2-.09),z=(i-2.5)*(B-.02)/6
+        b.rod('bolt.'+s+i,'steel',[x,D-.004,z],[x,D+.002,z],.007,{color:iron})
+      }
+      turned(w,'grip.end.'+s,'brass',brass,hoop(.016,.022,.008),{axis:'z',at:[gx,gy,s*.153],n:16})
+    }
     tube('eye',path(w.detail(18,12,8),t=>[L/2+.06+.04*cos(TAU*t),D-.03+.04*sin(TAU*t),0]),.009)
   },
   travelTrunk(w,b,m) {
@@ -110,6 +118,18 @@ const emitters={
     w.skin('lid','cloth',skin,n,1,(u,v)=>{const [y,z]=arch(u);return [mix(-X,X,v),y,z,v*2*X/.28,u*1.2,1]},{wear:.35})
     for (const s of signs) w.skin('lid.end.'+s,'cloth',skin,n,1,(u,v)=>{const [y,z]=arch(u);return [s*X,mix(H,y,v),z,z/.28,y/.28,.95]},{reverse:s>0})
     b.box('seam','brass',[0,H,0],[2*X+.004,.008,2*Z+.004],{color:0x8d713c,radius:.001})
+    // Lithographed luggage labels with a border and a two-tone sun motif.
+    if (!b.far) for (const [i,[x,y,c]] of [[-.147,.23,0xa55738],[.14,.136,0x346569],[.177,.266,0xb38b42]].entries()) {
+      const id='label.'+i
+      b.box(id,'paper',[x,y,Z+.0006],[.127,.084,.0012],{color:0xe1cc9e,radius:.0005})
+      b.box(id+'.inset','paper',[x,y,Z+.0014],[.117,.074,.0005],{color:c})
+      b.rod(id+'.sun','paper',[x-.021,y+.008,Z+.0016],[x-.021,y+.008,Z+.002],.019,{color:0xf5d493,n:24})
+      for (let j=0;j<3;j++) b.box(id+'.line.'+j,'paper',[x,y-.015-j*.006,Z+.002],[.095-.014*j,.002,.0005],{color:0xe1cc9e})
+    }
+    for (const s of signs) {
+      b.box('hinge.'+s,'brass',[s*.19,H-.025,-Z-.003],[.066,.057,.006],{color:brass,radius:.002})
+      b.rod('pin.'+s,'brass',[s*.19-.037,H,-Z-.006],[s*.19+.037,H,-Z-.006],.006,{color:brass})
+    }
     // Ash slats run over the lid and around the body.
     for (const [i,x] of [-.30,0,.30].entries()) {
       w.sweep('slat.lid.'+i,'wood',tone(w,i+4,oak),path(n,t=>{const [y,z]=arch(t,.005);return [x,y,z]}),[.026,.008],{normal:[1,0,0],n:w.detail(8,6,4)})

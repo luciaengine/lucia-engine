@@ -1,8 +1,11 @@
-import { Box3, Group, InstancedMesh, Matrix4, Vector3 } from 'three'
+import { Box3, Group, Matrix4, Vector3 } from 'three'
+import { placeMachine } from './machines/motion.js'
+import { placeShip } from './river/motion.js'
 import { apertures } from './apertures.js'
 import { axisLimits } from './workshop/index.js'
-import { buildStructure } from './structure.js'
+import { buildStructure, detailLevels } from './structure.js'
 import { checkMatrix } from './rigid.js'
+import { disposeBatches, placeBatches } from './repeated.js'
 
 const point = p => ({x:p.x,y:p.y,z:p.z})
 const vector = p => new Vector3(p.x,p.y,p.z)
@@ -25,6 +28,14 @@ export function describePose(plan, matrix=new Matrix4(), include=()=>true, displ
   const poly=s=>({...s,points:s.points.map(at)})
   const mapped=(source,keys)=>Object.fromEntries(keys.map(k=>[k,at(source[k])]))
   const level=(p,y)=>at({...p,y}).y
+  const fragment=f=>{
+    const located=s=>({...s,position:at(s.position)})
+    const hole=h=>({...h,mouth:h.mouth.map(at),bed:h.bed.map(at)})
+    return {...f,blocks:f.blocks.map(b=>({...b,origin:at(b.origin),axis:direction(b.axis),
+      contacts:b.contacts.map(c=>({...located(c),toe:at(c.toe)}))})),
+      breaks:f.breaks.map(located),holes:f.holes.map(hole),bearings:f.bearings.map(located),
+      sockets:f.sockets.map(s=>({...hole(s),position:at(s.position),direction:direction(s.direction)}))}
+  }
   const cloth=c=>({...c,panels:c.panels.map(p=>({...p,supportIds:[...p.supportIds],
     from:mapped(p.from,['left','right']),to:mapped(p.to,['left','right'])})),
     attachments:c.attachments.map(a=>({...a,position:at(a.position),direction:direction(a.direction),mountPoint:at(a.mountPoint)}))})
@@ -115,6 +126,45 @@ export function describePose(plan, matrix=new Matrix4(), include=()=>true, displ
       door:{...door,...mapped(door,['threshold','foot']),direction:direction(door.direction)},
       wheel:{...wheel,pivot:at(wheel.pivot),axis:direction(wheel.axis),partIds:[...wheel.partIds],clearance:{...wheel.clearance}}}
   }
+  const quay=q=>{
+    const band=q.wetBand, y=h=>level(q.sections[0].front[0],h)
+    return {...q,waterY:y(q.waterY),topY:y(q.topY),
+      sections:q.sections.map(s=>({front:s.front.map(at),back:s.back.map(at),foundationY:level(s.front[0],s.foundationY)})),
+      stairs:q.stairs.map(s=>({...s,...mapped(s,['top','foot'])})),rings:q.rings.map(slot),
+      fenders:q.fenders.map(f=>({...f,...mapped(f,['from','to'])})),
+      wetBand:{bottomY:y(band.bottomY),topY:y(band.topY),faces:band.faces.map(f=>({...poly(f),normal:direction(f.normal)}))}}
+  }
+  const drivenPile=p=>({...p,...mapped(p,['foot','head']),bedY:level(p.foot,p.bedY),
+    ...(p.waterline?{waterline:at(p.waterline)}:{})})
+  const landingStage=s=>({...s,waterY:level(s.berth[0],s.waterY),deckY:at(s.berth[0]).y,berth:s.berth.map(at),
+    piles:s.piles.map(drivenPile),braces:s.braces.map(b=>({...b,piles:[...b.piles],center:at(b.center),
+      struts:b.struts.map(p=>({...p,...mapped(p,['from','to']),partIds:[...p.partIds]}))})),
+    moorings:s.moorings.map(p=>({...p,...mapped(p,['position','top','waterline'])}))})
+  const weir=w=>({...w,waterY:level(w.bays[0].crest[0],w.waterY),crestY:at(w.bays[0].crest[0]).y,
+    downstream:direction(w.downstream),posts:w.posts.map(p=>({upright:drivenPile(p.upright),rear:drivenPile(p.rear),
+      brace:{...p.brace,...mapped(p.brace,['from','to'])}})),
+    bays:w.bays.map(b=>({...b,sill:b.sill.map(at),crest:b.crest.map(at),partIds:[...b.partIds],
+      liftingEyes:b.liftingEyes.map(slot)}))})
+  const fishWeir=w=>({...w,waterY:at(w.chamber).y,highY:level(w.chamber,w.highY),
+    downstream:direction(w.downstream),chamber:at(w.chamber),throat:w.throat.map(at),
+    panels:w.panels.map(p=>({...p,rows:[...p.rows],stakes:[...p.stakes],waterline:p.waterline.map(at),
+      bottomY:level(p.waterline[0],p.bottomY)})),
+    stakes:w.stakes.map(p=>({...p,...mapped(p,['foot','head','waterline']),bedY:level(p.foot,p.bedY)}))})
+  const ruinBridge=r=>{
+    const p=r.pier, house=r.tollHouse, hoist=r.hoist, stair=r.stairs
+    return {...r,waterY:level(p.center,r.waterY),deckPath:r.deckPath.map(at),
+      pier:{...p,center:at(p.center),foundationY:level(p.center,p.foundationY),bedY:level(p.center,p.bedY),waterline:p.waterline.map(at)},
+      lanterns:r.lanterns.map(l=>({...slot(l),center:at(l.center)})),
+      seams:r.seams.map(s=>({...s,...mapped(s,['from','to']),normal:direction(s.normal)})),
+      fallen:r.fallen.map(s=>({...s,position:at(s.position)})),
+      bearings:r.bearings.map(s=>({...s,position:at(s.position)})),
+      shoulders:r.shoulders.map(s=>({...s,position:at(s.position),struts:s.struts.map(t=>({...t,...mapped(t,['from','to'])}))})),
+      arches:r.arches.map(s=>({...s,...mapped(s,['start','end']),partIds:[...s.partIds]})),soffit:r.soffit.map(face=>face.map(at)),
+      stairs:{...stair,...mapped(stair,['top','foot'])},
+      ...(house?{tollHouse:mapped(house,['door','counter','ridge','chimney'])}:{}),
+      ...(hoist?{hoist:{...hoist,axis:direction(hoist.axis),
+        ...mapped(hoist,['base','sheave','hook','basket','heel','drum','fall'])}}:{})}
+  }
   const bridge=t=>{
     const sections=t.sections.map(s=>({...s,...mapped(s,['center','left','right']),across:direction(s.across),
       forward:direction(s.forward),deckY:at(s.center).y}))
@@ -165,6 +215,8 @@ export function describePose(plan, matrix=new Matrix4(), include=()=>true, displ
     const local=displacements?.get(p.id), transform=m.clone()
     if(local)transform.multiply(local)
     transform.multiply(new Matrix4().makeTranslation(center)).scale(size)
+    // The fall changes length along its local Y axis when the drum turns.
+    if(local && p.role==='hoist-fall') size.y*=local.elements[5]
     colliders.push({id:p.id,role:p.role,material:p.material,matrix:transform,
       center:point(center.setFromMatrixPosition(transform)),size:point(size)})
   }
@@ -229,6 +281,16 @@ export function describePose(plan, matrix=new Matrix4(), include=()=>true, displ
     ...(plan.playFrame ? {playFrame:playFrame(plan.playFrame)} : {}),
     ...(plan.shelter ? {shelter:shelter(plan.shelter)} : {}),
     ...(plan.greenhouse ? {greenhouse:greenhouse(plan.greenhouse)} : {}),
+    ...(plan.quay ? {quay:quay(plan.quay)} : {}),
+    ...(plan.landingStage ? {landingStage:landingStage(plan.landingStage)} : {}),
+    ...(plan.weir ? {weir:weir(plan.weir)} : {}),
+    ...(plan.fishWeir ? {fishWeir:fishWeir(plan.fishWeir)} : {}),
+    ...(plan.ruinBridge ? {ruinBridge:ruinBridge(plan.ruinBridge)} : {}),
+    ...(plan.houseHoist ? {houseHoist:placeMachine(plan.houseHoist,at,direction)} : {}),
+    ...(plan.lineShaft ? {lineShaft:placeMachine(plan.lineShaft,at,direction)} : {}),
+    ...(plan.treadwheelCrane ? {treadwheelCrane:placeMachine(plan.treadwheelCrane,at,direction)} : {}),
+    ...(plan.fragment ? {fragment:fragment(plan.fragment)} : {}),
+    ...(plan.shipMill ? {shipMill:placeShip(plan.shipMill,at,direction)} : {}),
     ...(plan.waterMill ? {waterMill:waterMill(plan.waterMill)} : {}),
     ...(plan.timberBridge ? {timberBridge:bridge(plan.timberBridge)} : {}),
     ...(plan.basin ? {basin:{...plan.basin,center:at(plan.basin.center),up:direction({x:0,y:1,z:0}),
@@ -273,21 +335,22 @@ export function describePose(plan, matrix=new Matrix4(), include=()=>true, displ
 // template per terrain profile. No transformed copy of the vertex data is made.
 export function prepareStructure(kind, points, options={}, sampleGround) {
   const path=structuredClone(points), opts=structuredClone(options), cache=new Map(), live=new Set()
+  const sections=new Map()
   let released=false
   const get=detail=>{
     if(released)throw new Error('This prototype has been disposed.')
-    if(!['low','full'].includes(detail))throw new RangeError('Choose low or full detail.')
+    if(!detailLevels(kind).includes(detail))throw new RangeError('Choose '+[...detailLevels(kind)].reverse().join(' or ')+' detail.')
     if(!cache.has(detail))cache.set(detail,buildStructure(kind,path,{...opts,detail},sampleGround))
     return cache.get(detail)
   }
   const defaultDetail=opts.detail??'full'
   const first=get(defaultDetail)
   // An environment can reference a live water gauge or streamed terrain.
-  // Freeze both plans during the same synchronous placement transaction.
+  // Freeze all detail levels during the same synchronous placement transaction.
   // Legacy height-only prototypes keep their lazy cache.
   if (sampleGround && typeof sampleGround==='object') {
-    try { get(defaultDetail==='low'?'full':'low') }
-    catch(error) { first.dispose();throw error }
+    try { for(const detail of detailLevels(kind))get(detail) }
+    catch(error) { for(const model of cache.values())model.dispose();throw error }
   }
   function instantiate(placements,detail=defaultDetail) {
     if(!Array.isArray(placements)||!placements.length)throw new RangeError('Supply at least one placement.')
@@ -300,20 +363,11 @@ export function prepareStructure(kind, points, options={}, sampleGround) {
     const group=new Group()
     group.name=kind+'-'+detail
     source.updateMatrixWorld(true)
-    for(const obj of source.children) {
-      const mesh=new InstancedMesh(obj.geometry,obj.material,rows.length)
-      mesh.name=obj.name
-      mesh.castShadow=obj.castShadow
-      mesh.receiveShadow=obj.receiveShadow
-      rows.forEach(({matrix},i)=>mesh.setMatrixAt(i,new Matrix4().multiplyMatrices(matrix,obj.matrixWorld)))
-      mesh.instanceMatrix.needsUpdate=true
-      mesh.computeBoundingSphere()
-      group.add(mesh)
-    }
+    placeBatches(source,plan,rows,group,sections)
     const owned=group.children.slice()
     const result={group,plan,detail,ids:rows.map(r=>r.id),
       bounds:new Box3().setFromObject(group),
-      stats:{instances:rows.length,batches:stats.batches,triangles:rows.length*stats.triangles},
+      stats:{instances:rows.length,batches:owned.length,triangles:rows.length*stats.triangles},
       describe(index,include) {
         if(!live.has(result))throw new Error('This batch has been disposed.')
         const row=rows[index]
@@ -338,6 +392,7 @@ export function prepareStructure(kind, points, options={}, sampleGround) {
       if(released)return
       released=true
       for(const batch of live)batch.dispose()
+      disposeBatches(sections)
       for(const model of cache.values())model.dispose()
       cache.clear()
     }}

@@ -53,7 +53,11 @@ export function blade(b,id,slot,stations,section,o={}) {
   const mid=row=>row.reduce((s,p)=>add(s,mul(p,1/row.length)),[0,0,0])
   const a=mid(rows[0]),z=mid(rows.at(-1)),first=stations[0]
   const flip=-(z[2]-a[2])*(first[2]-first[0])+(z[0]-a[0])*(first[3]-first[1])<0
-  b.add(id,slot,profileGrid([rows[0].map(()=>a),...rows,rows.at(-1).map(()=>z)],flip),o)
+  // At zero thickness the two sides already meet. A cap over a bowed
+  // edge folds back on itself and draws the same triangles twice.
+  if ((first[4]??o.thick)>0) rows.unshift(rows[0].map(()=>a))
+  if ((stations.at(-1)[4]??o.thick)>0) rows.push(rows.at(-1).map(()=>z))
+  b.add(id,slot,profileGrid(rows,flip),o)
 }
 export const grind={
   chisel:f=>[[0,.5],[f,.5],[1,-.5],[0,-.5]],

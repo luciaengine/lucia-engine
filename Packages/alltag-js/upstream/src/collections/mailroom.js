@@ -26,7 +26,7 @@ export function emit(b,plan) {
   for (const i of holes) {
     const r=Math.floor(i/m.columns),c=i%m.columns,x=x0+(c+.5)*p,y=m.base+r*h+.0085,count=w.detail(2+Math.floor(rnd(w.seed,i+300)*7),2,1),flat=rnd(w.seed,i+400)>.45;let at=0
     for (let k=0;k<count;k++) {const R=n=>rnd(w.seed,i*17+k*5+n),t=w.lod==='far'?.03:mix(.002,.007,R(1)),l=mix(.15,.19,R(2)),g=mix(.10,.125,R(3)),color=envelopes[Math.floor(R(4)*envelopes.length)]
-      if (flat) b.box('letter.'+i+'.'+k,'paper',[x+(R(5)-.5)*.03,y+at+t/2,z1-.03-l/2-R(6)*.03],[g,t,l],{color,radius:.0008,rotation:[0,(R(7)-.5)*.14,0]})
+      if (flat) b.box('letter.'+i+'.'+k,'paper',[x+(R(5)-.5)*.03,y+at+t/2,z1-.03-l/2-R(6)*.03],[g,t,l],{color,radius:.0008,rot:[0,(R(7)-.5)*.14,0]})
       else b.box('letter.'+i+'.'+k,'paper',[x-p/2+.012+at+t/2,y+g/2,z1-.03-l/2-R(6)*.03],[t,g,l],{color,radius:.0008})
       at+=t+.0012}
   }

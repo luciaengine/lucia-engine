@@ -54,7 +54,7 @@ export function buttress(mesh: FacadeMesh, frame: Frame, s: number, width: numbe
 export function blindPanels(mesh: FacadeMesh, frame: Frame, s0: number, s1: number, y0: number, y1: number, options?: { count?: number; bar?: number; depth?: number; zone?: Zone; head?: string; loops?: readonly number[]; loop?: { y: number; w: number; h: number; head?: string } | null; field?: Zone; d?: number; glass?: Zone }): void
 /** Returns the innermost opening and its depth `d`, ready for a door. */
 export function portal(mesh: FacadeMesh, frame: Frame, opening: GothicOpening, options?: { orders?: number; step?: number; depth?: number; zone?: Zone; shaft?: number; foot?: number; carving?: Zone }): GothicOpening & { d: number }
-export function oriel(mesh: FacadeMesh, plan: Plan, y0: number, y1: number, options?: { corbel?: number; windows?: ((side: number, frame: Frame) => readonly ({ o: GothicOpening } & TraceryOptions)[]) | null; parapet?: number; zone?: Zone; reach?: number; crownOptions?: BattlementOptions }): void
+export function oriel(mesh: FacadeMesh, plan: Plan, y0: number, y1: number, options?: { corbel?: number; windows?: ((side: number, frame: Frame) => readonly ({ o: GothicOpening } & TraceryOptions)[]) | null; parapet?: number; zone?: Zone; reach?: number; /** Zone of the flat roof, `lead` by default. */ roof?: Zone; crownOptions?: BattlementOptions }): void
 export function ogeeHood(mesh: FacadeMesh, frame: Frame, opening: GothicOpening, options?: { grow?: number; lift?: number; width?: number; depth?: number; crocket?: number; finial?: number; d?: number; zone?: Zone; field?: boolean; returns?: number; eye?: boolean; carving?: Zone }): void
 
 export interface Rose { circle: { s: number; y: number; r: number }; lights: [number, number][][] }

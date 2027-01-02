@@ -1,5 +1,5 @@
 import { Assembly, beam, member, random, strand, vec, xyz } from '../crossings/geometry.js'
-import { face } from '../paths/strip.js'
+import { backAndEdges, face } from '../paths/strip.js'
 
 const timber = 0x725039
 const timberLight = 0x92704d
@@ -124,12 +124,17 @@ function seededTone(color, seed, index, spread = .06) {
   return (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }
 
-function surface(model, role, material, color, points, info = {}) {
+function surface(model, role, material, color, points, info = {}, thickness = 0) {
   if (points.length < 3) return null
   const normal = points[1].clone().sub(points[0]).cross(points[2].clone().sub(points[0])).normalize()
   if (normal.lengthSq() < 1e-10) return null
   const tone = seededTone(color, model.plan.seed, model.plan.parts.length, material === 'roof' ? .035 : .06)
   return model.add(role, material, tone, info, batch => {
+    if (thickness) {
+      face(batch, ...points, 1, 1, 1)
+      backAndEdges(batch, points, vec(0, -thickness, 0))
+      return
+    }
     const ids = points.map((point, i) => batch.vertex(point, normal,
       i === 1 || i === 2 ? 1 : 0, i >= 2 ? 1 : 0))
     for (let i = 1; i < ids.length - 1; i++) batch.indices.push(ids[0], ids[i], ids[i + 1])
@@ -319,8 +324,8 @@ function addRoofFinish(model, s, f, bounds) {
 
   const overhang = halfWidth - s.width / 2
   for (const side of [-1, 1]) {
-    beam(model, 'eave-fascia', 'wood', timber, world(start, side * halfWidth, eaveY - .025),
-      world(end, side * halfWidth, eaveY - .025), .12, .09,
+    beam(model, 'eave-fascia', 'wood', timber, world(start, side * halfWidth, eaveY - .017),
+      world(end, side * halfWidth, eaveY - .017), .12, .09,
       { info: { side, measured: true, overhang } })
   }
   if (s.roofShape === 'gabled') {
@@ -347,15 +352,26 @@ function addRoofFinish(model, s, f, bounds) {
   }
 }
 
+// Measure to the outside shoulder of the 120 mm ridge. The vertical
+// projection of a sloping cut grows with pitch. Seat the purlins on the
+// actual rafters, whose feet stop at the wall instead of the overhang.
+function roofSeats(s, f) {
+  const overhang = s.roofShape === 'hipped' ? .22 : .18
+  const pitch = (f.crownY - f.eaveY) / (s.width / 2 + overhang)
+  const ridgeY = f.crownY + .025 - .06 * pitch - .046 * Math.hypot(1, pitch)
+  const gap = .045
+  const seat = z => f.eaveY + (ridgeY - f.eaveY) * (s.width / 2 - Math.abs(z)) / (s.width / 2 - gap)
+  return { overhang, ridgeY, gap, seat }
+}
+
 function roofAssembly(model, s, f) {
   const { length, width, roofShape, roof, profile } = s
   const { world, eaveY, crownY, stations } = f
-  const overhang = roofShape === 'hipped' ? .22 : .18
+  const { overhang, ridgeY, gap, seat } = roofSeats(s, f)
   const roofWidth = width + overhang * 2
   const halfRoofWidth = roofWidth / 2
   const start = -overhang, end = length + overhang
   const skinColor = roofUnderColor(roof)
-  const surfaceY = across => eaveY + (crownY - eaveY) * (1 - Math.abs(across) / halfRoofWidth) + .025
   if (roofShape === 'gabled') {
     for (const side of [-1, 1]) {
       const eave = side * halfRoofWidth
@@ -366,11 +382,11 @@ function roofAssembly(model, s, f) {
           world(end, 0, crownY + .025), world(end, eave, eaveY + .025)]
       surface(model, 'roof-cover', 'roof', skinColor, corners, { side, shape: 'gabled', finish: roof })
     }
-    addMember(model, 'ridge-beam', 'wood', timber, [world(0, 0, crownY - .04), world(length, 0, crownY - .04)],
+    addMember(model, 'ridge-beam', 'wood', timber, [world(0, 0, ridgeY), world(length, 0, ridgeY)],
       vec(f.rx, 0, f.rz), .12, .07, { profile, shape: 'gabled' })
     for (const side of [-1, 1]) for (const fraction of [.45]) {
       const across = side * halfRoofWidth * (1 - fraction)
-      const y = surfaceY(across) - .05
+      const y = seat(across)
       addMember(model, 'purlin', 'wood', timberLight, [world(0, across, y), world(length, across, y)],
         vec(f.rx, 0, f.rz), .08, .075, { side, fraction })
     }
@@ -403,23 +419,24 @@ function roofAssembly(model, s, f) {
     [world(end, halfRoofWidth, eaveY + .025), world(end, -halfRoofWidth, eaveY + .025), backRidge],
     { end: 'end', shape: 'hipped', finish: roof })
   if (!sideSurfacesAreTris) {
-    beam(model, 'ridge-beam', 'wood', timber, ridgePoint(ridgeStart, crownY - .04), ridgePoint(ridgeEnd, crownY - .04),
+    beam(model, 'ridge-beam', 'wood', timber, ridgePoint(ridgeStart, ridgeY), ridgePoint(ridgeEnd, ridgeY),
       .12, .07, { info: { profile, shape: 'hipped' } })
   }
   for (const endIndex of [0, 1]) for (const side of [-1, 1]) {
     const station = endIndex ? length : 0
     const across = side * width / 2
-    const toe = world(station, across, eaveY + .035)
-    const tip = ridgePoint(endIndex ? ridgeEnd : ridgeStart, crownY - .025)
+    const toe = world(station, across, eaveY)
+    const tip = ridgePoint(endIndex ? ridgeEnd : ridgeStart, ridgeY)
     beam(model, 'hip-rafter', 'wood', timberLight, toe, tip, .09, .06,
       { info: { end: endIndex ? 'end' : 'start', side } })
   }
   const ridgeLength = Math.max(0, ridgeEnd - ridgeStart)
   if (ridgeLength > .12) for (const side of [-1, 1]) {
     const across = side * halfRoofWidth * .5
-    const y = surfaceY(across) - .05
+    const y = seat(across)
+    const run = Math.abs(across)
     addMember(model, 'purlin', 'wood', timberLight,
-      [world(ridgeStart, across, y), world(ridgeEnd, across, y)], vec(f.rx, 0, f.rz), .075, .07,
+      [world(ridgeStart - run, across, y), world(ridgeEnd + run, across, y)], vec(f.rx, 0, f.rz), .075, .07,
       { side, fraction: .5 })
   }
   // Cross rafters sit under the roof skin at the actual measured roof section.
@@ -428,10 +445,8 @@ function roofAssembly(model, s, f) {
     const isRidgeStation = station >= ridgeStart && station <= ridgeEnd
     if (!isRidgeStation) continue
     for (const side of [-1, 1]) {
-      const ridgeGap = .12
-      const a = world(station, side * width / 2, eaveY + .035)
-      const b = world(station, side * ridgeGap,
-        surfaceY(ridgeGap) - .05)
+      const a = world(station, side * width / 2, eaveY)
+      const b = world(station, side * gap, ridgeY)
       beam(model, 'rafter', 'wood', timberLight, a, b, .09, .065,
         { info: { station, side, roofShape, fraction: t } })
     }
@@ -441,13 +456,9 @@ function roofAssembly(model, s, f) {
 
 function frameMembers(model, s, f) {
   const { length, width, profile, plinthHeight } = s
-  const { stations, world, groundAt, eaveY, crownY, postSize, embed, rx, rz } = f
+  const { stations, world, groundAt, eaveY, postSize, embed, rx, rz } = f
   const across = vec(rx, 0, rz)
   const market = profile === 'market'
-  const roofOverhang = s.roofShape === 'hipped' ? .22 : .18
-  const roofHalfWidth = width / 2 + roofOverhang
-  const roofY = acrossDistance => eaveY + (crownY - eaveY)
-    * (1 - Math.abs(acrossDistance) / roofHalfWidth) + .025
   const postMaterial = 'wood'
   const postColor = market ? timberLight : timber
   const railHeight = .15
@@ -464,14 +475,14 @@ function frameMembers(model, s, f) {
       model.plan.footings.push({ id: foot.id, position: xyz(groundPoint), embed })
       if (plinthHeight > .025) {
         const plinth = beam(model, 'stone-plinth', 'stone', stone,
-          world(station, z, ground + .005), world(station, z, ground + plinthHeight),
+          groundPoint, world(station, z, ground + plinthHeight),
           postSize + (market ? .12 : .08), postSize + (market ? .12 : .08),
           { info: { station, side, height: plinthHeight, footId: foot.id } })
         if (market) beam(model, 'post-cap', 'stone', stone,
           world(station, z, ground + plinthHeight - .035), world(station, z, ground + plinthHeight + .005),
           postSize + .035, .05, { info: { station, side, plinthId: plinth.id } })
       }
-      const postBottom = ground + plinthHeight + .005
+      const postBottom = ground + (plinthHeight > .025 ? plinthHeight + (market ? .005 : 0) : 0)
       const postTop = railCenterY - railHeight / 2
       beam(model, 'post', postMaterial, postColor, world(station, z, postBottom), world(station, z, postTop),
         postSize, postSize, { info: { station, side, groundY: ground, topY: postTop } })
@@ -487,18 +498,18 @@ function frameMembers(model, s, f) {
   }
   // Every frame station receives a bearing tie below the eaves.
   for (const station of stations) {
-    const tieInset = .082 // ends bear against the inner faces of the eave beams
+    const tieInset = .08 // half the width of the eave beam
     beam(model, 'tie-beam', 'wood', timber,
       world(station, -width / 2 + tieInset, railCenterY), world(station, width / 2 - tieInset, railCenterY), .14, railHeight,
       { info: { station, width } })
   }
 
   if (s.roofShape === 'gabled') {
+    const { gap, ridgeY } = roofSeats(s, f)
     for (const station of stations) {
       for (const side of [-1, 1]) {
-        const a = world(station, side * width / 2, eaveY + .035)
-        const ridgeGap = .12
-        const b = world(station, side * ridgeGap, roofY(ridgeGap) - .05)
+        const a = world(station, side * width / 2, eaveY)
+        const b = world(station, side * gap, ridgeY)
         beam(model, 'rafter', 'wood', timberLight, a, b, .105, .07,
           { info: { station, side, profile } })
       }
@@ -531,10 +542,10 @@ function addWeatherboards(model, s, f) {
   const gap = .015
   const courses = Math.max(1, Math.floor((eaveY - f.datum - plinthHeight - .32) / (boardHeight + gap)))
   const frontNormal = vec(-rx, 0, -rz)
-  const backNormal = vec(rx, 0, rz)
+  const inset = postSize / 2 - .004
   for (let bay = 0; bay < bayCount; bay++) {
-    const a = stations[bay] + postSize / 2 + .01
-    const b = stations[bay + 1] - postSize / 2 - .01
+    const a = stations[bay] + inset
+    const b = stations[bay + 1] - inset
     if (b - a < .1) continue
     for (let row = 0; row < courses; row++) {
       const yOffset = plinthHeight + row * (boardHeight + gap)
@@ -550,25 +561,22 @@ function addWeatherboards(model, s, f) {
   for (const endIndex of [0, 1]) {
     const station = endIndex ? length : 0
     const outside = station + (endIndex ? .025 : -.025)
-    const wallAcrossStart = -width / 2 + postSize / 2 + .01
-    const wallAcrossEnd = width / 2 - postSize / 2 - .01
+    const wallAcrossStart = -width / 2 + inset
+    const wallAcrossEnd = width / 2 - inset
     const span = wallAcrossEnd - wallAcrossStart
     const count = Math.max(1, Math.ceil(span / 1.2))
     for (let row = 0; row < courses; row++) {
       const yOffset = plinthHeight + row * (boardHeight + gap)
-      for (let piece = 0; piece < count; piece++) {
-        const a = wallAcrossStart + span * piece / count + .008
-        const b = wallAcrossStart + span * (piece + 1) / count - .008
-        const yA = groundAt(station, a) + yOffset + boardHeight / 2
-        const yB = groundAt(station, b) + yOffset + boardHeight / 2
-        const p0 = world(outside, a, yA), p1 = world(outside, b, yB)
-        // The end-board members run across the shelter, so their section
-        // frame uses the long axis as its outward face rather than R.
-        const normal = vec(f.dx, 0, f.dz)
-        member(model, 'weatherboard', 'wood', seededTone(timberLight, s.seed, (endIndex + 1) * 991 + row * 31 + piece),
-          [{ center: p0, across: up, vertical: normal }, { center: p1, across: up, vertical: normal }],
-          boardHeight, .027, { info: { wall: endIndex ? 'end' : 'start', bay: piece, course: row }, bevel: model.full ? .004 : 0 })
-      }
+      // Interior terrain samples are bends in one board. Cutting the run
+      // into short lengths here left unsupported ends between the posts.
+      const normal = vec(f.dx, 0, f.dz)
+      const sections = Array.from({ length: count + 1 }, (_, i) => {
+        const z = wallAcrossStart + span * i / count
+        const y = groundAt(station, z) + yOffset + boardHeight / 2
+        return { center: world(outside, z, y), across: up, vertical: normal }
+      })
+      member(model, 'weatherboard', 'wood', seededTone(timberLight, s.seed, (endIndex + 1) * 991 + row * 31),
+        sections, boardHeight, .027, { info: { wall: endIndex ? 'end' : 'start', bay: 0, course: row }, bevel: model.full ? .004 : 0 })
     }
   }
 }
@@ -592,9 +600,10 @@ function addPaving(model, s, f) {
       world(a0, z0, groundAt(a0, z0) + padRaise), world(a0, z1, groundAt(a0, z1) + padRaise),
       world(a1, z1, groundAt(a1, z1) + padRaise), world(a1, z0, groundAt(a1, z0) + padRaise),
     ]
+    const below = .055
     const part = surface(model, 'pad-paver', 'stone', seededTone(paving, seed, i * rows + j, .075), points,
-      { column: i, row: j, measured: true })
-    const record = { id: part.id, role: 'shelter-floor', points: points.map(xyz), below: .055 }
+      { column: i, row: j, measured: true }, below)
+    const record = { id: part.id, role: 'shelter-floor', points: points.map(xyz), below }
     model.plan.surfaces.push(record)
     floorSections.push(record)
   }
@@ -646,7 +655,8 @@ function addCycleRacks(model, s, f) {
 function entrances(model, s, f) {
   const { width, bayCount, profile, length } = s
   const { stations, world, groundAt, eaveY, postSize, padRaise, rx, rz } = f
-  const sides = profile === 'market' ? [1, -1] : [1]
+  // Boards close the back, and with side walls the ends too.
+  const sides = profile === 'market' && !s.weatherboard ? [1, -1] : [1]
   const result = []
   for (const side of sides) for (let bay = 0; bay < bayCount; bay++) {
     const stationA = stations[bay] + postSize / 2
@@ -677,7 +687,7 @@ function entrances(model, s, f) {
       direction: xyz(direction), width: clearWidth, clearHeight, role: 'shelter-entrance' })
   }
   // Axis-end thresholds support a continuous through-route on fully open forms.
-  if (profile === 'cycle' || profile === 'market') for (const endIndex of [0, 1]) {
+  if ((profile === 'cycle' || profile === 'market') && !(s.weatherboard && s.sideWalls)) for (const endIndex of [0, 1]) {
     const station = endIndex ? length + .22 : -.22
     const across = 0
     const floor = groundAt(station, across) + padRaise
@@ -701,7 +711,7 @@ export function buildShelter(kind, points, options = {}, heightAt = () => 0, sit
   const planShelter = {
     profile, length, width, bay: length / bayCount, bayCount, eaveY, crownY, floorY: datum,
     frontSide: 1, roof: { shape: s.roofShape, finish: s.roof, overhang: s.roofShape === 'hipped' ? .22 : .18 },
-    stoneBases: s.stoneBases, plinthHeight, weatherboard: s.weatherboard, sideWalls: s.sideWalls,
+    stoneBases: s.stoneBases, plinthHeight, weatherboard: s.weatherboard, sideWalls: s.weatherboard && s.sideWalls,
     sections: f.sections, entrances: [], racks: [], accessClearance: [], floorSections: [],
   }
   const model = new Assembly({

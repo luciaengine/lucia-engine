@@ -29,12 +29,12 @@ const emitters={
     const X=m.width/2,H=m.height,cut=.02,n=w.detail(20,12,4)
     // Pressed plate: a flat field, a soft shoulder and an edge turned to the wall.
     const ringAt=(d,k)=>{
-      const x=X-d,y=H/2-d,c=Math.max(.002,cut-d*.6),a=k*TAU+PI/4,q=1/Math.max(Math.abs(cos(a)),Math.abs(sin(a)))
+      const x=X-d,y=H/2-d,c=Math.max(0,Math.min(Math.max(.002,cut-d*.6),x,y)),a=k*TAU+PI/4,q=1/Math.max(Math.abs(cos(a)),Math.abs(sin(a)))
       const X1=Math.max(-x+c,Math.min(x-c,q*cos(a)*x)),Y1=Math.max(-y+c,Math.min(y-c,q*sin(a)*y))
       const dx=q*cos(a)*x-X1,dy=q*sin(a)*y-Y1,l=Math.hypot(dx,dy)
       return l>1e-6?[X1+dx/l*Math.min(l,c),H/2+Y1+dy/l*Math.min(l,c)]:[X1,H/2+Y1]
     }
-    const steps=[[0,.002],[0,.010],[.004,.0135],[.012,.0155],[.022,.016],[Math.min(X,H/2)*.98,.016]]
+    const steps=[[0,.002],[0,.010],[.004,.0135],[.012,.0155],[.022,.016],[Math.min(X,H/2),.016]]
     w.skin('plate','enamel',cream,n*4,steps.length-1,(u,v,i,j)=>{
       const [d,z]=steps[j],[x,y]=ringAt(d,u)
       return [x,y,z,x/.28,y/.28,1]
@@ -57,7 +57,7 @@ const emitters={
       const lines=w.lod==='near'?Math.floor(q*2/.017)-1:3
       for (let k=0;k<lines;k++) {
         const y=q-(k+1.2)*2*q/(lines+1),x1=p*mix(.35,.82,rnd(w.seed,i*31+k)),h=k?.0016:.005
-        b.box('print.'+i+'.'+k,'paint',put((x1-p*.82)/2,y,.0168),[x1+p*.82,h,.0006],{color:0x34302a,rotation:[0,0,a],radius:0})
+        b.box('print.'+i+'.'+k,'paint',put((x1-p*.82)/2,y,.0168),[x1+p*.82,h,.0006],{color:0x34302a,rot:[0,0,a],radius:0})
       }
       turned(w,'pin.'+i,'brass',brass,[[.0035,0],[.003,.003],[0,.004]],{at:put(0,q-.008,.0155),axis:'z',n:w.detail(10,6,5)})
     }
@@ -135,11 +135,11 @@ const emitters={
       w.skin(id,'paint',paint,w.detail(8,5,3),N,(u,v)=>{
         const a=mix(a0,a1,v),k=(u-.5)*2,d=r-.013*k*k
         return [x+.027*k,y+d*cos(a),z+d*sin(a),u*.2,v*4,1]
-      },{wear:.15,dirt:.3})
+      },{reverse:true,wear:.15,dirt:.3})
       w.skin(id+'.under','paint',paint,w.detail(8,5,3),N,(u,v)=>{
         const a=mix(a0,a1,v),k=(u-.5)*2,d=r-.0015-.013*k*k
         return [x+.027*k,y+d*cos(a),z+d*sin(a),u*.2,v*4,.6]
-      },{reverse:true,dirt:.6})
+      },{dirt:.6})
       const e=a=>[y+(r-.013)*cos(a),z+(r-.013)*sin(a)]
       for (const s of signs) { const [Y,Z]=e(mix(a0,a1,id==='guard.rear'?.12:.88)); chrome(id+'.stay.'+s,[[x+s*.05,y,z],[x+s*.027,Y,Z]],.0024,{n:4}) }
     }
@@ -172,11 +172,11 @@ const emitters={
     w.skin('saddle','cloth',leather,w.detail(20,12,7),w.detail(18,10,5),(u,v)=>{
       const k=(u-.5)*2,wide=mix(.105,.022,Math.min(1,v*1.25)**.8)*(v<.08?.75+.25*v/.08:1),z=sz-.12+.27*v
       return [wide*sin(k*1.45)/sin(1.45),sy-.048*k*k*(1-.35*v)-.010*sin(PI*v)-.004,z,u*.5,v,1-.12*k*k]
-    },{wear:.4,own:0})
+    },{reverse:true,wear:.4,own:0})
     w.skin('saddle.under','cloth',0x3a271a,w.detail(20,12,7),w.detail(18,10,5),(u,v)=>{
       const k=(u-.5)*2,wide=mix(.105,.022,Math.min(1,v*1.25)**.8)*(v<.08?.75+.25*v/.08:1),z=sz-.12+.27*v
       return [wide*sin(k*1.45)/sin(1.45),sy-.004-.048*k*k*(1-.35*v)-.010*sin(PI*v)-.004,z,u*.5,v,.7]
-    },{reverse:true})
+    })
     for (const s of signs) {
       chrome('rail.'+s,[[s*.012,sy-.022,sz+.13],[s*.022,sy-.055,sz+.03],[s*.03,sy-.058,sz-.04],[s*.045,sy-.03,sz-.10]],.0035)
       const coil=w.detail(48,24,8)
@@ -231,7 +231,7 @@ const emitters={
         const y=v*neck,a=u*TAU,p=Math.abs(sin(a*9+v*2.4))*.0035*v+.004*sin(a*5+i)*v**6,k=r(y)+.0015+p
         return [at[0]+k*sin(a),y*H+(v>.95?.008*sin(a*7+i):0),at[2]+k*cos(a),u*2,v,.86+.16*Math.abs(sin(a*9+v*2.4))]
       },{seam:true,dirt:.05,wear:.05})
-      b.box('label.'+i,'paper',[at[0],H*.27,at[2]+r(.27)+.0042],[.062,.052,.001],{color:cream,rotation:[-.17,0,0],radius:0})
+      b.box('label.'+i,'paper',[at[0],H*.27,at[2]+r(.27)+.0042],[.062,.052,.001],{color:cream,rot:[-.17,0,0],radius:0})
       w.sweep('twine.'+i,'cloth',0xb9a57e,path(w.detail(28,16,8),t=>{const a=t*TAU,k=r(.62)+.0045;return [at[0]+k*sin(a),H*(.62+.006*sin(a*2)),at[2]+k*cos(a)]}),.0016,{closed:true,n:w.detail(6,4,3)})
     }
   },

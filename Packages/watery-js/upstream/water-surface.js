@@ -397,11 +397,16 @@ function readSignal(signals, key) {
   return typeof signals.get === 'function' ? signals.get(key) : signals[key]
 }
 
+// A horizontal direction: a Vector3 carries it in x and z, a Vector2 in x and y.
+function secondAxis(value) {
+  return Number.isFinite(value.z) ? value.z : value.y
+}
+
 function readDirection(value, defaults) {
   const out = defaults.slice()
   if (!value) return out
   const x = Array.isArray(value) ? value[0] : value.x
-  const y = Array.isArray(value) ? value[1] : (out.length === 3 ? value.y : (value.y ?? value.z))
+  const y = Array.isArray(value) ? value[1] : (out.length === 3 ? value.y : secondAxis(value))
   if (Number.isFinite(x)) out[0] = x
   if (Number.isFinite(y)) out[1] = y
   if (out.length === 3) {
@@ -495,7 +500,7 @@ export function syncWaterUniforms(uniforms, signals, dt = 0, mesh = null) {
   const windDir = readSignal(signals, 'windDir')
   if (windDir) {
     const wx = Array.isArray(windDir) ? windDir[0] : windDir.x
-    const wy = Array.isArray(windDir) ? windDir[1] : (windDir.y ?? windDir.z)
+    const wy = Array.isArray(windDir) ? windDir[1] : secondAxis(windDir)
     if (Number.isFinite(wx) && Number.isFinite(wy)) {
       uniforms.uWindDir.value.x = wx
       uniforms.uWindDir.value.y = wy
@@ -511,7 +516,7 @@ export function syncWaterUniforms(uniforms, signals, dt = 0, mesh = null) {
   const flowDir = readSignal(signals, 'flowDir')
   if (flowDir) {
     const fx = Array.isArray(flowDir) ? flowDir[0] : flowDir.x
-    const fy = Array.isArray(flowDir) ? flowDir[1] : (flowDir.y ?? flowDir.z)
+    const fy = Array.isArray(flowDir) ? flowDir[1] : secondAxis(flowDir)
     if (Number.isFinite(fx) && Number.isFinite(fy)) {
       uniforms.uFlowDir.value.x = fx
       uniforms.uFlowDir.value.y = fy

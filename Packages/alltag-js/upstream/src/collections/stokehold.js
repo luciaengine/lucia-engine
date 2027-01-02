@@ -1,6 +1,6 @@
 import {  } from 'three'
 import { signs } from '../geometry.js'
-import { TAU, mix, path, limit, smooth, rnd, noise, curve } from '../skin.js'
+import { TAU, mix, path, limit, smooth, rnd, noise, curve, aboveFloor } from '../skin.js'
 import { tone, stone, cord, hemp } from '../craft.js'
 import { dressed, spun, loft, slab, pad, quads, lettering, rod, wire, ring, placed, script } from '../still.js'
 
@@ -14,7 +14,7 @@ function forging(w,id,color,n,a,b,[y0,y1],o={}) {
     const d=[q[0]-p[0],q[1]-p[1]],L=Math.hypot(...d)||1,m=f?q:p
     return [m[0]+d[0]/L*g,h,m[1]+d[1]/L*g,m[0]/.28,m[1]/.28,1]
   },{...forged,...o})
-  for (const s of [0,1]) w.skin(id+'.tip.'+s,'steel',color,1,1,(u,v)=>{const p=a(s),q=b(s);return [mix(p[0],q[0],u),mix(y0,y1,v),mix(p[1],q[1],u),u*.1,v*.1,.95]},{reverse:s===0,...forged,...o})
+  for (const s of [0,1]) w.skin(id+'.tip.'+s,'steel',color,1,1,(u,v)=>{const p=a(s),q=b(s);return [mix(p[0],q[0],u),mix(y0,y1,v),mix(p[1],q[1],u),u*.1,v*.1,.95]},{reverse:s===1,...forged,...o})
 }
 
 const emitters={
@@ -26,9 +26,9 @@ const emitters={
       const rise=.074*abs(q)**3.2*(1-u*.80)+.052*(1-smooth(0,.30,u))
       return [x+(abs(q)<.999?0:0),.0004+rise+k*.0022,q*half]
     }
-    for (const k of [0,1]) w.skin('blade.'+k,'steel',steel,nx,nz,(u,v)=>{const [x,y,z]=at(u,v,k);return [x,y,z,x/.28,z/.28,k?.92+.2*smooth(.5,1,u):.75]},{reverse:!k,wear:(x)=>.2+.6*smooth(.44,.56,x),dirt:(x,y)=>.35})
+    for (const k of [0,1]) w.skin('blade.'+k,'steel',steel,nx,nz,(u,v)=>{const [x,y,z]=at(u,v,k);return [x,y,z,x/.28,z/.28,k?.92+.2*smooth(.5,1,u):.75]},{reverse:!!k,wear:(x)=>.2+.6*smooth(.44,.56,x),dirt:(x,y)=>.35})
     const edge=(id,f,rev)=>w.skin(id,'steel',steel,id==='blade.lip'||id==='blade.heel'?nz:nx,1,(t,k)=>[...at(...f(t),k),t,k*.02,1],{reverse:rev,...forged})
-    edge('blade.lip',t=>[1,t],false);edge('blade.left',t=>[t,0],true);edge('blade.right',t=>[t,1],false);edge('blade.heel',t=>[0,t],true)
+    edge('blade.lip',t=>[1,t],true);edge('blade.left',t=>[t,0],true);edge('blade.right',t=>[t,1],false);edge('blade.heel',t=>[0,t],false)
     // Socket with two straps, ash shaft and turned T-handle.
     const shaft=curve([[.198,.0755,0],[.16,.084,0],[.0,.098,0],[-.20,.088,0],[-.42,.054,0],[-.566,.022,0]],w.detail(34,18,9))
     w.sweep('socket','steel',steel,curve([[.275,.0125,0],[.250,.040,0],[.215,.069,0],[.16,.084,0],[.04,.097,0]],w.detail(18,10,6)),t=>[mix(.0050,.0198,smooth(.05,.42,t)),mix(.032,.0198,smooth(.05,.42,t))],{normal:[0,1,0],n:w.detail(16,10,6),...forged})
@@ -89,15 +89,24 @@ const emitters={
     const count=w.detail(170,70,24)
     for (let i=0;i<count;i++) {
       const x=(2*rnd(w.seed,i*5)-1)*.93,z=(2*rnd(w.seed,i*5+1)-1)*.94,s=mix(.016,.038,rnd(w.seed,i*5+2)**1.6)*(w.lod==='far'?1.35:1)
-      stone(w,'lump.'+i,[x*X,h(x,z)+s*.25,cz+z*Z],[s*1.25,s*.78,s],{color:[0x141315,0x1b1a1d,0x100f11][i%3],name:'clay',key:i+20,turn:rnd(w.seed,i*5+3)*TAU,rough:.38,edge:.6,n:w.detail(8,6,5),dirt:0,wear:0})
+      stone(w,'lump.'+i,[x*X,h(x,z)+s*.25,cz+z*Z],[s*1.25,s*.78,s],{color:[0x141315,0x1b1a1d,0x100f11][i%3],name:'clay',key:i+20,turn:rnd(w.seed,i*5+3)*TAU,rough:.38,edge:.6,n:w.detail(8,6,5),dirt:0,wear:0,compressible:true})
     }
     w.rig='fixed'
     b.bindings.set('coal',mesh=>{
       const p=mesh.geometry.attributes.position,rest=p.array.slice(),y0=f+.006-ay
+      const q=mesh.geometry.attributes.normal,n0=q.array.slice()
+      let last
       return ({state:{load}})=>{
+        if (load===last) return
+        last=load
         const k=mix(.70,1,load)
         for (let i=0;i<p.count;i++) load?p.setXYZ(i,rest[3*i]*k,y0+(rest[3*i+1]-y0)*load,mix(.02-az,cz,load)+(rest[3*i+2]-cz)*k):p.setXYZ(i,0,y0-.003,.02-az)
-        p.needsUpdate=true
+        // A flattened heap turns its faces upwards: normals take the inverse scale.
+        if (load) for (let i=0;i<p.count;i++) {
+          const x=n0[3*i]/k,y=n0[3*i+1]/load,z=n0[3*i+2]/k,l=Math.hypot(x,y,z)||1
+          q.setXYZ(i,x/l,y/l,z/l)
+        }
+        p.needsUpdate=q.needsUpdate=true
         mesh.geometry.computeBoundingSphere();mesh.geometry.computeBoundingBox()
       }
     })
@@ -122,9 +131,10 @@ const emitters={
   cottonWaste(w,b,m) {
     const [X,H,Z]=m.size,yarns=[0xcfc7b4,0xbdb5a3,0xdcd6c8,0xa59e90,0xc7bfad,0x8f6a62,0xd3ccbc,0x6f7788,0xb3ab9b,0xc4b48a]
     // One lumpy body; every thread follows its surface and only the ends stand off.
-    const body=(g,e,k)=>{
+    const body=(g,e,k,width=0)=>{
       const u=((g/TAU)%1+1)%1,q=cos(e)**.75,r=k*(1+.30*noise(u,limit(e/PI+.5),7,4,w.seed)+.16*noise(u,limit(e/PI+.5),17,9,w.seed+1))
-      const s=a=>Math.sign(a)*Math.min(abs(a),1.06);return [X*.44*s(r*q*sin(g)),Math.max(.0012,H*.42+H*.46*r*sin(e)),Z*.44*s(r*q*cos(g))]
+      const s=a=>Math.sign(a)*Math.min(abs(a),1.06),y=H*.42+H*.46*r*sin(e)
+      return [X*.44*s(r*q*sin(g)),width?aboveFloor(y,width,2*width):Math.max(.0012,y),Z*.44*s(r*q*cos(g))]
     }
     w.skin('core','cloth',0xaaa291,w.detail(48,28,14),w.detail(26,15,8),(u,v)=>[...body(u*TAU,(v-.5)*PI,w.lod==='far'?1.06:.97),u*3,v*2,.55+.35*v+.35*noise(u,v,40,24,w.seed+2)],{seam:true,poles:true,...quiet})
     const count=w.detail(230,80,30),steps=w.detail(26,14,7),wd=w.lod==='near'?.0011:w.lod==='mid'?.0024:.0034
@@ -132,8 +142,12 @@ const emitters={
       const r=k=>rnd(w.seed,i*23+k)
       let g=r(0)*TAU,e=mix(-.9,1.5,r(1)),h=r(2)*TAU
       const loose=w.lod==='far'?0:r(3)>.82?.12:.02
-      const ends=w.lod==='far'?.09:0,pts=path(12,(t,j)=>{h+=(r(j%14+4)-.5)*2.6;g+=.20*cos(h)/Math.max(.35,cos(e));e=Math.min(1.45,Math.max(-1.1,e+.18*sin(h)));return body(g,e,1+ends+.012*r(j+12)+loose*(abs(2*t-1)**4))})
-      w.sweep('thread.'+i,'cloth',yarns[w.lod==='far'?i%3:i%yarns.length],curve(pts,steps),wd,{n:3,light:t=>.80+.25*sin(t*9+i),...quiet})
+      const ends=w.lod==='far'?.09:0,pts=path(12,(t,j)=>{h+=(r(j%14+4)-.5)*2.6;g+=.20*cos(h)/Math.max(.35,cos(e));e=Math.min(1.45,Math.max(-1.1,e+.18*sin(h)));return body(g,e,1+ends+.012*r(j+12)+loose*(abs(2*t-1)**4),wd)})
+      // Round tight turns in the yarn before sweeping its section.
+      let yarn=curve(pts,steps)
+      for (let pass=0;pass<2;pass++) yarn=yarn.map((p,j)=>j===0||j===steps?p:
+        p.map((v,k)=>.5*v+.25*(yarn[j-1][k]+yarn[j+1][k])))
+      w.sweep('thread.'+i,'cloth',yarns[w.lod==='far'?i%3:i%yarns.length],yarn,wd,{n:3,rest:true,light:t=>.80+.25*sin(t*9+i),...quiet})
     }
   },
   openSpanner(w,b,m) {
@@ -206,17 +220,22 @@ const emitters={
     w.rig='fixed'
     b.bindings.set('sheet',mesh=>{
       const p=mesh.geometry.attributes.position,q=mesh.geometry.attributes.normal,rest=p.array.slice(),n0=q.array.slice(),N=56,D=ZZ-z0
+      // y, z and tilt at each station along the sheet. The first stays zero.
+      const line=new Float64Array(3*(N+1))
+      let last
       return ({state:{sheet:t}})=>{
+        if (t===last) return
+        last=t
         // Walk along the bent sheet once, then look every vertex up.
-        const line=[[0,0,0]],e=t*t*(3-2*t)
+        const e=t*t*(3-2*t)
         for (let i=1;i<=N;i++) {
-          const s=(i-.5)/N,g=PI*e*(1-exp(-s*D/mix(.10,.022,e)))+.5*sin(PI*e)*s,[y,z]=line[i-1]
-          line.push([y+sin(g)*D/N,z+cos(g)*D/N,g])
+          const s=(i-.5)/N,g=PI*e*(1-exp(-s*D/mix(.10,.022,e)))+.5*sin(PI*e)*s
+          line[3*i]=line[3*i-3]+sin(g)*D/N;line[3*i+1]=line[3*i-2]+cos(g)*D/N;line[3*i+2]=g
         }
-        for (const [i,r] of line.entries()) r[0]=mix(r[0],-top+.0012,smooth(.55,1,t)*smooth(.24,.62,i/N))
+        for (let i=0;i<=N;i++) line[3*i]=mix(line[3*i],-top+.0012,smooth(.55,1,t)*smooth(.24,.62,i/N))
         for (let i=0;i<p.count;i++) {
-          const f=limit(rest[3*i+2]/D)*N,j=Math.min(N-1,Math.floor(f)),k=f-j,A=line[j],B=line[j+1],g=mix(A[2],B[2],k),h=rest[3*i+1]
-          p.setXYZ(i,rest[3*i],mix(A[0],B[0],k)+h*cos(g)+(t>.6&&cos(g)<0?.0012:0),mix(A[1],B[1],k)-h*sin(g))
+          const f=limit(rest[3*i+2]/D)*N,j=Math.min(N-1,Math.floor(f)),k=f-j,A=3*j,B=A+3,g=mix(line[A+2],line[B+2],k),h=rest[3*i+1]
+          p.setXYZ(i,rest[3*i],mix(line[A],line[B],k)+h*cos(g)+(t>.6&&cos(g)<0?.0012:0),mix(line[A+1],line[B+1],k)-h*sin(g))
           q.setXYZ(i,n0[3*i],n0[3*i+1]*cos(g)+n0[3*i+2]*sin(g),n0[3*i+2]*cos(g)-n0[3*i+1]*sin(g))
         }
         p.needsUpdate=q.needsUpdate=true

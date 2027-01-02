@@ -1,12 +1,12 @@
-import {Vector3} from 'three'
-import {Fn,If,uniform,vec3,vec4,mat3,float,dot,cross,smoothstep,max,min,normalize,clamp,modelWorldMatrix} from 'three/tsl'
+import {Matrix4,Vector3} from 'three'
+import {Fn,If,cos,exp,sin,sqrt,uniform,vec3,vec4,mat3,float,dot,cross,smoothstep,max,min,mix,normalize,clamp,modelWorldMatrix} from 'three/tsl'
 import {contactSlots} from './contacts.js'
 
 // Keep the controller in world metres. The field already computes this inverse
 // for the camera, so all of its draws can share it, including the shadow pass.
 export function contactUniforms(controller,inverse){
-  const actors=contactSlots(controller).map(({base,path,shape,up})=>({
-    base:uniform(base),path:uniform(path),shape:uniform(shape),up:uniform(up),
+  const actors=contactSlots(controller).map(({base,path,shape,up,wake,size})=>({
+    base:uniform(base),path:uniform(path),shape:uniform(shape),up:uniform(up),wake:uniform(wake),size:uniform(size),
     projection:uniform(new Vector3(1,0,0))
   }))
   // Project the local height, radial disk and world trail onto each
@@ -50,6 +50,26 @@ function bodyPlane(d,r,stem,up,axial){
   return vec4(n,max(0,dot(away,n).sub(r)))
 }
 
+// A plant leans the way the body went and out of its way, then swings back
+// through its rest and a little past it. The place along the wake is the time
+// since the body came by, so no plant needs a memory of its own.
+function swingBack(offset,d,wake,radius,ground,span,rise,stiff){
+  const way=wake.xyz.sub(ground.mul(dot(wake.xyz,ground)))
+  const long=max(.000001,dot(way,way)),back=clamp(dot(d,way).negate().div(long),0,1)
+  const across=d.sub(ground.mul(dot(d,ground))).add(way.mul(back)).toVar()
+  const gap=sqrt(dot(across,across)),outer=radius.add(.10).add(min(.30,span.mul(.16)))
+  const over=dot(d,ground).negate().sub(radius).max(0)
+  const near=smoothstep(radius.mul(.55),outer,gap).oneMinus().mul(smoothstep(span.mul(.3),span.mul(.9).add(.02),over).oneMinus())
+  const swing=exp(back.mul(-1.2)).mul(cos(back.mul(4.1))).mul(back.mul(back).oneMinus())
+  // Nothing bends far ahead of the body.
+  const ahead=smoothstep(0,radius.add(.06),dot(d,way).div(sqrt(long))).oneMinus()
+  const towards=way.div(sqrt(long)).mul(.62).add(across.div(max(gap,radius.mul(.6))).mul(.8))
+  const high=clamp(rise.div(span),0,1)
+  const lean=near.mul(ahead).mul(swing).mul(wake.w).mul(stiff).mul(max(0,rise)).mul(high.mul(.65).add(.35))
+  const size=sqrt(dot(offset,offset)).toVar(),moved=offset.add(towards.mul(lean))
+  return vec4(moved.mul(size.div(max(.00001,sqrt(dot(moved,moved))))),near.mul(wake.w))
+}
+
 function resolvePlanes(offset,planes,ground,floor){
   // Keep the original root burial. When actors squeeze a plant against
   // each other the common root is always feasible for all half-spaces.
@@ -77,6 +97,37 @@ function resolvePlanes(offset,planes,ground,floor){
   }
 }
 
+// A short blade that a body has stepped on lies along the way at its full
+// length, stays down for a moment and rises again. Under the round foot of the
+// body it goes flat. Returns that pose and its share.
+function lieDown(offset,d,wake,radius,ground,span){
+  const way=wake.xyz.sub(ground.mul(dot(wake.xyz,ground))),long=sqrt(max(.000001,dot(way,way)))
+  const on=dot(d,way).div(long),high=dot(d,ground).negate(),back=clamp(on.negate().div(long),0,1)
+  const flat=d.sub(ground.mul(dot(d,ground))),across=flat.add(way.mul(back)).toVar(),gap=sqrt(dot(across,across))
+  // The root is under the body or behind it, and the body walks on this ground.
+  const share=smoothstep(radius.mul(.55),radius.mul(1.05),on).oneMinus()
+    .mul(smoothstep(radius.mul(.8),radius.mul(1.45),gap).oneMinus())
+    .mul(smoothstep(radius.mul(1.05),radius.mul(1.5),high).oneMinus())
+    .mul(smoothstep(.9,1.4,span).oneMinus()).mul(smoothstep(.7,.98,back).oneMinus())
+  const down=smoothstep(.42,.97,back).oneMinus().mul(1.47).toVar()
+  // Only the upright part turns. Both edges of a blade move alike, so a blade
+  // that leans against the way cannot fan out.
+  const towards=way.div(long).add(across.div(max(gap,radius)).mul(.45)).toVar(),heading=towards.div(max(.001,sqrt(dot(towards,towards)))).toVar()
+  const tall=dot(offset,ground).toVar(),rise=tall.mul(cos(down)).toVar()
+  const side=offset.sub(ground.mul(tall)).add(heading.mul(max(0,tall).mul(sin(down)))).toVar()
+  for(let i=0;i<2;i++){
+    const from=flat.add(side),inside=radius.mul(radius).sub(dot(from,from))
+    // Headroom under the lower cap of the body at this place.
+    const room=high.sub(sqrt(max(0,inside))).sub(.008).max(.006)
+    const low=inside.greaterThan(0).select(min(rise,room),rise).toVar()
+    side.addAssign(heading.mul(rise.sub(low).mul(.8)))
+    rise.assign(low)
+  }
+  const fit=min(1,sqrt(dot(offset,offset).div(max(1e-9,dot(side,side).add(rise.mul(rise)))))).toVar()
+  side.mulAssign(fit);rise.mulAssign(fit)
+  return vec4(side.add(ground.mul(rise)),share.mul(clamp(wake.w,0,1)))
+}
+
 // Size is the local envelope radius for grass, or an instance scale for
 // crops. Reuse the culling cylinder to reject jumps over low vegetation.
 export function contactPose(contacts,pose,root,slope,size,bounds){
@@ -94,7 +145,19 @@ export function contactPose(contacts,pose,root,slope,size,bounds){
     const rise=dot(original,ground),floor=min(0,rise)
     const pad=clamp(rise.mul(.17),0,.042)
     const touched=float(0).toVar()
-    const planes=[]
+    const planes=[],flat=offset.toVar(),lying=float(0).toVar()
+    for(const {base,wake,size:girth} of actors){
+      const d=anchor.sub(base.xyz),far=span.add(girth.x).add(.4)
+      const foot=d.add(wake.xyz.mul(clamp(dot(d,wake.xyz).negate().div(max(.000001,dot(wake.xyz,wake.xyz))),0,1)))
+      If(wake.w.greaterThan(0).and(dot(foot,foot).lessThan(far.mul(far))),()=>{
+        const bent=swingBack(offset,d,wake,girth.x,ground,span,rise,bounds?1.1:2.4)
+        offset.assign(bent.xyz);touched.addAssign(bent.w)
+        if(!bounds){
+          const down=lieDown(original,d,wake,girth.x,ground,span).toVar(),share=down.w
+          If(share.greaterThan(lying),()=>{flat.assign(down.xyz);lying.assign(share)})
+        }
+      })
+    }
     for(const {base,path,shape,up,projection} of actors){
       const d=anchor.sub(base.xyz)
       const axial=dot(d,up),lateral=d.sub(up.mul(axial))
@@ -150,8 +213,22 @@ export function contactPose(contacts,pose,root,slope,size,bounds){
         const into=dot(offset,p.xyz).negate()
         fraction=min(fraction,into.greaterThan(p.w.add(.00001)).select(p.w.div(max(into,.00001)),1))
       }
-      point.assign(root.xyz.add(local.mul(fraction)))
+      const stood=local.mul(fraction)
+      point.assign(root.xyz.add(bounds?stood:mix(stood,toLocal.mul(flat),lying)))
     })
     return point
   })()
 }
+
+/**
+ * The same contact for a material of your own. Every vertex gives its point,
+ * the root it hangs on and the height of its plant, in the space of the mesh.
+ */
+export function plantContactNodes(controller){
+  const inverse=new Matrix4(),contacts=contactUniforms(controller,inverse)
+  return {
+    bend:(point,root,height,slope=null)=>contactPose(contacts,point,root,slope,height),
+    update(world=identity){inverse.copy(world).invert();contacts.update(world)}
+  }
+}
+const identity=new Matrix4()

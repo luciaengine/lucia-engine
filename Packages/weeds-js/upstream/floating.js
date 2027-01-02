@@ -40,14 +40,14 @@ export function createFloating({overlap=.12,lift=.02,gap=.0015}={}){
       if(!at||at.length!==3||!Array.from(at).every(Number.isFinite)||!Number.isFinite(turn)||!(Number.isFinite(scale)&&scale>0)||!(Number.isFinite(tall)&&tall>0))throw new RangeError('A place needs a position and a positive size')
       if(!shareOf(share)||!metres(most))throw new RangeError('limits take overlap from 0 to 1 and lift in metres')
       const cells=[geometry].flat().flatMap(relief);let up=0,shared=0
-      for(const [x,z,lo] of cells){
-        const y=near(at[0]+x*c+z*s,at[2]-x*s+z*c)
+      // A shape larger than its map needs finer steps to leave no holes, both when it looks and when it marks.
+      const steps=Math.ceil(scale)
+      for(const [x,z,lo] of cells)for(let a=0;a<steps;a++)for(let b=0;b<steps;b++){
+        const u=x+a/steps*RES,v=z+b/steps*RES,y=near(at[0]+u*c+v*s,at[2]-u*s+v*c)
         if(y===-Infinity)continue
-        if(++shared>share*cells.length)return null
+        if(++shared>share*cells.length*steps*steps)return null
         up=Math.max(up,y+gap-at[1]-lo*h);if(up>most)return null
       }
-      // A shape larger than its map needs finer steps to leave no holes.
-      const steps=Math.ceil(scale)
       for(const [x,z,,hi] of cells)for(let a=0;a<steps;a++)for(let b=0;b<steps;b++){
         const u=x+a/steps*RES,v=z+b/steps*RES,k=key(Math.round((at[0]+u*c+v*s)/RES),Math.round((at[2]-u*s+v*c)/RES)),y=at[1]+up+hi*h
         if(!(top.get(k)>=y))top.set(k,y)

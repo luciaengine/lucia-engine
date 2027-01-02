@@ -12,6 +12,7 @@ export const waterWheelZones = ['wood', 'wet', 'iron', 'stone', 'water']
 export function overshotWheel(m, { radius = 2, width = 1.2, shroud = .3, buckets, arms = 8, axle = .22, reach = .6, crank = 0 } = {}) {
   measures({ axle, reach, crank })
   need(radius, 'radius', .6, 9); need(width, 'width', .3, 4); need(shroud, 'shroud', .08, radius / 2); need(arms, 'arms', 4, 16); buckets ??= Math.round(tau * radius / .38); need(buckets, 'buckets', 8, 160)
+  if (!Number.isInteger(arms) || !Number.isInteger(buckets)) throw new RangeError('Choose whole numbers of arms and buckets.')
   const at = (x, r, t) => V(x, r * Math.cos(t), r * Math.sin(t)), inner = radius - shroud, half = width / 2
   for (const k of [-1, 1]) for (let i = 0; i < buckets; i++) { // felloes, jointed at every bucket
     const a = i / buckets * tau, b = (i + 1) / buckets * tau, x = k * half, y = x + k * .055, q = [[inner, a], [radius, a], [radius, b], [inner, b]]
@@ -70,6 +71,10 @@ const spares = () => { const f = (color, roughness, extra) => new MeshStandardMa
 export function createPumpingWheel({ radius = 2, width = 1.2, ground = () => -radius - .3, crank = Math.min(.42, radius * .16), pump = true, materials = {}, ...wheel } = {}) {
   const M = { ...spares(), ...materials }, group = new Group(), make = (name, build) => { const m = new FacadeMesh(), out = build(m), g = m.toGroup(M, { name }); group.add(g); return [g, out] }
   group.name = 'pumping-wheel'
+  const dispose = () => { // the geometries and the own materials; materials of the host stay
+    group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.isInstancedMesh) o.dispose() } })
+    for (const [zone, material] of Object.entries(M)) if (!(zone in materials)) material.dispose()
+  }
   const [turning, { end, pin }] = make('wheel', m => overshotWheel(m, { radius, width, crank: pump ? crank : 0, ...wheel })), axle = wheel.axle ?? .22, x = pin, beamY = radius * .3 + 1.25, L = Math.max(1.5, radius * .6), pivot = [beamY, L], rod = beamY, reach = L * .95
   const pumps = [reach * .55, reach].map(q => pivot[1] + q)
   make('piers', m => {
@@ -80,17 +85,18 @@ export function createPumpingWheel({ radius = 2, width = 1.2, ground = () => -ra
     for (const z of pumps) { const g = Math.min(ground(x, z), beamY - 1.9), h = beamY - .95; m.lathe([x, g - .1, z], [[.2, 0], [.2, .16], [.13, .18], [.13, h - g - .1], [.17, h - g - .08], [.17, h - g], [.1, h - g + .02], [.05, h - g + .08]], 'iron', { sides: 16 }) }
     const zs = pumps, g = zs.map(z => ground(x + .36, z)); for (const [i, z] of zs.entries()) pole(m, V(x + .1, g[i] + .32, z), V(x + .36, g[i] + .32, z), .045, 'iron'); pole(m, V(x + .36, g[0] + .32, zs[0] - .15), V(x + .36, g[1] + .32, zs[1] + 1.1), .06, 'iron'); pole(m, V(x + .36, g[1] + .32, zs[1] + 1), V(x + .36, ground(x + .36, zs[1] + 1.4) - .3, zs[1] + 1.35), .06, 'iron')
   })
-  if (!pump) { const model = { group, wheel: turning, end, set(angle) { turning.rotation.x = angle; return model } }; return model }
+  if (!pump) { const model = { group, wheel: turning, end, dispose, set(angle) { turning.rotation.x = angle; return model } }; return model }
   const [beam] = make('beam', m => { stick(m, V(0, 0, -L - .12), V(0, 0, reach + .15), .16, .26, 'wood'); for (const z of [-L, 0, reach * .55, reach]) m.box(new Frame([-.1, z + .05], [.1, z + .05]), 0, .2, -.15, .15, -.1, 0, 'iron') })
   const [link] = make('connecting-rod', m => stick(m, V(0, 0, 0), V(0, rod, 0), .07, .09, 'wood', V(1, 0, 0))), rods = pumps.map((_, i) => make('pump-rod-' + i, m => pole(m, V(0, -1.25, 0), V(0, 0, 0), .022, 'iron'))[0])
   beam.position.set(x, beamY, pivot[1])
   const model = {
-    group, wheel: turning, beam, end, pin, pumps,
+    group, wheel: turning, beam, end, pin, pumps, dispose,
     /** Angle in radians; a growing angle moves the top of the wheel towards +z. */
     set(angle) {
-      turning.rotation.x = angle; const p = [crank * Math.cos(angle), crank * Math.sin(angle)], dy = pivot[0] - p[0], dz = pivot[1] - p[1], d = Math.hypot(dy, dz), a = (rod * rod - L * L + d * d) / (2 * d), h = Math.sqrt(Math.max(0, rod * rod - a * a)), e = [p[0] + (a * dy + h * dz) / d, p[1] + (a * dz - h * dy) / d]
-      link.position.set(x, p[0], p[1]); link.rotation.x = Math.atan2(e[1] - p[1], e[0] - p[0]); const tilt = Math.atan2(e[0] - pivot[0], pivot[1] - e[1]); beam.rotation.x = tilt
-      rods.forEach((r, i) => { const q = pumps[i] - pivot[1]; r.position.set(x, beamY - Math.sin(tilt) * q, pivot[1] + Math.cos(tilt) * q) }); return model
+      turning.rotation.x = angle; const py = crank * Math.cos(angle), pz = crank * Math.sin(angle), dy = beamY - py, dz = L - pz, d = Math.hypot(dy, dz), a = (rod * rod - L * L + d * d) / (2 * d), h = Math.sqrt(Math.max(0, rod * rod - a * a)), ey = py + (a * dy + h * dz) / d, ez = pz + (a * dz - h * dy) / d
+      link.position.set(x, py, pz); link.rotation.x = Math.atan2(ez - pz, ey - py); const tilt = Math.atan2(ey - beamY, L - ez); beam.rotation.x = tilt
+      for (let i = 0; i < rods.length; i++) { const q = pumps[i] - L; rods[i].position.set(x, beamY - Math.sin(tilt) * q, L + Math.cos(tilt) * q) }
+      return model
     }
   }
   return model.set(0)

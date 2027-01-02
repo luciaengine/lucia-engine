@@ -82,6 +82,9 @@ export function strap(b,id,slot,path,width,thick,side,o={}) {
 
 /** Points of a tapering helix around origin+s*axis, for worms and coarse threads. */
 export function helix(origin,axis,side,length,turns,r0,r1,n,phase=0) {
+  // Half turns sample a flat zigzag. Keep the centreline round even
+  // when the tube uses few segments.
+  n=Math.max(n,Math.ceil(4*Math.abs(turns)))
   const d=unit(axis),u=unit(side),w=cross(d,u),points=[]
   for (let i=0;i<=n;i++) {
     const t=i/n,a=phase+tau*turns*t,r=r0+(r1-r0)*t

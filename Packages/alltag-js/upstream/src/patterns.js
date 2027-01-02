@@ -7,6 +7,7 @@ const patternSeeds = {
   wood: 0x31a7d2,
   zinc: 0x5c4d93,
   steel: 0x17a0bc,
+  brass: 0xba5501,
   rubber: 0x8e119f,
   paint: 0x42c66d,
   cloth: 0x6ab185,
@@ -194,7 +195,7 @@ function strokeField(u, v, strokes, out) {
   out[1] = value;
 }
 
-function createContext(kind) {
+function createContext(kind, size) {
   const seed = patternSeeds[kind];
   const field = (x, y, salt = 0) => getNoise((seed + salt) | 0, x, y);
   const context = { seed, noise: noise2 };
@@ -214,11 +215,14 @@ function createContext(kind) {
       context.micro = field(64, 64, 127);
       break;
     case 'steel':
-      context.brush = field(7, 176, 139);
-      context.fineBrush = field(30, 210, 149);
-      context.micro = field(140, 180, 157);
-      context.scratches = makeStrokes(seed + 163, 28, 0.08, 0.43, 0.035);
+    case 'brass': {
+      // Short passes in a 40 mm square. Keep at least two samples
+      // per cell even in the smaller material palettes.
+      const cells = n => Math.min(n, Math.floor(size / 2));
+      context.finish = kind === 'brass' ? field(cells(13), cells(96), 139) : field(cells(62), cells(62), 139);
+      context.micro = field(cells(121), cells(127), 157);
       break;
+    }
     case 'rubber':
       context.broad = field(6, 7, 173);
       context.grit = field(27, 31, 181);
@@ -307,16 +311,15 @@ function sampleSurface(kind, context, u, v, out, scratch) {
       height = 0.5 + crystal * 0.010 + oxide * 0.02 + micro * 0.014;
       break;
     }
-    case 'steel': {
-      const brush = n(context.brush, u, v) - 0.5;
-      const fine = n(context.fineBrush, u, v) - 0.5;
+    case 'steel':
+    case 'brass': {
+      // Short milling passes on brass, even ground steel. Most of the
+      // variation is in the highlights, with just a trace in the colour.
+      const finish = n(context.finish, u, v) - 0.5;
       const micro = n(context.micro, u, v) - 0.5;
-      strokeField(u, v, context.scratches, scratch);
-      const scratchLine = 1 - smooth(0.00055, 0.0024, scratch[0]);
-      const scratchValue = scratch[1] > 0.5 ? 1 : 0.6;
-      albedo = 0.968 + brush * 0.045 + fine * 0.018 + micro * 0.01 - scratchLine * (0.025 + scratchValue * 0.018);
-      roughness = 0.835 + Math.abs(fine) * 0.07 + scratchLine * 0.095 + Math.abs(brush) * 0.035;
-      height = 0.5 + brush * 0.16 + fine * 0.09 + micro * 0.025 - scratchLine * 0.035;
+      albedo = 0.968 + finish * 0.013 + micro * 0.009;
+      roughness = 0.867 + finish * 0.072 + micro * 0.043;
+      height = 0.5 + finish * 0.069 + micro * 0.030;
       break;
     }
     case 'rubber': {
@@ -428,9 +431,9 @@ function makeTexture(data, size, colorSpace, levels) {
 
 /**
  * Creates a deterministic, seamless, tileable PBR detail set for a garden-workshop surface.
- * One tile spans 0.64 m, except plaster and stone, which span 1.6 m, and the painted
+ * One tile spans 0.64 m, except steel and brass (0.04 m), plaster and stone (1.6 m), and the painted
  * tiles: hay spans about 0.4 m, wisp and endgrain fill one tuft or one sawn end.
- * @param {'hay'|'wisp'|'timber'|'endgrain'|'wood'|'zinc'|'steel'|'rubber'|'paint'|'cloth'|'clay'|'earth'|'plaster'|'stone'} kind
+ * @param {'hay'|'wisp'|'timber'|'endgrain'|'wood'|'zinc'|'steel'|'brass'|'rubber'|'paint'|'cloth'|'clay'|'earth'|'plaster'|'stone'} kind
  * @param {number} size square texture resolution in pixels
  * @returns {{map: THREE.DataTexture, normalMap: THREE.DataTexture, roughnessMap: THREE.DataTexture}}
  */
@@ -448,7 +451,7 @@ export function makePattern(kind, size = 256) {
   const normalData = new Uint8Array(length);
   const heightData = new Float32Array(size * size);
   const art = painted(kind) ? paint(kind, size) : null;
-  const context = art ? null : createContext(kind);
+  const context = art ? null : createContext(kind, size);
   const sample = new Float32Array(3);
   const scratch = new Float32Array(3);
 
@@ -484,7 +487,8 @@ export function makePattern(kind, size = 256) {
   const normalStrength = {
     wood: 0.024,
     zinc: 0.03,
-    steel: 0.024,
+    steel: 0.016,
+    brass: 0.016,
     rubber: 0.021,
     paint: 0.023,
     cloth: 0.013,
@@ -519,6 +523,9 @@ export function makePattern(kind, size = 256) {
     normalMap: makeTexture(normalData, size, THREE.NoColorSpace),
     roughnessMap: makeTexture(roughnessData, size, THREE.NoColorSpace),
   };
+  if (kind === 'steel' || kind === 'brass') {
+    for (const texture of Object.values(textures)) texture.repeat.setScalar(.64 / .04);
+  }
   // Noise fields are generation scratch; don't keep them alive between slots.
   noiseCache.clear();
   return textures;

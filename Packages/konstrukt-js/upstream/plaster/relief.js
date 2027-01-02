@@ -110,11 +110,11 @@ function blocks({ frame, outline, holes = [], plaster, lift = 0, ends = lift > 0
     const at_ = t => p.map((x, k) => x + (q[k] - x) * t); let m = at_(from), n = at_(to); if (m[2] <= foot + 1e-7 && n[2] <= foot + 1e-7) continue
     if (m[2] < foot || n[2] < foot) { const t = (foot - m[2]) / (n[2] - m[2]), c = m.map((x, k) => x + (n[k] - x) * t); if (m[2] < foot) m = c; else n = c }
     const upright = Math.abs(n[1] - m[1]) > Math.abs(n[0] - m[0]), ring = [m, n, [n[0], n[1], foot], [m[0], m[1], foot]], w = frame.at(m[0] + n[1] - m[1], m[1] - n[0] + m[0], 0).sub(frame.at(m[0], m[1], 0))
-    out.flat(ring.map(at), ring.map(c => [c[0] + (upright ? c[2] : 0), c[1] + (upright ? 0 : c[2])]), w)
+    out.flat(ring.map(at), ring.map(c => [c[0] + (upright ? c[2] : 0) - origin[0], c[1] + (upright ? 0 : c[2]) - origin[1]]), w)
   } }
   const lay = (f, cut) => { for (const c of clip(f, outer, cut)) {
     const p = mitre(c); if (p.length < 3) continue
-    out.flat(p.map(at), p.map(q => [q[0], q[1]]), front)
+    out.flat(p.map(at), p.map(q => [q[0] - origin[0], q[1] - origin[1]]), front) // UVs count from the origin of the joints
     p.forEach((m, i) => close(m, p[(i + 1) % p.length]))
   } }
   rounds.forEach((o, i) => { for (const f of o.facets) lay(f, [...free, ...rings.slice(0, i)]) })
@@ -287,7 +287,7 @@ export function createPlasterWall({ frame, outline, holes = [], plaster, reveal 
     return g }
   if (real) {
     add(close, plasterRelief({ frame, outline, holes, plaster, corners, arches, origin }).geometry, plaster.face('skin'), 'plaster-relief')
-    if (arches.length) { const [rings, flat] = blocks({ frame, outline, holes, plaster, corners, arches, origin, far: true }), t = flat.attributes.uv; for (let i = 0; i < t.count; i++) t.setXY(i, t.getX(i) - origin[0], t.getY(i) - origin[1]); add(away, flat, plaster.face('wall'), 'plaster-face'); add(away, rings, plaster.plain, 'plaster-arches') } else add(away, sheet(0), plaster.face('wall'), 'plaster-face')
+    if (arches.length) { const [rings, flat] = blocks({ frame, outline, holes, plaster, corners, arches, origin, far: true }); add(away, flat, plaster.face('wall'), 'plaster-face'); add(away, rings, plaster.plain, 'plaster-arches') } else add(away, sheet(0), plaster.face('wall'), 'plaster-face')
   } else swap.push([add(group, sheet(0), plaster.face('wall'), 'plaster-face'), plaster.face('wall'), plaster.face('gaps')])
   if (holes.length && reveal > 0) {
     const m = add(real ? close : group, jambs(frame, holes, real ? -depth : 0, -reveal), real ? revealPlaster.face('skin') : revealPlaster.plain, 'plaster-reveal')

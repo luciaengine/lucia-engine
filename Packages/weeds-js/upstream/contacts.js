@@ -12,8 +12,9 @@ export function contactSlots(controller){
 
 // base = lower cap center and radius, path = tail-to-center vector and
 // softened inverse length, shape = straight body length and trail length.
+// wake = the longer way the plants still swing on, and how strongly. size = its radius.
 function slot(){
-  return {id:null,teleport:false,base:new Vector4(0,0,0,0),path:new Vector4(0,0,0,0),shape:new Vector2(),up:new Vector3(0,1,0)}
+  return {id:null,teleport:false,base:new Vector4(0,0,0,0),path:new Vector4(0,0,0,0),shape:new Vector2(),up:new Vector3(0,1,0),wake:new Vector4(0,0,0,0),size:new Vector2()}
 }
 
 function read(actor,target,single){
@@ -48,12 +49,14 @@ function read(actor,target,single){
 }
 
 // One host step per simulation tick. No trail textures, readbacks or per-blade state.
-export function createPlantContacts({capacity=1,recovery=.13,maxTrail=1.05,teleportDistance=1.65}={}){
+export function createPlantContacts({capacity=1,recovery=.13,maxTrail=1.05,teleportDistance=1.65,swing=1.5,maxWake=3.4}={}){
   if(!Number.isInteger(capacity)||capacity<1||capacity>4)throw new RangeError('Contact capacity must be 1 to 4')
   if(finite(recovery,'recovery')<0||finite(maxTrail,'maxTrail')<0)throw new RangeError('Invalid contact trail')
   positive(teleportDistance,'teleportDistance')
-  const slots=Array.from({length:capacity},slot),next=Array.from({length:capacity},slot)
-  let count=0
+  if(finite(swing,'swing')<0||finite(maxWake,'maxWake')<0)throw new RangeError('Invalid contact swing')
+  const slots=Array.from({length:capacity},slot),next=Array.from({length:capacity},slot),gone=Array.from({length:capacity},slot)
+  let count=0,left=0
+  const put=(s,a)=>{s.base.copy(a.base);s.path.copy(a.path);s.shape.copy(a.shape);s.up.copy(a.up);s.wake.copy(a.wake);s.size.copy(a.size)}
   function advance(seconds,actors){
     if(finite(seconds,'seconds')<0)throw new RangeError('seconds must be nonnegative')
     if(!Array.isArray(actors))throw new TypeError('actors must be an array')
@@ -117,14 +120,44 @@ export function createPlantContacts({capacity=1,recovery=.13,maxTrail=1.05,telep
       if(length)a.path.set(tx,ty,tz,Math.min(5,1/length))
       else a.path.set(0,0,0,0)
       a.shape.y=length
+      // Plants swing on for a while after the body has gone. That way is
+      // longer than the trail, and shrinks once the body stands still.
+      const w=a.wake;w.set(0,0,0,0);a.size.set(p.w,0)
+      if(previous&&!a.teleport&&seconds<=.16&&swing>0){
+        const from=previous.base,old=previous.wake,dx=p.x-from.x,dy=p.y-from.y,dz=p.z-from.z
+        if(Math.hypot(dx,dy,dz)<=teleportDistance){
+          const keep=Math.exp(-seconds/swing),carry=seconds?(1-keep)*swing/seconds:0
+          w.set(old.x*keep+dx*carry,old.y*keep+dy*carry,old.z*keep+dz*carry,0)
+          let l=Math.hypot(w.x,w.y,w.z)
+          if(l>maxWake){const f=maxWake/l;w.x*=f;w.y*=f;w.z*=f;l=maxWake}
+          const s=Math.min(1,l/.3);w.w=l<.004?0:s*s*(3-2*s)
+        }
+      }
+    }
+    // What a vanished body bent still has to swing back.
+    let kept=0
+    if(seconds>0&&seconds<=.16){
+      for(let i=0;i<count+left&&n+kept<capacity;i++){
+        const s=slots[i];let known=false
+        for(let j=0;j<n;j++)if(s.id!==null&&next[j].id===s.id)known=true
+        if(known||!s.wake.w)continue
+        const g=gone[kept];put(g,s)
+        g.base.w=0;g.path.set(0,0,0,0);g.shape.y=0
+        const keep=Math.exp(-seconds*3/Math.max(.05,swing));g.wake.w*=keep
+        if(g.wake.w>.01)kept++
+      }
     }
     for(let i=0;i<n;i++){
       const a=next[i],s=slots[i]
       s.id=a.id
-      s.base.copy(a.base);s.path.copy(a.path);s.shape.copy(a.shape);s.up.copy(a.up)
+      put(s,a)
     }
-    for(let i=n;i<count;i++){slots[i].id=null;slots[i].base.w=0}
-    count=n
+    for(let i=n;i<capacity;i++){
+      const s=slots[i];s.id=null
+      if(i<n+kept)put(s,gone[i-n])
+      else{s.base.w=0;s.wake.w=0}
+    }
+    count=n;left=kept
     return controller
   }
   function sample(index,out={}){

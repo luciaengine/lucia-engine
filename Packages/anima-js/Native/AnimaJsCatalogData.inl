@@ -1,7 +1,7 @@
 // Auto-generated from Packages/anima-js/upstream/animals.js and ecology.js (animaJS v0.7.1, MIT).
 // Do not edit by hand; regenerate when syncing upstream.
 
-inline constexpr std::array<PackInfo, 53> kPacks = {{
+inline constexpr std::array<PackInfo, 55> kPacks = {{
     {AnimalPack::Core, "core", "Original eight"},
     {AnimalPack::Meadow, "meadow", "Meadow"},
     {AnimalPack::Grass, "grass", "Tall grass"},
@@ -55,9 +55,11 @@ inline constexpr std::array<PackInfo, 53> kPacks = {{
     {AnimalPack::Rabbitry, "rabbitry", "Garden rabbits"},
     {AnimalPack::FarmSmall, "farmSmall", "Barn rodents & cavies"},
     {AnimalPack::HeritageDogs, "heritageDogs", "Heritage dogs, about 1910"},
+    {AnimalPack::Marine, "marine", "North Atlantic fish"},
+    {AnimalPack::Coast, "coast", "Coastal animals"},
 }};
 
-inline constexpr std::array<SpeciesInfo, 318> kSpecies = {{
+inline constexpr std::array<SpeciesInfo, 329> kSpecies = {{
     {0u, "dragonfly", "Dragonfly", "Anax parthenope", AnimalPack::Core, AnimalKind::Insect, AnimalMotion::Patrol, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
     {1u, "bumblebee", "Bumblebee", "Bombus lucorum", AnimalPack::Core, AnimalKind::Insect, AnimalMotion::Flower, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
     {2u, "ground-beetle", "Ground beetle", "Carabus sp.", AnimalPack::Core, AnimalKind::Insect, AnimalMotion::Walk, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, false},
@@ -376,9 +378,20 @@ inline constexpr std::array<SpeciesInfo, 318> kSpecies = {{
     {315u, "airedale-terrier", "Airedale terrier", "Canis lupus familiaris", AnimalPack::HeritageDogs, AnimalKind::Mammal, AnimalMotion::Stride, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", true, true},
     {316u, "chow-chow", "Chow chow", "Canis lupus familiaris", AnimalPack::HeritageDogs, AnimalKind::Mammal, AnimalMotion::Stride, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", true, true},
     {317u, "pomeranian", "Pomeranian", "Canis lupus familiaris", AnimalPack::HeritageDogs, AnimalKind::Mammal, AnimalMotion::Stride, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", true, true},
+    {318u, "brown-trout", "Brown trout", "Salmo trutta", AnimalPack::Freshwater, AnimalKind::Fish, AnimalMotion::Swim, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
+    {319u, "european-eel", "European eel", "Anguilla anguilla", AnimalPack::Freshwater, AnimalKind::Fish, AnimalMotion::Swim, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
+    {320u, "atlantic-herring", "Atlantic herring", "Clupea harengus", AnimalPack::Marine, AnimalKind::Fish, AnimalMotion::School, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
+    {321u, "atlantic-mackerel", "Atlantic mackerel", "Scomber scombrus", AnimalPack::Marine, AnimalKind::Fish, AnimalMotion::School, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
+    {322u, "atlantic-cod", "Atlantic cod", "Gadus morhua", AnimalPack::Marine, AnimalKind::Fish, AnimalMotion::Swim, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
+    {323u, "european-sea-bass", "European sea bass", "Dicentrarchus labrax", AnimalPack::Marine, AnimalKind::Fish, AnimalMotion::Swim, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
+    {324u, "common-stingray", "Common stingray", "Dasyatis pastinaca", AnimalPack::Marine, AnimalKind::Fish, AnimalMotion::Undulate, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
+    {325u, "moon-jellyfish", "Moon jellyfish", "Aurelia aurita", AnimalPack::Coast, AnimalKind::Cnidarian, AnimalMotion::Pulse, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
+    {326u, "shore-crab", "Shore crab", "Carcinus maenas", AnimalPack::Coast, AnimalKind::Crustacean, AnimalMotion::Sidestep, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
+    {327u, "common-starfish", "Common starfish", "Asterias rubens", AnimalPack::Coast, AnimalKind::Echinoderm, AnimalMotion::Creep, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
+    {328u, "harbour-seal", "Harbour seal", "Phoca vitulina", AnimalPack::Coast, AnimalKind::Mammal, AnimalMotion::Swim, AnimalActivity::Auto, 0.0f, 0.0f, 0.0f, "", false, true},
 }};
 
-inline constexpr std::array<HabitatRule, 318> kHabitatRules = {{
+inline constexpr std::array<HabitatRule, 329> kHabitatRules = {{
     {96u, HabitatLayer::Shore, HabitatCycle::Sun, 5u, 9u},
     {15u, HabitatLayer::Flowers, HabitatCycle::Sun, 3u, 10u},
     {0u, HabitatLayer::None, HabitatCycle::Any, 1u, 12u},
@@ -697,4 +710,15 @@ inline constexpr std::array<HabitatRule, 318> kHabitatRules = {{
     {138u, HabitatLayer::Ground, HabitatCycle::Any, 1u, 12u},
     {138u, HabitatLayer::Ground, HabitatCycle::Any, 1u, 12u},
     {138u, HabitatLayer::Ground, HabitatCycle::Any, 1u, 12u},
+    {64u, HabitatLayer::Water, HabitatCycle::Any, 1u, 12u},
+    {576u, HabitatLayer::Water, HabitatCycle::Night, 1u, 12u},
+    {512u, HabitatLayer::Water, HabitatCycle::Any, 1u, 12u},
+    {512u, HabitatLayer::Water, HabitatCycle::Any, 1u, 12u},
+    {512u, HabitatLayer::Water, HabitatCycle::Any, 1u, 12u},
+    {512u, HabitatLayer::Water, HabitatCycle::Any, 1u, 12u},
+    {512u, HabitatLayer::Water, HabitatCycle::Any, 1u, 12u},
+    {512u, HabitatLayer::Water, HabitatCycle::Any, 1u, 12u},
+    {512u, HabitatLayer::Ground, HabitatCycle::Any, 1u, 12u},
+    {512u, HabitatLayer::Ground, HabitatCycle::Any, 1u, 12u},
+    {512u, HabitatLayer::Water, HabitatCycle::Any, 1u, 12u},
 }};

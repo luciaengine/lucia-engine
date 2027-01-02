@@ -33,6 +33,8 @@ export const animalPacks = Object.freeze({
   rabbitry: 'Garden rabbits',
   farmSmall: 'Barn rodents & cavies',
   heritageDogs: 'Heritage dogs, about 1910',
+  marine: 'North Atlantic fish',
+  coast: 'Coastal animals',
 })
 
 // Length and open span in cm. Flight rates in Hz use observed beats
@@ -367,6 +369,29 @@ for (const [pack, kind, animals] of [
     ['airedale-terrier','Airedale terrier','Canis lupus familiaris','stride'],
     ['chow-chow','Chow chow','Canis lupus familiaris','stride'],
     ['pomeranian','Pomeranian','Canis lupus familiaris','stride'],
+  ]],
+  ['freshwater','fish',[
+    ['brown-trout','Brown trout','Salmo trutta','swim'],
+    ['european-eel','European eel','Anguilla anguilla','swim'],
+  ]],
+  ['marine','fish',[
+    ['atlantic-herring','Atlantic herring','Clupea harengus','school'],
+    ['atlantic-mackerel','Atlantic mackerel','Scomber scombrus','school'],
+    ['atlantic-cod','Atlantic cod','Gadus morhua','swim'],
+    ['european-sea-bass','European sea bass','Dicentrarchus labrax','swim'],
+    ['common-stingray','Common stingray','Dasyatis pastinaca','undulate'],
+  ]],
+  ['coast','cnidarian',[
+    ['moon-jellyfish','Moon jellyfish','Aurelia aurita','pulse'],
+  ]],
+  ['coast','crustacean',[
+    ['shore-crab','Shore crab','Carcinus maenas','sidestep'],
+  ]],
+  ['coast','echinoderm',[
+    ['common-starfish','Common starfish','Asterias rubens','creep'],
+  ]],
+  ['coast','mammal',[
+    ['harbour-seal','Harbour seal','Phoca vitulina','swim'],
   ]],
 ]) for(const [key,name,latin,motion] of animals) entries.push({key,name,latin,kind,pack,motion})
 export const animalSpecies=Object.freeze(Object.fromEntries(entries.map(e=>[e.key,Object.freeze(e)])))

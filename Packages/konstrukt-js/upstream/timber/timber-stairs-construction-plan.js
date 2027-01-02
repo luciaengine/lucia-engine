@@ -74,7 +74,10 @@ export function planTimberStairsConstruction({ length, startY, endY, settings = 
     }
 
     const postSpacing = clamp(finite(settings.postSpacing, 1.8), 0.8, 4);
-    const bayCount = Math.max(1, Math.round(totalLength / postSpacing));
+    let bayCount = Math.max(1, Math.round(totalLength / postSpacing));
+    // A longitudinal brace climbs one bay and up to 1.35 m, and may be 18 times its 30 cm section.
+    const braceLength = bays => Math.hypot(totalLength / bays, Math.abs(riser * riseCount) * Math.min(1, totalLength / bays / stairLength) + 1.35);
+    while (braceLength(bayCount) > 5.4 && totalLength / bayCount > 0.8) bayCount += 1;
     const frameStations = Array.from({ length: bayCount + 1 }, (_, index) => Object.freeze({
         role: 'support-frame',
         index,

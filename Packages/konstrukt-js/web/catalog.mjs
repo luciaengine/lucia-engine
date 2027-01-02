@@ -1,7 +1,7 @@
-// Pure Node-safe catalog of all 95 KonstruktJS procedural structure generators,
+// Pure Node-safe catalog of all 108 KonstruktJS procedural structure generators,
 // grouped by architectural family, plus deterministic terrain-fit and water-clearance helpers.
 
-export const KONSTRUKT_UPSTREAM_COMMIT = '05b9cf5c39d4513c89bf5618be7c2c1feae9a08b';
+export const KONSTRUKT_UPSTREAM_COMMIT = 'a001d2e64f0cf53687af5adfb78845dc4a6143d3';
 export const KONSTRUKT_UPSTREAM_VERSION = '0.12.1';
 
 /**
@@ -20,8 +20,8 @@ export const STRUCTURE_FAMILIES = Object.freeze([
 ]);
 
 /**
- * Complete 95-entry catalog matching upstream/structure.js `kinds` order exactly
- * (20 workshop axes + 75 structural/site generators).
+ * Complete 108-entry catalog matching upstream/structure.js `kinds` order exactly
+ * (20 workshop axes + 88 structural/site/river/remains/machine generators).
  * Each entry: { kind, displayName, family, defaultLength, defaultWidth, defaultHeight, defaultBay, supportsWater, supportsSlope, defaultColorHex }.
  */
 export const STRUCTURE_CATALOG = Object.freeze([
@@ -47,7 +47,7 @@ export const STRUCTURE_CATALOG = Object.freeze([
   { kind: 'balanceBeam', displayName: 'Balance Beam', family: 'playground', defaultLength: 3.4, defaultWidth: 0.28, defaultHeight: 0.42, defaultBay: 1.7, supportsWater: false, supportsSlope: true, defaultColorHex: 0xb48858 },
   { kind: 'sandbox', displayName: 'Sandbox', family: 'playground', defaultLength: 2.4, defaultWidth: 2.4, defaultHeight: 0.32, defaultBay: 1.2, supportsWater: false, supportsSlope: true, defaultColorHex: 0xc8a475 },
 
-  // 75 Structural & site generators (matching upstream/structure.js)
+  // 88 Structural & site generators (matching upstream/structure.js)
   { kind: 'rotunda', displayName: 'Rotunda', family: 'masonry', defaultLength: 5.2, defaultWidth: 5.2, defaultHeight: 4.2, defaultBay: 2.0, supportsWater: false, supportsSlope: true, defaultColorHex: 0xc5bca9 },
   { kind: 'basin', displayName: 'Stone Basin', family: 'pool', defaultLength: 3.2, defaultWidth: 2.2, defaultHeight: 0.72, defaultBay: 1.6, supportsWater: true, supportsSlope: true, defaultColorHex: 0x99958c },
   { kind: 'radialSteps', displayName: 'Radial Steps', family: 'masonry', defaultLength: 4.8, defaultWidth: 3.6, defaultHeight: 1.1, defaultBay: 1.2, supportsWater: false, supportsSlope: true, defaultColorHex: 0xb9b09f },
@@ -123,6 +123,21 @@ export const STRUCTURE_CATALOG = Object.freeze([
   { kind: 'cross', displayName: 'Cross-Rail Fence', family: 'fence', defaultLength: 8.0, defaultWidth: 0.16, defaultHeight: 1.15, defaultBay: 2.0, supportsWater: false, supportsSlope: true, defaultColorHex: 0xad865c },
   { kind: 'horizontal', displayName: 'Horizontal Slat Fence', family: 'fence', defaultLength: 8.0, defaultWidth: 0.16, defaultHeight: 1.5, defaultBay: 2.0, supportsWater: false, supportsSlope: true, defaultColorHex: 0x9b744d },
   { kind: 'hedge', displayName: 'Trimmed Hedge', family: 'wildwood', defaultLength: 8.0, defaultWidth: 0.65, defaultHeight: 1.25, defaultBay: 2.0, supportsWater: false, supportsSlope: true, defaultColorHex: 0x4f662f },
+
+  // River bank constructions (6), ancient remains (4), and historical machines (3)
+  { kind: 'shipMill', displayName: 'Ship Mill', family: 'bridge', defaultLength: 14.0, defaultWidth: 6.5, defaultHeight: 4.5, defaultBay: 3.5, supportsWater: true, supportsSlope: true, defaultColorHex: 0x8e6945 },
+  { kind: 'ruinBridge', displayName: 'Ruin Bridge', family: 'bridge', defaultLength: 52.0, defaultWidth: 5.0, defaultHeight: 6.0, defaultBay: 8.0, supportsWater: true, supportsSlope: true, defaultColorHex: 0x9a9285 },
+  { kind: 'quay', displayName: 'Quay Wall', family: 'masonry', defaultLength: 10.0, defaultWidth: 3.2, defaultHeight: 2.2, defaultBay: 2.5, supportsWater: true, supportsSlope: true, defaultColorHex: 0x9d988e },
+  { kind: 'landingStage', displayName: 'Landing Stage', family: 'bridge', defaultLength: 8.0, defaultWidth: 2.6, defaultHeight: 1.4, defaultBay: 2.0, supportsWater: true, supportsSlope: true, defaultColorHex: 0x8f6b47 },
+  { kind: 'weir', displayName: 'Timber Weir', family: 'bridge', defaultLength: 7.5, defaultWidth: 2.2, defaultHeight: 1.6, defaultBay: 2.45, supportsWater: true, supportsSlope: true, defaultColorHex: 0x846546 },
+  { kind: 'fishWeir', displayName: 'Fish Weir', family: 'wildwood', defaultLength: 6.5, defaultWidth: 2.4, defaultHeight: 1.35, defaultBay: 1.4, supportsWater: true, supportsSlope: true, defaultColorHex: 0x7d6548 },
+  { kind: 'fallenCapital', displayName: 'Fallen Capital', family: 'masonry', defaultLength: 5.5, defaultWidth: 3.0, defaultHeight: 1.4, defaultBay: 2.75, supportsWater: false, supportsSlope: true, defaultColorHex: 0xc2b9a7 },
+  { kind: 'columnDrum', displayName: 'Column Drum', family: 'masonry', defaultLength: 5.0, defaultWidth: 2.4, defaultHeight: 1.2, defaultBay: 2.5, supportsWater: false, supportsSlope: true, defaultColorHex: 0xc0b6a4 },
+  { kind: 'entablature', displayName: 'Entablature', family: 'masonry', defaultLength: 7.5, defaultWidth: 2.6, defaultHeight: 1.8, defaultBay: 2.5, supportsWater: false, supportsSlope: true, defaultColorHex: 0xc5bba8 },
+  { kind: 'archSpringer', displayName: 'Arch Springer', family: 'masonry', defaultLength: 5.5, defaultWidth: 2.2, defaultHeight: 2.7, defaultBay: 2.75, supportsWater: false, supportsSlope: true, defaultColorHex: 0xbdb3a0 },
+  { kind: 'treadwheelCrane', displayName: 'Treadwheel Crane', family: 'timber', defaultLength: 7.2, defaultWidth: 3.6, defaultHeight: 4.8, defaultBay: 2.4, supportsWater: false, supportsSlope: true, defaultColorHex: 0x99734c },
+  { kind: 'lineShaft', displayName: 'Line Shaft', family: 'timber', defaultLength: 9.6, defaultWidth: 3.2, defaultHeight: 2.6, defaultBay: 3.2, supportsWater: true, supportsSlope: true, defaultColorHex: 0x8f6b47 },
+  { kind: 'houseHoist', displayName: 'House Hoist', family: 'timber', defaultLength: 7.0, defaultWidth: 3.8, defaultHeight: 4.6, defaultBay: 2.3, supportsWater: false, supportsSlope: true, defaultColorHex: 0x95704a },
 ]);
 
 export const STRUCTURE_KINDS = Object.freeze(STRUCTURE_CATALOG.map((e) => e.kind));

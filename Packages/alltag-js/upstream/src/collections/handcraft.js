@@ -51,21 +51,21 @@ const young=[0xc99d66,0xbf915b,0xd0a873],old=[0x857a6b,0x786e61,0x90836f]
  * mortise is an open slot in the top as [start,end,half width,depth].
  */
 function hewn(w,id,[ox,oy,oz],{length:L,height:H,width:D,tenon=0},{key=1,fine=1,mortise=null}={}) {
-  const age=w.level,x0=-L/2,x1=L/2-tenon,B=x1-x0,c=Math.min(.014,.09*Math.min(H,D)),R=k=>rnd(w.seed,key*53+k)
+  const single=id==='beam',age=w.level,x0=-L/2,x1=L/2-tenon,B=x1-x0,c=Math.min(.014,.09*Math.min(H,D)),R=k=>rnd(w.seed,key*53+k)
   const fresh=new Color(young[Math.floor(R(1)*3)]),grey=new Color(old[Math.floor(R(2)*3)]),dark=new Color(0x2a2018),shade=new Color()
   // Section corners anticlockwise seen from +X: the odd edges are chamfers.
   const corner=(k,x)=>{
-    const e=c*(.75+.25*wobble(w.seed,key*31+k%8,(x-x0)/B,3)),h=H/2,d=D/2
+    const e=c*(single?1.12+.55*wobble(w.seed,key*17+k%8,(x-x0)/B,9):.75+.25*wobble(w.seed,key*31+k%8,(x-x0)/B,3)),h=H/2,d=D/2
     const [y,z]=[[-h+c,d],[h-e,d],[h,d-e],[h,-d+e],[h-e,-d],[-h+c,-d],[-h,-d+c],[-h,d-c]][k%8]
     return [x,h+y,z]
   }
   const normal=[[0,0,1],[0,1,1],[0,1,0],[0,1,-1],[0,0,-1],[0,-1,-1],[0,-1,0],[0,-1,1]]
   const hollow=(k,f,x)=>{
-    if (w.lod==='far'||k===6) return 0
+    if ((!single&&w.lod==='far')||k===6) return 0
     let edge=Math.min(1,(x-x0)/.03,(x1-x)/.03)*Math.min(1,f*5,(1-f)*5)
     if (mortise&&k===2) edge*=limit(Math.max(mortise[0]-x,x-mortise[1],Math.abs((.5-f)*(D-2*c))-mortise[2])/.02)
     const lane=Math.floor(f*2.999),t=(x-x0)/.115+R(k*9+lane)*5+f*.8
-    return Math.max(0,edge)*(.0004+.0021*Math.sin(Math.PI*(t%1))**2)*(.5+R(k*31+lane*7+Math.floor(t)))
+    return Math.max(0,edge)*(.0004+(single?.0034:.0021)*Math.sin(Math.PI*(t%1))**2)*(.5+R(k*31+lane*7+Math.floor(t)))
   }
   const at=(k,f,x,lift=0)=>{
     const a=corner(k,x),b=corner(k+1,x),d=lift-hollow(k,f,x)
@@ -74,17 +74,30 @@ function hewn(w,id,[ox,oy,oz],{length:L,height:H,width:D,tenon=0},{key=1,fine=1,
   const tint=(k,f,x)=>{
     const s=(x-x0)/.28,v=(k*.37+f*.4+R(5))
     const streak=noise(s*.05+R(6),v,9,120),broad=noise(s*.11+R(7),v,7,9)
+    // Grain sweeps around the dark heart of occasional branch knots.
+    if (single && !(k%2)) {
+      const centre=.32+.38*R(263+k),dx=(x-x0-B*centre)/.061,dy=(f-.53)*(k%4?D:H)/.021
+      const r=Math.hypot(dx,dy+.25*sin(dx))
+      if (r<2.6) {
+        const curl=.2*cos(16*r)*limit(2.6-r)
+        return shade.copy(fresh).lerp(grey,age).multiplyScalar(.39+.61*limit(r-.4)+curl)
+      }
+    }
     const weather=limit(age*1.15-.12+.5*streak*age+.35*broad*age+(k===2?.12*age:0))
     shade.copy(fresh).lerp(grey,weather).multiplyScalar(1+.24*streak+.13*broad-(k===6?.12:0))
+    if (single) {
+      const end=limit(1-Math.min(x-x0,x1-x)/.145)
+      shade.multiplyScalar(1-.32*age*end+(k%2?.09:0))
+    }
     if (w.lod!=='far') shade.multiplyScalar(1-70*hollow(k,f,x))
     return shade
   }
-  const o={wear:.08,dirt:.08},steps=l=>w.detail(Math.max(2,Math.min(150,Math.round(l*38*fine))),Math.max(1,Math.min(40,Math.round(l*8*fine))),1)
+  const o={wear:.08,dirt:.08},steps=l=>w.detail(Math.max(2,Math.min(150,Math.round(l*38*fine))),Math.max(1,Math.min(40,Math.round(l*8*fine))),single?Math.min(12,Math.ceil(l*5)):1)
   const patch=(name,k,f0,f1,a,b,nu)=>w.skin(name,'wood',0xffffff,nu,steps(b-a),(u,v)=>{
     const f=mix(f0,f1,u),x=mix(a,b,v),p=at(k,f,x)
     return [...p,(x-x0)/.28+R(8),(k*.31+f*(k%4?D:H)/.28)+R(9),1,0,tint(k,f,x)]
   },{reverse:true,...o})
-  const lanes=w.detail(fine<1?4:9,3,1)
+  const lanes=w.detail(fine<1?4:single?12:9,single?5:3,single?2:1)
   for (let k=0;k<8;k++) {
     if (k!==2||!mortise) {patch(id+'.face.'+k,k,0,1,x0,x1,k%2?1:lanes);continue}
     // The top is laid around the slot, whose walls and floor follow below.

@@ -98,8 +98,13 @@ export function tsingy({seed,id,level,form,size:[W,H,D],rain,root}) {
   const half=corridor?.55:0
   const ellipse=(z0,z1)=>{
     const out=[]
-    for(let k=0;k<24;k++){const a=k/24*2*Math.PI;out.push([Math.cos(a)*W/2,clamp(Math.sin(a)*D/2,z0,z1)])}
-    return out.filter(([x,z],k)=>{const q=out[(k+23)%24];return Math.hypot(x-q[0],z-q[1])>1e-6})
+    for(let k=0;k<24;k++){
+      const a=k/24*2*Math.PI,s=Math.sin(a),z=s*D/2
+      // Folding the near arc onto the passage would run the outline back along itself.
+      if(z<z0&&s>1e-9||z>z1&&s<-1e-9)continue
+      out.push([Math.cos(a)*W/2,clamp(z,z0,z1)])
+    }
+    return out.filter(([x,z],k)=>{const q=out.at(k-1);return Math.hypot(x-q[0],z-q[1])>1e-6})
   }
   const areas=corridor?[ellipse(half,D),ellipse(-D,-half)]:[ellipse(-D,D)]
   for(const outline of areas) {
@@ -116,5 +121,6 @@ export function tsingy({seed,id,level,form,size:[W,H,D],rain,root}) {
       blade(shell,cell,{top,level,noise,r,rain,root,notch:single?.1:.13+.08*rain})
     }
   }
+  if(!shell.parts.length)throw RangeError('tsingy '+form+' size leaves no room for blades')
   return shell
 }

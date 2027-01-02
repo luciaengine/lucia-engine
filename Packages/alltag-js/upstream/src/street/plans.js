@@ -42,7 +42,7 @@ export const streetSpecs={
       {id:'masthead',at:[0,1.29,.229],width:.40,height:.18,yaw:0},
       {id:'edition',at:[0,.96,.229],width:.38,height:.42,yaw:0}]}},
   phoneBooth:{family:'street',size:[1.12,2.40,1.08],state:{door:0},measures:{
-    doorway:[.91,2.12],doorPivot:[-.455,.16,.49],insidePhone:[.415,1.28,-.05],
+    doorway:[.91,2.12],doorPivot:[-.455,.16,.49],insidePhone:[0,1.43,-.24],
     panels:[{id:'telephone-sign',at:[0,2.05,.514],width:.42,height:.12,yaw:0}]}},
   handPump:{family:'street',size:[.46,1.95,1.37],state:{stroke:.5},measures:{
     footSpan:.42,spout:[0,1.10,.43],leverPivot:[0,1.58,-.04],leverLength:.79,panels:[]}}

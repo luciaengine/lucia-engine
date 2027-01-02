@@ -1,5 +1,5 @@
 import { signs } from '../geometry.js'
-import { TAU, mix, path, rnd, smooth } from '../skin.js'
+import { TAU, mix, path, rnd, smooth, sheetThickness } from '../skin.js'
 import { crafted, block, turned } from '../craft.js'
 
 const {sin,cos,PI,sqrt,min,max,abs,sign}=Math
@@ -46,11 +46,13 @@ function plate(w,id,name,color,[x,y,z],[a,b],s,{cut=.02,deep=.02}={}) {
 /** Tyre and wheel about the X axis, centred on the origin of its rig. */
 function wheel(w,id,R,wide,x,s,{rim=.66,spokes=5,color=alloy}={}) {
   const h=wide/2,n=w.detail(36,20,12),r=R*rim
+  // Profiles are drawn once for the +X side and mirrored for the other.
+  const out=list=>s>0?list:list.map(([q,a])=>[q,-a]).reverse()
   turned(w,id+'.tyre','rubber',tyre,[[r,-h*.9],[R*.93,-h],[R,-h*.72],[R,h*.72],[R*.93,h],[r,h*.9]],{at:[x,0,0],axis:'x',n})
-  turned(w,id+'.dish','steel',0x2a2b2d,[[r*1.01,s*h*.5],[r*.4,s*h*.3],[0,s*h*.3]].sort((a,b)=>a[1]-b[1]),{at:[x,0,0],axis:'x',n})
-  turned(w,id+'.rim','steel',color,[[r*.93,s*h*.86],[r*1.0,s*h*.92],[r*1.02,s*h*.80]].sort((a,b)=>a[1]-b[1]),{at:[x,0,0],axis:'x',n})
+  turned(w,id+'.dish','steel',0x2a2b2d,out([[r*1.01,h*.5],[r*.4,h*.3],[0,h*.3]]),{at:[x,0,0],axis:'x',n})
+  turned(w,id+'.rim','steel',color,out([[r*1.02,h*.80],[r*1.0,h*.92],[r*.93,h*.86]]),{at:[x,0,0],axis:'x',n})
   for (let i=0;i<spokes;i++) {const a=i/spokes*TAU;w.sweep(id+'.spoke.'+i,'steel',color,[[x+s*h*.70,0,0],[x+s*h*.82,r*.5*cos(a),r*.5*sin(a)],[x+s*h*.84,r*.97*cos(a),r*.97*sin(a)]],[.012,r*.13],{normal:[1,0,0],n:w.detail(8,6,4)})}
-  turned(w,id+'.cap','steel',color,[[r*.2,s*h*.6],[r*.19,s*h*.9],[0,s*h*.94]].sort((a,b)=>a[1]-b[1]),{at:[x,0,0],axis:'x',n:w.detail(16,10,6)})
+  turned(w,id+'.cap','steel',color,out([[r*.2,h*.6],[r*.19,h*.9],[0,h*.94]]),{at:[x,0,0],axis:'x',n:w.detail(16,10,6)})
 }
 function wheels(w,m,o) {
   for (const s of signs) {w.rig='rear';wheel(w,'rear.'+s,m.radius,m.tread,s*m.track,s,o);w.rig='front.'+s;wheel(w,'front.'+s,m.radius,m.tread,0,s,o)}
@@ -169,7 +171,10 @@ plate(w,'headlamp.'+s,'lacquer',lamp,[s*.62,.66,z1-.012],[.11,.075],1,{cut:.03})
       for (const [k,y] of ys.entries()) {
         const disc=(name,color,d)=>turned(w,name,'lacquer',color,[[r*.94,d-.004],[r*.9,d+.006],[0,d+.012]],{at:[0,y,0],axis:'z',n,wear:0,dirt:0})
         w.rig=rig;disc(id+'.lens.'+k,colors[0][k],front+.004)
-        w.skin(id+'.hood.'+k,'lacquer',dark,n,2,(u,_,i,j)=>{const a=PI*mix(-.12,1.12,u),q=r*(j===1?1.08:1.0),z1=front+r*1.25*(.35+.65*max(0,sin(a)));return [q*cos(a),y+q*sin(a),j===0?front:j===1?z1:front,u,j,1]},{seam:true,wear:.02,dirt:.1})
+        for (const inside of [false,true]) w.skin(id+'.hood.'+k+(inside?'.inside':''),'lacquer',dark,n,1,(u,v)=>{
+          const a=PI*mix(-.12,1.12,u),q=r*(1+.08*v),reach=r*1.25*(.35+.65*max(0,sin(a)))
+          return [q*cos(a),y+q*sin(a),front+v*reach,u,v,1]
+        },{reverse:inside,normalOffset:sheetThickness/2,wear:.02,dirt:.1})
         w.rig=rigs+k;disc(id+'.light.'+k,colors[1][k],front+.012)
       }
       w.rig='fixed'

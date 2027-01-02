@@ -53,7 +53,7 @@ constexpr std::array<StructurePreset, static_cast<std::size_t>(StructureKind::Co
     MakePreset(StructureKind::BalanceBeam, "balanceBeam", "Balance Beam", StructureFamily::Playground, 3.4f, 0.28f, 0.42f, 1.7f, false, 0xb48858u, 0.82f, 0.0f),
     MakePreset(StructureKind::Sandbox, "sandbox", "Sandbox", StructureFamily::Playground, 2.4f, 2.4f, 0.32f, 1.2f, false, 0xc8a475u, 0.86f, 0.0f),
 
-    // 75 Structural & site generators (upstream/structure.js)
+    // 88 Structural & site generators (upstream/structure.js)
     MakePreset(StructureKind::Rotunda, "rotunda", "Rotunda", StructureFamily::Masonry, 5.2f, 5.2f, 4.2f, 2.0f, false, 0xc5bca9u, 0.78f, 0.0f),
     MakePreset(StructureKind::Basin, "basin", "Stone Basin", StructureFamily::Pool, 3.2f, 2.2f, 0.72f, 1.6f, true, 0x99958cu, 0.76f, 0.0f),
     MakePreset(StructureKind::RadialSteps, "radialSteps", "Radial Steps", StructureFamily::Masonry, 4.8f, 3.6f, 1.1f, 1.2f, false, 0xb9b09fu, 0.82f, 0.0f),
@@ -129,6 +129,21 @@ constexpr std::array<StructurePreset, static_cast<std::size_t>(StructureKind::Co
     MakePreset(StructureKind::Cross, "cross", "Cross-Rail Fence", StructureFamily::Fence, 8.0f, 0.16f, 1.15f, 2.0f, false, 0xad865cu, 0.84f, 0.0f),
     MakePreset(StructureKind::Horizontal, "horizontal", "Horizontal Slat Fence", StructureFamily::Fence, 8.0f, 0.16f, 1.5f, 2.0f, false, 0x9b744du, 0.82f, 0.0f),
     MakePreset(StructureKind::Hedge, "hedge", "Trimmed Hedge", StructureFamily::Wildwood, 8.0f, 0.65f, 1.25f, 2.0f, false, 0x4f662fu, 0.86f, 0.0f),
+
+    // River bank constructions (6), ancient remains (4), and historical machines (3)
+    MakePreset(StructureKind::ShipMill, "shipMill", "Ship Mill", StructureFamily::Bridge, 14.0f, 6.5f, 4.5f, 3.5f, true, 0x8e6945u, 0.83f, 0.0f),
+    MakePreset(StructureKind::RuinBridge, "ruinBridge", "Ruin Bridge", StructureFamily::Bridge, 52.0f, 5.0f, 6.0f, 8.0f, true, 0x9a9285u, 0.86f, 0.0f),
+    MakePreset(StructureKind::Quay, "quay", "Quay Wall", StructureFamily::Masonry, 10.0f, 3.2f, 2.2f, 2.5f, true, 0x9d988eu, 0.84f, 0.0f),
+    MakePreset(StructureKind::LandingStage, "landingStage", "Landing Stage", StructureFamily::Bridge, 8.0f, 2.6f, 1.4f, 2.0f, true, 0x8f6b47u, 0.84f, 0.0f),
+    MakePreset(StructureKind::Weir, "weir", "Timber Weir", StructureFamily::Bridge, 7.5f, 2.2f, 1.6f, 2.45f, true, 0x846546u, 0.85f, 0.0f),
+    MakePreset(StructureKind::FishWeir, "fishWeir", "Fish Weir", StructureFamily::Wildwood, 6.5f, 2.4f, 1.35f, 1.4f, true, 0x7d6548u, 0.90f, 0.0f),
+    MakePreset(StructureKind::FallenCapital, "fallenCapital", "Fallen Capital", StructureFamily::Masonry, 5.5f, 3.0f, 1.4f, 2.75f, false, 0xc2b9a7u, 0.85f, 0.0f),
+    MakePreset(StructureKind::ColumnDrum, "columnDrum", "Column Drum", StructureFamily::Masonry, 5.0f, 2.4f, 1.2f, 2.5f, false, 0xc0b6a4u, 0.85f, 0.0f),
+    MakePreset(StructureKind::Entablature, "entablature", "Entablature", StructureFamily::Masonry, 7.5f, 2.6f, 1.8f, 2.5f, false, 0xc5bba8u, 0.85f, 0.0f),
+    MakePreset(StructureKind::ArchSpringer, "archSpringer", "Arch Springer", StructureFamily::Masonry, 5.5f, 2.2f, 2.7f, 2.75f, false, 0xbdb3a0u, 0.85f, 0.0f),
+    MakePreset(StructureKind::TreadwheelCrane, "treadwheelCrane", "Treadwheel Crane", StructureFamily::Timber, 7.2f, 3.6f, 4.8f, 2.4f, false, 0x99734cu, 0.82f, 0.0f),
+    MakePreset(StructureKind::LineShaft, "lineShaft", "Line Shaft", StructureFamily::Timber, 9.6f, 3.2f, 2.6f, 3.2f, true, 0x8f6b47u, 0.82f, 0.0f),
+    MakePreset(StructureKind::HouseHoist, "houseHoist", "House Hoist", StructureFamily::Timber, 7.0f, 3.8f, 4.6f, 2.3f, false, 0x95704au, 0.82f, 0.0f),
 }};
 
 bool EqualsIgnoreCase(std::string_view a, std::string_view b)

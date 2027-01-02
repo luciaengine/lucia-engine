@@ -30,6 +30,16 @@ export function vector(value, n, name) {
   for (let i = 0; i < n; i++) number(value[i], name)
   return value
 }
+// Stable, in place and without the scratch memory of Array.sort. Meant for
+// the short draw orders that are sorted again every frame.
+export function sortDescending(list,key) {
+  for(let i=1;i<list.length;i++){
+    const item=list[i]
+    let j=i-1
+    while(j>=0&&list[j][key]<item[key]){list[j+1]=list[j];j--}
+    list[j+1]=item
+  }
+}
 export function periodic(size, seed) {
   const rand = random(seed)
   const field = Float32Array.from({ length: size * size }, rand)

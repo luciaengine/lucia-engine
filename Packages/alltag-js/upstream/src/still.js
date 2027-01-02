@@ -96,7 +96,7 @@ export function pad(w,id,name,color,at,[x,y,z],{edge=.5,flat=edge,n=w.detail(26,
     const a=u*TAU,b=(v-.5)*PI,k=q(cos(b),flat)
     let p=[x*q(sin(a),edge)*k,y*q(sin(b),flat),z*q(cos(a),edge)*k]
     if (v<1e-9||v>1-1e-9) p=[0,sign(v-.5)*y,0]
-    if (shape) p=shape(p,u,v)
+    if (shape) p=shape(p,v===0||v===1?0:u,v)
     return [at[0]+p[0],at[1]+p[1],at[2]+p[2],(p[0]+.4*p[1])/.28,(p[2]+.6*p[1])/.28,light(p,u,v),0,own?.(p,u,v)]
   },{seam:true,poles:true,...o})
 }
@@ -115,24 +115,28 @@ export function band(w,id,name,color,line,t,[z0,z1],{nz=1,cuts,warp=p=>p,light=(
     const a=line[Math.max(0,i-1)],b=line[Math.min(last,i+1)],d=hypot(b[0]-a[0],b[1]-a[1])||1
     return [-(b[1]-a[1])/d,(b[0]-a[0])/d]
   })
+  // A warp or a swapped depth may mirror the strip, and with it every winding.
+  const e=1e-3,mid=[line[last>>1][0],line[last>>1][1],mix(z0,z1,.5)],o0=warp(mid,.5,.5)
+  const [A,B,C]=[0,1,2].map(k=>warp(mid.map((v,i)=>v+(i===k?e:0)),.5,.5).map((v,i)=>v-o0[i]))
+  const mirrored=(A[0]*(B[1]*C[2]-B[2]*C[1])+A[1]*(B[2]*C[0]-B[0]*C[2])+A[2]*(B[0]*C[1]-B[1]*C[0]))*(z1-z0)<0
   const at=(i,side,q)=>warp([line[i][0]+normal[i][0]*side*t/2,line[i][1]+normal[i][1]*side*t/2,mix(z0,z1,q)],runs[i]/run,q)
   for (const side of [1,-1]) w.skin(id+(side>0?'.face':'.back'),name,color,last,nz,(_,q,i,j)=>{
     const v=across[j]
     return [...at(i,side,v),runs[i]/.28,mix(z0,z1,v)/.28,light(runs[i]/run,v,side),0,own?.(runs[i],mix(z0,z1,v),side,i,j)]
-  },{reverse:side>0,...o})
+  },{reverse:side>0!==mirrored,...o})
   for (const e of [0,1]) w.skin(id+(e?'.front':'.rear'),name,color,last,1,(_,v,i)=>
-    [...at(i,v*2-1,e),runs[i]/.28,v*t/.28,.9*light(runs[i]/run,e,0),0,own?.(runs[i],mix(z0,z1,e),0)],{reverse:e===0,...o})
+    [...at(i,v*2-1,e),runs[i]/.28,v*t/.28,.9*light(runs[i]/run,e,0),0,own?.(runs[i],mix(z0,z1,e),0)],{reverse:e===0!==mirrored,...o})
   if (ends) for (const e of [0,1]) w.skin(id+(e?'.tail':'.head'),name,color,1,nz,(u,_,i,j)=>{
     const v=across[j]
     return [...at(e?last:0,u*2-1,v),u*t/.28,mix(z0,z1,v)/.28,.92,0,own?.(e?run:0,mix(z0,z1,v),0,e?last:0,j)]
-  },{reverse:e===1,...o})
+  },{reverse:e===0!==mirrored,...o})
 }
 /** Centre line of cloth folded back and forth: layers of half width x, pitch p, starting at height y. */
 export function pleat(x,y,p,layers,k=5) {
   const line=[]
   for (let i=0;i<layers;i++) {
     const s=i%2?-1:1,h=y+i*p
-    line.push([-s*x,h],[0,h],[s*(x-p/2),h])
+    line.push([-s*(i?x-p/2:x),h],[0,h],[s*(x-p/2),h])
     if (i<layers-1) line.push(...arc(s*(x-p/2),h+p/2,p/2,s>0?-PI/2:-PI/2,s>0?PI/2:-PI*1.5,k).slice(1,-1))
   }
   return line
@@ -144,12 +148,14 @@ export const spiral=(y,r0,r1,turns,n)=>path(n,t=>{
 })
 
 /** Loose flat quads as one part: print, stitches, scales. Corners run anticlockwise seen from the front. */
-export function quads(w,id,name,color,list,{light=()=>1}={}) {
+export function quads(w,id,name,color,list,{light=()=>1,normal}={}) {
   if (!list.length) return
   const p=[],n=[],uv=[],rgb=[],ix=[],c=new Color(color),[slot,scale]=w.slots[name]??[name,1]
   list.forEach((quad,q)=>{
-    const [a,b,,d]=quad,u=b.map((v,i)=>v-a[i]),v=d.map((x,i)=>x-a[i])
-    const m=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],L=hypot(...m)||1,k=light(q)
+    // The diagonals also give a normal for a triangular mark.
+    const [a,b,e,d]=quad,u=e.map((v,i)=>v-a[i]),v=d.map((x,i)=>x-b[i])
+    const m=normal??[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]
+    const L=hypot(...m)||1,k=light(q)
     for (const x of quad) {p.push(...x);n.push(m[0]/L,m[1]/L,m[2]/L);uv.push(x[0]/.28*scale,x[2]/.28*scale);rgb.push(c.r*k,c.g*k,c.b*k)}
     ix.push(4*q,4*q+1,4*q+2,4*q,4*q+2,4*q+3)
   })
@@ -176,6 +182,8 @@ const glyphs={A:'0,0 2,6 4,0|.8,2.2 3.2,2.2',B:'0,0 0,6 2.6,6 3.4,5.4 3.4,3.8 2.
   3:'0,5.2 1,6 2.6,6 3.4,5.2 3.4,4 2.6,3.3 1.4,3.3|2.6,3.3 3.6,2.4 3.6,1 2.6,0 1,0 0,.9',4:'2.8,0 2.8,6 0,2 3.8,2',5:'3.3,6 .4,6 .1,3.3 2.4,3.6 3.5,2.6 3.5,1 2.4,0 .9,0 0,.8',
   6:'3.2,5.4 2.4,6 1.1,6 0,4.4 0,1.3 1,0 2.5,0 3.5,1.1 3.5,2.5 2.5,3.5 1,3.5 0,2.6',7:'0,6 3.6,6 1.4,0',8:'1,3.2 .1,4.1 .1,5.2 1,6 2.5,6 3.4,5.2 3.4,4.1 2.5,3.2 1,3.2 0,2.2 0,.9 1,0 2.5,0 3.5,.9 3.5,2.2 2.5,3.2',
   9:'3.5,3.4 2.5,2.5 1,2.5 0,3.5 0,4.9 1,6 2.5,6 3.5,4.7 3.5,1.6 2.4,0 1.1,0 .3,.6','.':'0,0 .1,.3','-':'0,2.8 2.2,2.8','/':'0,-.6 2.6,6.4','&':'4,0 .8,4.4 .8,5.4 1.6,6 2.4,5.4 2.4,4.5 .2,2.2 .2,.9 1.2,0 2.6,0 4,2.2'}
+glyphs[',']='.7,.55 .55,-.25 0,-1'
+glyphs[';']='.5,4.2 .5,4.55|.7,1.3 .55,.5 0,-.25'
 const strokes=new Map()
 const strokesOf=c=>{
   if (!strokes.has(c)) strokes.set(c,(glyphs[c]??'').split('|').filter(Boolean).map(s=>s.split(' ').map(p=>p.split(',').map(Number))))

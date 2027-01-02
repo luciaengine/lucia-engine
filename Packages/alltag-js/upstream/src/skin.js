@@ -4,6 +4,17 @@ import { BufferGeometry, Float32BufferAttribute, Color, Vector3 as V, CatmullRom
 // and hewn timber. Each skin is sampled on a grid, coloured per vertex and
 // handed to the Builder, which batches it like any other part.
 export const TAU=2*Math.PI
+// Distance between the two exposed faces of one thin sheet, in metres.
+export const sheetThickness=.00016
+// Round off a height limit over a short interval. A hard clamp can
+// flatten several layers or an entire section into one plane.
+export function aboveFloor(y,floor,interval) {
+  const d=y-floor
+  return d>=interval?y:floor+interval*interval/(2*interval-d)
+}
+export function softClamp(x,lo,hi,interval) {
+  return aboveFloor(-aboveFloor(-x,-hi,interval),lo,interval)
+}
 export const mix=(a,b,t)=>a+(b-a)*t
 export const limit=x=>Math.min(1,Math.max(0,x))
 export function smooth(a,b,x){const t=limit((x-a)/(b-a));return t*t*(3-2*t)}
@@ -54,9 +65,13 @@ export class Writer {
   }
   detail(a,b,c){return this.b.detail(a,b,c)}
   /** at(u,v,i,j) returns x,y,z,u,v and optionally light, warmth and a Color. */
-  skin(id,name,color,nu,nv,at,{seam=false,loop=false,reverse=false,poles=false,centre=false,wear=this.wear,dirt=this.dirt,normal:face}={}) {
+  skin(id,name,color,nu,nv,at,{seam=false,loop=false,reverse=false,poles=false,centre=false,wear=this.wear,dirt=this.dirt,normal:face,normalOffset=0,compressible=false}={}) {
     const p=[],uv=[],rgb=[],ix=[],weld=[],stride=nu+1,base=new Color(color)
     const [slot,scale]=this.slots[name]??[name,1]
+    // The floor is in model coordinates. A negative coordinate in a
+    // rotated part can be well above the floor after placement.
+    const floor=this.rig==='fixed'?this.floor:-Infinity
+    const place=this.frame&&Number.isFinite(floor)?new V():null
     const triangle=(a,b,c)=>{
       const i=3*a,j=3*b,k=3*c
       const x=p[j]-p[i],y=p[j+1]-p[i+1],z=p[j+2]-p[i+2]
@@ -69,7 +84,8 @@ export class Writer {
       const row=j*stride
       for (let i=0;i<=nu;i++) {
         const [x,y,z,u,v,light=1,warm=0,own=base]=at(i/nu,j/nv,i,j)
-        p.push(Math.fround(x),Math.fround(this.rig==='fixed'?Math.max(this.floor,y):y),Math.fround(z))
+        if (place) place.set(x,y,z).applyMatrix4(this.frame)
+        p.push(Math.fround(place?place.x:x),Math.fround(Math.max(floor,place?place.y:y)),Math.fround(place?place.z:z))
         uv.push(u*scale,v*scale)
         rgb.push(own.r*light*(1+warm),own.g*light,own.b*light*(1-warm))
         if (i&&j) {
@@ -97,31 +113,48 @@ export class Writer {
       s.normalize()
       for (const i of row) normal.setXYZ(i,s.x,s.y,s.z)
     }
+    // Both sides use the same grid. Offset along the surface normal so
+    // the separation also holds on steep sections.
+    if (normalOffset) {
+      const position=g.attributes.position
+      for (let i=0;i<position.count;i++) {
+        v.fromBufferAttribute(position,i).addScaledVector(s.fromBufferAttribute(normal,i),normalOffset)
+        position.setXYZ(i,v.x,v.y,v.z)
+      }
+      g.computeVertexNormals()
+    }
     // Loose fibres take the light of the mass they lie on, not of their own twist.
     if (face) for (let i=0;i<normal.count;i++) normal.setXYZ(i,...face)
     const part={id,name,rig:this.rig,nu,nv,p,wear,offset:(this.b.batches.get(this.rig+'/'+slot)?.p.length??0)/3,count:p.length/3}
     this.parts.push(part)
     this.patina?.(part,g)
-    if (this.frame) g.applyMatrix4(this.frame)
-    this.b.add(id,slot,g,{rig:this.rig,offset:false,wear,dirt})
+    if (this.frame&&!place) g.applyMatrix4(this.frame)
+    this.b.add(id,slot,g,{rig:this.rig,offset:false,wear,dirt,compressible})
   }
   /**
    * Tube along points with a round, oval or varying section. The secondary axis
    * follows by parallel transport, so straps keep their broad face and reeds do
    * not twist. lay cuts the three strands of a rope with that pitch in metres.
    */
-  sweep(id,name,color,points,radius,{n=this.detail(10,7,5),normal=[0,1,0],closed=false,cap=true,light=1,grain=.28,flute=0,lay=0,wear,dirt}={}) {
+  sweep(id,name,color,points,radius,{n=this.detail(10,7,5),normal=[0,1,0],closed=false,cap=true,light=1,grain=.28,flute=0,lay=0,rest=false,compressible=false,wear,dirt}={}) {
     const pts=points.map(p=>new V(...p)),last=pts.length-1
-    let along=0,axis=new V(...normal)
+    let along=0,axis=new V(...normal),tangent
     const frames=pts.map((point,i)=>{
       const prev=pts[i?i-1:closed?last-1:0],next=pts[i<last?i+1:closed?1:last]
       const t=next.clone().sub(prev).normalize()
-      axis=axis.clone().addScaledVector(t,-axis.dot(t))
+      // Transport a resting strip around tight turns without mirroring
+      // the section when the direction changes by more than 90 degrees.
+      if (rest&&tangent&&tangent.dot(t)>-.99999) {
+        axis.addScaledVector(tangent.clone().add(t),-axis.dot(t)/(1+tangent.dot(t)))
+      } else axis.addScaledVector(t,-axis.dot(t))
+      tangent=t
       if (axis.lengthSq()<1e-9) axis.crossVectors(t,Math.abs(t.z)<.8?new V(0,0,1):new V(1,0,0))
       axis.normalize()
       const v=new V().crossVectors(t,axis).normalize()
       if (i) along+=point.distanceTo(prev)
       const r=typeof radius==='function'?radius(i/last,i):radius,[a,b]=Array.isArray(r)?r:[r,r]
+      // Seat the whole section, keeping its two sides apart.
+      if (rest) point.y=Math.max(point.y,Math.hypot(axis.y*a,v.y*b))
       return {point,u:axis.clone(),v,a,b,s:along}
     })
     if (closed) frames[last]={...frames[0],s:along}
@@ -131,12 +164,15 @@ export class Writer {
       return f.point.clone().addScaledVector(f.u,k*f.a*s).addScaledVector(f.v,k*f.b*v*(1-flute*(1-s*s)**4))
     }
     const offset=rnd(this.seed,this.parts.length)
-    this.skin(id,name,color,n,last,(u,t,i,j)=>{
+    // A compressed prism needs one normal per side. Share the vertices
+    // along the run, with a pair at each turn of the cross-section.
+    this.skin(id,name,color,compressible?2*n-1:n,last,(u,t,i,j)=>{
+      if (compressible) u=Math.ceil(i/2)/n
       const f=frames[j],p=section(f,u),h=strand(f,u)
       const groove=lay?.85+.15*h-.125*Math.max(0,-h)**3:1
       return [p.x,p.y,p.z,offset+f.s/grain,offset+u*TAU*Math.max(f.a,f.b)/grain,
         groove*(typeof light==='function'?light(t,u,p,f.s):light)]
-    },{seam:true,loop:closed,wear,dirt})
+    },{seam:!compressible,loop:closed,wear,dirt})
     if (!closed&&cap) for (const j of [0,last]) {
       const f=frames[j]
       this.skin(id+(j?'.end':'.start'),name,color,n,1,(u,r)=>{

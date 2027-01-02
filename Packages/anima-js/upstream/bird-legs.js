@@ -2,7 +2,7 @@
 // Build the two exposed sections once per sampler. The original toe
 // matrix stays authoritative for grip, water, flight and curved ground.
 import { Matrix4, Quaternion, Vector2, Vector3 } from 'three'
-import { TAU,makeFrame,mod,smooth } from './frame.js'
+import { TAU,followPath,makeFrame,mod,smooth } from './frame.js'
 import { pigeonHold,storkStep } from './yard-bird-tracks.js'
 
 // Predict the middle of stance on the same path used by the trunk.
@@ -21,6 +21,7 @@ export function birdSteps(model,entry,site,path,phase) {
   const at=new Vector2(),lo=new Vector2(),hi=new Vector2(),sample=makeFrame()
   const toe=new Vector3(),landing=new Vector3(),bearing=new Vector3(),turn=new Vector3()
   const footLift=[0,0],support=[true,true]
+  let facing=phase
   function print(now,dt,side,station,point,dir) {
     let a
     if(station){
@@ -28,9 +29,9 @@ export function birdSteps(model,entry,site,path,phase) {
       a=station.heading
     }else if(path) {
       const t=now+dt
-      path(t,at);path(t-.007,lo);path(t+.007,hi)
+      followPath(path,t,at);followPath(path,t-.007,lo);followPath(path,t+.007,hi)
       if(!Number.isFinite(at.x+at.y+lo.x+lo.y+hi.x+hi.y))throw new RangeError('Bird path must return finite metre coordinates')
-      a=hi.distanceToSquared(lo)>1e-14?Math.atan2(hi.y-lo.y,hi.x-lo.x):phase
+      a=hi.distanceToSquared(lo)>1e-14?Math.atan2(hi.y-lo.y,hi.x-lo.x):facing
     }else{
       const angle=(now+dt)*.7+phase
       at.set(radius*Math.sin(angle),-.49*radius*Math.cos(angle))
@@ -41,7 +42,8 @@ export function birdSteps(model,entry,site,path,phase) {
     point.copy(sample.position)
     dir.copy(sample.forward).multiplyScalar(c).addScaledVector(sample.across,s)
   }
-  return function steps(pose,t,plant,distance,speed) {
+  return function steps(pose,t,plant,distance,speed,heading) {
+    facing=heading??phase
     const travel=(distance==null?t*rate:distance/stride)+phase/TAU
     const weight=speed==null?1:smooth(0,.27*length,speed)
     const period=speed==null?1/rate:stride/Math.max(speed,length*.79)

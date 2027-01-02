@@ -1,5 +1,5 @@
 import { Group, Mesh, InstancedMesh, Matrix4, BufferGeometry, Float32BufferAttribute, PlaneGeometry, CylinderGeometry } from 'three'
-import { Builder } from './geometry.js'
+import { Builder, alignNormals } from './geometry.js'
 import { createMaterials } from './materials.js'
 import { checkPlan, describeObject, toMatrix } from './plan.js'
 import { identity, checkFrame } from './math.js'
@@ -39,7 +39,11 @@ function waterMesh(n,mat,rig) {
   mesh.name=rig+'/water'
   mesh.userData={rig,slot:'water'}
   mesh.receiveShadow=true
+  let lastLevel,lastLitres,lastX,lastY,lastZ
   function update({up,level,radius:r,taper,base,litres}) {
+    // The rest of the vessel never changes, so an unmoved surface stays as built.
+    if (level===lastLevel&&litres===lastLitres&&up[0]===lastX&&up[1]===lastY&&up[2]===lastZ) return
+    lastLevel=level;lastLitres=litres;lastX=up[0];lastY=up[1];lastZ=up[2]
     mesh.visible=litres>1e-5
     if (!mesh.visible) {g.setDrawRange(0,0);return}
     const points=[]
@@ -150,7 +154,12 @@ function build(emit,plan,{lod='near',materials,graphics}={}) {
       if (!f) throw new Error('Missing hinge '+rig+' on '+plan.kind)
       mesh.matrix.fromArray(toMatrix(f))
       mesh.matrixWorldNeedsUpdate=true
-      update?.(pose)
+      if (update) {
+        const {normal,position}=mesh.geometry.attributes
+        const n=normal.version,p=position.version
+        update(pose)
+        if (mesh.visible&&(n!==normal.version||p!==position.version)) alignNormals(mesh.geometry,n===normal.version)
+      }
       if (rig==='returns') {
         mesh.count=pose.state.bottles
         mesh.visible=mesh.count>0
@@ -173,7 +182,9 @@ function build(emit,plan,{lod='near',materials,graphics}={}) {
         mesh.instanceMatrix.needsUpdate=true
       }
       mesh.name=rig+'/'+slot
-      mesh.castShadow=mesh.receiveShadow=true
+      mesh.receiveShadow=true
+      // The shadow pass ignores opacity, so clear slots must not cast.
+      mesh.castShadow=slot!=='window'&&slot!=='water'
       mesh.userData={slot,rig}
       attach(mesh,rig)
     }

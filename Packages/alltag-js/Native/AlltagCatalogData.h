@@ -7,24 +7,24 @@
 #include <cstdint>
 
 // Generated from Packages/alltag-js/upstream/src/plan.js (AlltagJS MIT).
-// Contains all 460 kinds (41 core + 419 collection kinds across 50 collections).
+// Contains all 495 kinds (41 core + 454 collection kinds across 53 collections).
 namespace GameEngine::AlltagJs
 {
 
 inline constexpr std::size_t kAlltagCoreCount = 41u;
-inline constexpr std::size_t kAlltagCollectionCount = 50u;
-inline constexpr std::size_t kAlltagCatalogCount = 460u;
+inline constexpr std::size_t kAlltagCollectionCount = 53u;
+inline constexpr std::size_t kAlltagCatalogCount = 495u;
 
 inline constexpr std::array<const char*, kAlltagCollectionCount> kAlltagCollections = {{
     "alley", "antique", "avenue", "bailey", "basement", "boats",
     "cabinetry", "cafe", "camp", "carriages", "carting", "cellar",
     "concert", "croft", "cutting", "enamel", "excavation", "exhibition",
-    "farmstead", "hall", "handcraft", "hardware", "irrigation", "lamplight",
-    "laundry", "luggage", "mailroom", "motorcab", "motoring", "newsstand",
-    "orangery", "packing", "pastime", "platform", "pottery", "potting",
-    "preserve", "quay", "seafaring", "service", "shopfront", "stokehold",
-    "streettrade", "tillage", "toilette", "traffic", "tramway", "travel",
-    "watercraft", "workshop",
+    "farmstead", "festival", "hall", "handcraft", "hardware", "irrigation",
+    "lamplight", "laundry", "luggage", "mailroom", "motorcab", "motoring",
+    "newsstand", "orangery", "packing", "pastime", "period", "platform",
+    "pottery", "potting", "preserve", "quay", "riverside", "seafaring",
+    "service", "shopfront", "stokehold", "streettrade", "tillage", "toilette",
+    "traffic", "tramway", "travel", "watercraft", "workshop",
 }};
 
 inline constexpr std::array<AlltagCatalogEntry, kAlltagCatalogCount> kAlltagCatalog = {{
@@ -234,6 +234,13 @@ inline constexpr std::array<AlltagCatalogEntry, kAlltagCatalogCount> kAlltagCata
     {"archerScarecrow", AlltagFamily::Garden, "farmstead", {1.24f, 2.143f, 0.456f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"ragLine", AlltagFamily::Garden, "farmstead", {6.07f, 1.035f, 0.087f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"dryingRack", AlltagFamily::Garden, "farmstead", {1.885f, 2.431f, 1.987f}, "load", "", "", 0.9f, 0.0f, 0.0f, 90.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"poleLantern", AlltagFamily::Street, "festival", {0.168f, 2.28f, 0.168f}, "light", "", "", 1.0f, 0.0f, 0.0f, 0.0f, 0.075f, 0.075f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"paperLantern", AlltagFamily::Street, "festival", {0.615f, 1.224f, 0.255f}, "light", "", "", 1.0f, 0.0f, 0.0f, 0.0f, 0.125f, 0.125f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"lanternString", AlltagFamily::Street, "festival", {5.84f, 3.215f, 0.8f}, "light", "", "", 1.0f, 0.0f, 0.0f, 0.0f, 0.125f, 0.125f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"pennantGarland", AlltagFamily::Street, "festival", {5.44f, 3.015f, 0.8f}, "wind", "", "", 0.38f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"festivalFlag", AlltagFamily::Street, "festival", {1.36f, 3.805f, 1.161f}, "wind", "", "", 0.42f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"festivalCart", AlltagFamily::Street, "festival", {1.708f, 2.88f, 4.927f}, "roll", "turn", "lift", 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"festivalTub", AlltagFamily::Street, "festival", {1.112f, 1.86f, 0.9f}, "", "", "", 0.0f, 0.0f, 0.0f, 185.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"ticketWindow", AlltagFamily::Market, "hall", {1.49f, 2.62f, 0.61f}, "blind", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"timetableFrames", AlltagFamily::Market, "hall", {1.978f, 2.44f, 0.583f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"ribRadiator", AlltagFamily::Market, "hall", {1.13f, 1.045f, 0.31f}, "valve", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
@@ -304,7 +311,7 @@ inline constexpr std::array<AlltagCatalogEntry, kAlltagCatalogCount> kAlltagCata
     {"dropsideLorry", AlltagFamily::Street, "motoring", {2.05f, 2.06f, 5.51f}, "roll", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.41f, 0.41f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"compactCar", AlltagFamily::Street, "motoring", {1.99f, 1.47f, 4.06f}, "roll", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.3f, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"deliveryVan", AlltagFamily::Street, "motoring", {2.34f, 2.37f, 5.42f}, "roll", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.34f, 0.34f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
-    {"motorScooter", AlltagFamily::Street, "motoring", {0.67f, 1.1f, 1.81f}, "roll", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.215f, 0.215f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"motorScooter", AlltagFamily::Street, "motoring", {0.67f, 1.1f, 1.77f}, "roll", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.215f, 0.215f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"bookRow", AlltagFamily::Market, "newsstand", {0.66f, 0.235f, 0.171f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"paperBoard", AlltagFamily::Market, "newsstand", {1.24f, 0.234f, 0.584f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"magazineSteps", AlltagFamily::Market, "newsstand", {1.04f, 1.04f, 0.488f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
@@ -334,10 +341,25 @@ inline constexpr std::array<AlltagCatalogEntry, kAlltagCatalogCount> kAlltagCata
     {"letterSet", AlltagFamily::Market, "pastime", {0.334f, 0.018f, 0.229f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"playingCards", AlltagFamily::Market, "pastime", {0.297f, 0.017f, 0.112f}, "fan", "", "", 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"chessBoard", AlltagFamily::Market, "pastime", {0.42f, 0.104f, 0.42f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
-    {"violin", AlltagFamily::Market, "pastime", {0.599f, 0.089f, 0.211f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"violin", AlltagFamily::Market, "pastime", {0.758f, 0.089f, 0.271f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"violinCase", AlltagFamily::Market, "pastime", {0.772f, 0.136f, 0.272f}, "lid", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"teddyBear", AlltagFamily::Market, "pastime", {0.231f, 0.292f, 0.205f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"spinningTop", AlltagFamily::Market, "pastime", {0.062f, 0.05f, 0.058f}, "spin", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.029f, 0.029f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"umbrellaStand", AlltagFamily::Market, "period", {0.34f, 0.625f, 0.34f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"spittoon", AlltagFamily::Market, "period", {0.284f, 0.18f, 0.284f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"stationBell", AlltagFamily::Market, "period", {0.26f, 0.395f, 0.26f}, "swing", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"mailBag", AlltagFamily::Market, "period", {0.48f, 0.76f, 0.39f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"awningCrank", AlltagFamily::Market, "period", {0.19f, 1.58f, 0.04f}, "lean", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"displayRiser", AlltagFamily::Market, "period", {0.41f, 0.295f, 0.41f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"flowerBasket", AlltagFamily::Market, "period", {0.525f, 0.43f, 0.356f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"picnicBasket", AlltagFamily::Market, "period", {0.52f, 0.34f, 0.36f}, "lid", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"croquetSet", AlltagFamily::Market, "period", {0.48f, 0.958f, 0.31f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"hoopToy", AlltagFamily::Market, "period", {0.71f, 0.026f, 0.71f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"saddleRack", AlltagFamily::Market, "period", {0.57f, 1.003f, 0.74f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"strigilSet", AlltagFamily::Market, "period", {0.243f, 0.024f, 0.344f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"oilFlask", AlltagFamily::Market, "period", {0.116f, 0.153f, 0.104f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"bronzeBasin", AlltagFamily::Market, "period", {0.512f, 0.122f, 0.41f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"bathSandals", AlltagFamily::Market, "period", {0.278f, 0.113f, 0.282f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"platformBench", AlltagFamily::Street, "platform", {2.2f, 0.896f, 0.98f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"postClock", AlltagFamily::Street, "platform", {0.82f, 3.99f, 0.52f}, "time", "", "", 0.17f, 0.0f, 0.0f, 0.0f, 0.36f, 0.36f, 0.26f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"luggageTrolley", AlltagFamily::Street, "platform", {1.76f, 0.972f, 0.744f}, "roll", "", "", 0.0f, 0.0f, 0.0f, 300.0f, 0.18f, 0.18f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
@@ -381,6 +403,19 @@ inline constexpr std::array<AlltagCatalogEntry, kAlltagCatalogCount> kAlltagCata
     {"quayBollard", AlltagFamily::Street, "quay", {0.512f, 0.466f, 0.292f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"hempCoil", AlltagFamily::Street, "quay", {0.626f, 0.027f, 0.485f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.273f, 0.273f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"belayedLine", AlltagFamily::Street, "quay", {1.422f, 0.231f, 0.526f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"eelTrap", AlltagFamily::Street, "riverside", {1.027f, 0.3f, 0.3f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.15f, 0.15f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"fykeNet", AlltagFamily::Street, "riverside", {2.31f, 0.453f, 0.486f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"fishTrapStack", AlltagFamily::Street, "riverside", {1.027f, 0.581f, 0.62f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.15f, 0.15f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"fishBasket", AlltagFamily::Street, "riverside", {0.4f, 0.25f, 0.276f}, "lid", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"fishCrate", AlltagFamily::Street, "riverside", {0.6f, 0.15f, 0.4f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"dryingNet", AlltagFamily::Street, "riverside", {3.43f, 1.94f, 0.84f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"heapedNet", AlltagFamily::Street, "riverside", {1.003f, 0.185f, 0.962f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"corkFloat", AlltagFamily::Street, "riverside", {0.032f, 0.08f, 0.08f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.04f, 0.04f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"glassFloat", AlltagFamily::Street, "riverside", {0.131f, 0.189f, 0.131f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0635f, 0.0635f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"stockAnchor", AlltagFamily::Street, "riverside", {1.015f, 0.416f, 0.82f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"grapnel", AlltagFamily::Street, "riverside", {0.491f, 0.296f, 0.311f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"oarRack", AlltagFamily::Street, "riverside", {1.36f, 4.03f, 1.02f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
+    {"washingPlank", AlltagFamily::Street, "riverside", {0.783f, 0.346f, 1.001f}, "bail", "", "", 0.0f, 0.0f, 0.0f, 13.0f, 0.125f, 0.146f, 0.03f, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"corkJacket", AlltagFamily::Street, "seafaring", {0.565f, 0.142f, 0.636f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"ringBuoy", AlltagFamily::Street, "seafaring", {0.738f, 0.112f, 0.735f}, "", "", "", 0.0f, 0.0f, 0.0f, 0.0f, 0.295f, 0.295f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},
     {"handLantern", AlltagFamily::Street, "seafaring", {0.162f, 0.427f, 0.162f}, "bail", "", "", 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, false, false, false},

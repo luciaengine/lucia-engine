@@ -210,19 +210,20 @@ export function lightBend(atlas, params) {
     const a = ((light % .81) / .81 + 1) % 1, b = (a + .5) % 1, mixAB = smooth(0, 1, Math.abs(2 * a - 1))
     if (flow) flow(x, z, v)
     else v.x = v.z = 0
+    const px = x + (params.originXZ?.[0] ?? 0), pz = z + (params.originXZ?.[1] ?? 0)
     const speed = Math.hypot(v.x, v.z)
-    const field=params.weatherField,w=field?.sample(x,z,met)
+    const field=params.weatherField,w=field?.sample(px,pz,met)
     const agitation = (w?.short??wind) + (w?.rain??rain) * .34 + .47 * smooth(.22, 1.14, speed)
-    slope(0, light, x - dx, z - dz, s,field?.first)
+    slope(0, light, px - dx, pz - dz, s,field?.first)
     const strength=.26+.57*(w?.long??wind)
     let gx = s.x * strength, gz = s.z * strength
-    slope(1, light, x - v.x * ((a - .5) * .81), z - v.z * ((a - .5) * .81), r1,field?.second)
-    slope(1, light, x - v.x * ((b - .5) * .81), z - v.z * ((b - .5) * .81), r2,field?.second)
+    slope(1, light, px - v.x * ((a - .5) * .81), pz - v.z * ((a - .5) * .81), r1,field?.second)
+    slope(1, light, px - v.x * ((b - .5) * .81), pz - v.z * ((b - .5) * .81), r2,field?.second)
     const ripple = .49 + .76 * agitation
     gx += (r1.x + (r2.x - r1.x) * mixAB) * ripple
     gz += (r1.z + (r2.z - r1.z) * mixAB) * ripple
     if (detail) {
-      bandSlope(atlas, 2, light, x + dx * .13, z + dz * .13, s)
+      bandSlope(atlas, 2, light, px + dx * .13, pz + dz * .13, s)
       gx += s.x * (.086 + .12 * agitation)
       gz += s.z * (.086 + .12 * agitation)
     }

@@ -145,6 +145,14 @@ function marks(b,n) {
     const L=layers[id],first=L.p.length/3
     L.p.push(...at);L.n.push(...normal);L.s.push(shade)
     for (const [p,q] of ring) {L.p.push(...p);L.n.push(...q);L.s.push(shade)}
+    // A long curved scratch is a strip. A fan from the centre can
+    // cross the edge of the bend. Paint chips have a radial outline.
+    if (ring.length===6) {
+      for (const [a,b,c] of [[1,2,6],[2,3,6],[3,5,6],[3,4,5]]) {
+        L.i.push(first+a,first+(flip?c:b),first+(flip?b:c))
+      }
+      return
+    }
     for (let j=0;j<ring.length;j++) {
       const a=first+1+j,c=first+1+(j+1)%ring.length
       if (flip) L.i.push(first,c,a)

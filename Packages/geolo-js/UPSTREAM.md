@@ -3,7 +3,7 @@
 This package vendors the zero-dependency procedural geology core from [GeoloJS](https://github.com/maxliebscher/GeoloJS) under the MIT license and provides both a Three.js web export adapter (`web/index.mjs`) and a native C++20 port (`Native/`, `Editor/`) for Lucia Engine.
 
 - **Upstream repository:** `https://github.com/maxliebscher/GeoloJS`
-- **Pinned commit:** `721c06d0eb9170218f06ad63edb15b833b31c187`
+- **Pinned commit:** `ac594596854937c15bd9c7e39890cff769cb91df`
 - **License:** MIT (`Licenses/LICENSE.txt` and `upstream/LICENSE.txt`)
 
 ## Verbatim Synced Files
@@ -15,6 +15,18 @@ All 53 transitive core ES modules imported by upstream `src/index.js` are vendor
 - Gorges: `gorge.js`, `gorge-bed.js`, `gorge-debris.js`, `gorge-field.js`, `gorge-morph.js`, `gorge-query.js`, `gorge-wall.js`
 - Formations: `formations/index.js`, `formations/shell.js`, `formations/voronoi.js`, `formations/network.js`, `formations/beds.js`, `formations/bench.js`, `formations/basalt.js`, `formations/concretion.js`, `formations/hoodoo.js`, `formations/landforms.js`, `formations/arch.js`, `formations/pavement.js`, `formations/potholes.js`, `formations/roche-moutonnee.js`, `formations/talus.js`, `formations/tsingy.js`, `formations/tufa.js`
 - License: `upstream/LICENSE.txt` (from `LICENSE`)
+
+## Upstream Changelog (`721c06d0eb..ac59459685`, 8 commits)
+
+- Applied upstream fixes (`#17`, `c81ae83`) across vendored core modules:
+  - `contact.js`: `hull(points)` now copies `points` before sorting instead of mutating caller input.
+  - `formations/tsingy.js`: fixed shallow-corridor ellipse folding (`out.at(k-1)` and skipping folded back-arc points) and throws `RangeError` if no blades fit.
+  - `gorge-query.js`: eliminated per-triangle hit and direction array allocations in `raycast()`.
+  - `gorge.js`: populates `bed.rockPositions = bed.positions`.
+  - `index.js`: `compile()` and `Corridor` honor `section.lining.rock` and propagate exclusion to pieces resting on excluded supports.
+  - `felden-kernels.js`: comment wording cleanup.
+- Upstream also updated unvendored files (`client.js`, `landscaping-*.js`, `webgpu.js`, `*.d.ts`, `THIRD_PARTY.md`, and npm metadata `#21`).
+- Native parity: C++20 `GeoloFormationBuilder.cpp` builds tsingy blades directly as lofted rings (no ellipse-clipping path) and `GeoloStoneBuilder.cpp` does not mutate caller arrays, so no native C++20 changes were needed.
 
 ## Native C++20 Port Mapping
 

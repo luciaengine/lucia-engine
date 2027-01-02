@@ -119,7 +119,7 @@ export function hull(points) {
     out.pop()
     return out
   }
-  points.sort((p,q)=>p[0]-q[0]||p[1]-q[1])
+  points=points.slice().sort((p,q)=>p[0]-q[0]||p[1]-q[1])
   return half(points).concat(half(points.reverse()))
 }
 

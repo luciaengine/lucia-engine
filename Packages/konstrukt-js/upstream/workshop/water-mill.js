@@ -1,3 +1,4 @@
+import { box, clip, floats, frame, glaze, piece, place, rotor, strut, tones } from './mill-parts.js'
 import { roofPalettes } from '../roof/index.js'
 import { Assembly, beam, member, random, up, vec, xyz } from '../crossings/geometry.js'
 
@@ -5,7 +6,7 @@ import { Assembly, beam, member, random, up, vec, xyz } from '../crossings/geome
 // The path is the bank wall. The wheel plane follows the current, so the
 // axle crosses the river side between two rows of piles, under the floor.
 const oak = 0x674c36, framing = 0x5b4231, board = 0x86684b, plank = 0x7b6148, wet = 0x5d4a39
-const lime = 0xd9cdb4, stone = 0x958f80, iron = 0x3b3c3b, glass = 0x1b2325, shade = 0x4d3528
+const lime = 0xd9cdb4, stone = 0x958f80, iron = 0x3b3c3b, shade = 0x4d3528
 const wall = .18, sillHeight = .2, joistHeight = .18, boardHeight = .045, beamHeight = .24, pileSize = .26
 const floorDepth = boardHeight + joistHeight + beamHeight
 const wheelGap = .1, sideGap = .22, gudgeon = .055, skin = .02
@@ -125,65 +126,7 @@ function measure(s, waterAt) {
     roofY: t => eaveY + (t - inset) * tan + rafter, crownY: eaveY + (width / 2 - inset) * tan + rafter }
 }
 
-const tones = (seed, i, spread = .08) => 1 - spread + 2 * spread * random(seed ^ Math.imul(i + 1, 8191))
-const box = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 
-// Cut a convex outline where the signed distance turns negative.
-function clip(outline, distance) {
-  const out = []
-  for (const [i, p] of outline.entries()) {
-    const q = outline[(i + 1) % outline.length], a = distance(...p), b = distance(...q)
-    if (a >= 0) out.push(p)
-    if (a * b < 0) out.push([0, 1].map(k => p[k] + (q[k] - p[k]) * a / (a - b)))
-  }
-  return out.filter((p, i) => {
-    const q = out[(i + 1) % out.length]
-    return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-5
-  })
-}
-
-// A diagonal timber, cut to the clear field between its posts and rails.
-function strut([ax, ay], [bx, by], width, [x0, x1, y0, y1]) {
-  const l = Math.hypot(bx - ax, by - ay), dx = (bx - ax) / l, dy = (by - ay) / l, w = width / 2
-  const from = [ax - dx * width * 2, ay - dy * width * 2], to = [bx + dx * width * 2, by + dy * width * 2]
-  let shape = [[from[0] + dy * w, from[1] - dx * w], [to[0] + dy * w, to[1] - dx * w],
-    [to[0] - dy * w, to[1] + dx * w], [from[0] - dy * w, from[1] + dx * w]]
-  for (const f of [x => x - x0, x => x1 - x, (x, y) => y - y0, (x, y) => y1 - y]) shape = clip(shape, f)
-  return shape
-}
-
-const frame = (o, e, y, n) => ({ o, e, y, n })
-const place = (f, x, y, d) => f.o.clone().addScaledVector(f.e, x).addScaledVector(f.y, y).addScaledVector(f.n, d)
-
-// A flat piece with a convex, anticlockwise outline in the plane of its frame.
-// `grain` runs along x, y, the thickness n or an angle in that plane.
-function piece(model, role, material, color, f, outline, front, back, { grain = 'x', info = {}, tone = 1, loose = true } = {}) {
-  const depth = grain === 'n', angle = grain === 'y' ? Math.PI / 2 : typeof grain === 'number' ? grain : 0
-  const c = Math.cos(angle), s = Math.sin(angle), count = outline.length
-  // Loose timbers start anywhere in the grain. Render runs on across a seam.
-  const shift = loose ? random(model.plan.seed ^ model.plan.parts.length) * 2 : 0
-  const mid = outline.reduce((m, p) => [m[0] + p[0] / count, m[1] + p[1] / count], [0, 0])
-  return model.add(role, material, color, { from: xyz(place(f, ...mid, back)), to: xyz(place(f, ...mid, front)), ...info }, batch => {
-    const uv = (x, y) => depth ? [x, y] : [x * c + y * s + shift, y * c - x * s]
-    for (const [d, sign] of [[front, 1], [back, -1]]) {
-      const n = f.n.clone().multiplyScalar(sign)
-      const ids = outline.map(([x, y]) => batch.vertex(place(f, x, y, d), n, ...uv(x, y), tone))
-      for (let i = 2; i < count; i++) batch.indices.push(ids[0], ids[sign > 0 ? i - 1 : i], ids[sign > 0 ? i : i - 1])
-    }
-    for (let i = 0; i < count; i++) {
-      const p = outline[i], q = outline[(i + 1) % count], l = Math.hypot(q[0] - p[0], q[1] - p[1])
-      const n = f.e.clone().multiplyScalar((q[1] - p[1]) / l).addScaledVector(f.y, (p[0] - q[0]) / l)
-      const along = Math.abs((q[0] - p[0]) * c + (q[1] - p[1]) * s) > l * .5
-      const map = ([x, y], d, run) => {
-        if (depth) return [d + shift, run]
-        const [g, h] = uv(x, y)
-        return along ? [g, h + d] : [g + d, h]
-      }
-      batch.quad(...[[p, back, 0], [q, back, l], [q, front, l], [p, front, 0]]
-        .map(([r, d, run]) => batch.vertex(place(f, ...r, d), n, ...map(r, d, run), tone * .96)))
-    }
-  })
-}
 
 // Bevel only the stout uprights and beams. Their edges catch the light.
 function timber(model, role, color, a, b, width, height, across, info) {
@@ -284,19 +227,10 @@ function substructure(model, s, f) {
 
 function wheel(model, s, f) {
   const { at, u, v, wheelAt, inner, front, axleY } = f
-  const { wheelRadius: R, wheelWidth: W, paddles } = s, tc = (inner + front) / 2, half = W / 2
+  const { wheelRadius: R, wheelWidth: W, paddles } = s, tc = (inner + front) / 2
   const plane = frame(at(wheelAt, tc, axleY), u, up, v), ids = []
   const sense = s.waterSide === 'right' ? 1 : -1, turn = sense * s.wheelAngle * Math.PI / 180
-  const spin = (outline, angle) => {
-    const c = Math.cos(angle + turn), d = Math.sin(angle + turn)
-    return outline.map(([x, y]) => [x * c - y * d, x * d + y * c])
-  }
-  const disc = (r, sides) => Array.from({ length: sides }, (_, i) => {
-    const a = (i + .5) * 2 * Math.PI / sides
-    return [r / Math.cos(Math.PI / sides) * Math.cos(a), r / Math.cos(Math.PI / sides) * Math.sin(a)]
-  })
-  const part = (role, material, color, outline, angle, d0, d1, options) =>
-    ids.push(piece(model, role, material, color, plane, spin(outline, angle), d1, d0, options).id)
+  const { part, disc } = rotor(model, plane, turn, ids)
   // Radial outlines start on +X, so the grain only needs the same rotation.
   const reach = (front - inner) / 2 - pileSize / 2 - .04, shaft = .14
   part('wheel-shaft', 'wood', oak, disc(shaft, 12), 0, .06 - reach, reach - .06, { grain: 'n' })
@@ -306,23 +240,7 @@ function wheel(model, s, f) {
     part('wheel-gudgeon', 'metal', iron, disc(gudgeon, 12), 0,
       ...[side * reach, side * (reach + .04 + pileSize)].sort((a, b) => a - b))
   }
-  const depth = Math.min(.45, Math.max(.2, R * .3)), outer = R - depth, rim = outer - .11, step = 2 * Math.PI / paddles
-  const rings = W > 1.3 ? [-1, 0, 1] : [-1, 1], offset = half - Math.min(.14, W * .2)
-  for (const [ring, side] of rings.entries()) {
-    const d = side * offset, chord = Math.cos(step / 2)
-    for (let i = 0; i < 6; i++) part('wheel-arm', 'wood', plank, box(shaft, rim * chord, -.045, .045), i * Math.PI / 3,
-      d - .03, d + .03, { grain: i * Math.PI / 3 + turn, info: { ring } })
-    for (let i = 0; i < paddles; i++) {
-      const corner = (r, a) => [r * Math.cos(a), r * Math.sin(a)]
-      part('wheel-felloe', 'wood', oak, [corner(rim, -step / 2), corner(outer, -step / 2), corner(outer, step / 2), corner(rim, step / 2)],
-        i * step, d - .04, d + .04, { grain: i * step + turn + Math.PI / 2, tone: tones(s.seed, i + ring * 40), info: { ring } })
-      part('wheel-start', 'wood', oak, box(outer * chord, R - .05, -.035, .035), i * step,
-        d - .035, d + .035, { grain: i * step + turn, info: { ring, paddle: i } })
-    }
-  }
-  const tip = Math.sqrt(R * R - .07 ** 2)
-  for (let i = 0; i < paddles; i++) part('wheel-paddle', 'wood', wet, box(outer + .02, tip, .035, .07), i * step,
-    -half, half, { grain: 'n', tone: tones(s.seed, i + 90), info: { paddle: i } })
+  floats(part, s, shaft, turn)
 
   // Each gudgeon rolls between two cheeks on a block above the bearer.
   for (const [i, t] of [inner, front].entries()) {
@@ -432,31 +350,18 @@ function house(model, s, f) {
 
 function hangDoor(model, s, plane, x0, x1, floorY, top, joistTop, inset) {
   piece(model, 'door-threshold', 'wood', oak, plane, box(x0, x1, joistTop, floorY), 0, -wall)
+  const face = i => -.055 - (i % 2 ? .008 : 0) - inset
   for (let i = 0; i < 4; i++) {
     const x = k => x0 + (x1 - x0) * k / 4
-    piece(model, 'door-board', 'wood', board, plane, box(x(i), x(i + 1), floorY + .004, top), -.055 - (i % 2 ? .008 : 0) - inset, -.1 - inset,
+    piece(model, 'door-board', 'wood', board, plane, box(x(i), x(i + 1), floorY + .004, top), face(i), -.1 - inset,
       { grain: 'y', tone: tones(s.seed, i + 700, .1) })
   }
   for (const y of [floorY + .35, top - .4])
     piece(model, 'door-hinge', 'metal', iron, plane, box(x0 + .02, x0 + .78, y, y + .055), -.047 - inset, -.055 - inset)
-  piece(model, 'door-handle', 'metal', iron, plane, box(x1 - .19, x1 - .13, floorY + .95, floorY + 1.12), -.025 - inset, -.055 - inset)
+  piece(model, 'door-handle', 'metal', iron, plane, box(x1 - .19, x1 - .13, floorY + .95, floorY + 1.12), -.025 - inset, face(3))
 }
 
-function glaze(model, plane, [x0, x1, y0, y1], info, inset) {
-  const t = .065, a = x0 + t, b = x1 - t, low = y0 + t, high = y1 - t
-  const put = (role, outline, front, back, grain, material = 'wood', color = framing) =>
-    piece(model, role, material, color, plane, outline, front, back, { grain, info })
-  put('window-frame', box(x0, x1, y0, low), .035, -.12, 'x')
-  put('window-frame', box(x0, x1, high, y1), .02, -.12, 'x')
-  put('window-frame', box(x0, a, low, high), .012, -.12, 'y')
-  put('window-frame', box(b, x1, low, high), .012, -.12, 'y')
-  put('window-pane', box(a, b, low, high), -.07, -.08, 'x', 'metal', glass)
-  if (!model.full) return
-  const mx = (a + b) / 2, my = low + (high - low) * .58
-  put('window-bar', box(mx - .016, mx + .016, low, high), -.04, -.07, 'y')
-  put('window-bar', box(a, mx - .016, my - .014, my + .014), -.044, -.07, 'x')
-  put('window-bar', box(mx + .016, b, my - .014, my + .014), -.044, -.07, 'x')
-}
+
 
 function steps(model, s, f, door) {
   const { at, u, v, ground, floorY, stations } = f, x = door.station, tread = .3, start = -.062
@@ -528,7 +433,11 @@ function roof(model, s, f) {
       for (let k = 0; k < columns + 1; k += size) {
         const laid = []
         const lay = (from, to, n) => {
-          const outline = trim(box(Math.max(0, from), Math.min(B, to), y0, y1), .02)
+          // A whole number of eight-tile groups leaves no end cut on
+          // unshifted courses. Do not emit a zero-width box at the verge.
+          const a = Math.max(0, from), b = Math.min(B, to)
+          if (b - a < 1e-6) return
+          const outline = trim(box(a, b, y0, y1), .02)
           if (outline.length > 2) laid.push([outline, n])
         }
         if (model.full) for (let i = k; i < Math.min(columns + 1, k + size); i++) {
@@ -643,6 +552,10 @@ export function buildWaterMill(kind, points, options = {}, heightAt = () => 0, s
   const { plan } = model
   plan.surfaces.push({ id: 'mill-floor', role: 'floor', below: floorDepth,
     points: [[wall, wall], [length - wall, wall], [length - wall, width - wall], [wall, width - wall]].map(([x, t]) => xyz(f.at(x, t, f.floorY))) })
+  // The threshold leads from the floor through the wall to the first step.
+  const [left, right] = [door.station - door.width / 2, door.station + door.width / 2]
+  plan.surfaces.push({ id: 'mill-threshold', role: 'floor', below: floorDepth,
+    points: [[left, wall], [right, wall], [right, -.062], [left, -.062]].map(([x, t]) => xyz(f.at(x, t, f.floorY))) })
   plan.connectors.push({ id: 'door', position: door.threshold, direction: door.direction, width: door.width,
     clearHeight: door.height, role: 'mill-entrance' })
   plan.waterMill = { length, width, floorY: f.floorY, underY: f.underY, eaveY: f.eaveY, crownY: f.crownY, waterY: f.waterY,

@@ -63,6 +63,7 @@ export function winterGrid(nx=84,nz=60) {
       const flow=1.38*Math.exp(-(((u-thread)/.117)**2))+.28*u+.17*shelf
       const depth=.11+2.67*ramp(.018,.58,u+.08*Math.sin(v*9))*(.6+.64*shelf)
       cells.push(iceColumn(depth,flow))
+      past[4*i+3]=future[4*i+3]=cells[i].water
       profiles.push({shade:.75+.42*shelf,snow:.33+.7*shelf+.17*Math.sin(27*u+39*v)+.14*Math.sin(68*u-31*v)})
     }
   }

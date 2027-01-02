@@ -1,6 +1,6 @@
-import { Color, Matrix4, Euler } from 'three'
+import { Color, Matrix4, Euler, Ray, Vector3 } from 'three'
 import { signs } from '../geometry.js'
-import { Writer, TAU, mix, limit, rnd, path, curve } from '../skin.js'
+import { Writer, TAU, mix, limit, rnd, path, curve, sheetThickness } from '../skin.js'
 import { basket, coil } from './quay-plans.js'
 import { usage } from './quay-parts.js'
 
@@ -143,7 +143,7 @@ function hawser(b,belayed) {
   b.base='hemp'
   // The slack run seats on the quay after the descending strand loses tension.
   const line=lay(seed,lod,belayed).map(([x,y,z])=>[x,Math.max(cordRadius,y),z])
-  tube(b,'three.lay',0xa17f53,line,cordRadius,{twist:.105,n:b.detail(21,15,9),
+  tube(b,'three.lay',belayed?0xa17f53:[0x987548,0xb19261,0x8c704e][seed%3],line,cordRadius,{twist:.105,n:b.detail(21,15,9),
     light:(t,u,s,p)=>.92+.072*Math.sin(18*s)+.045*Math.cos(39*s)-.16*limit((.011-p.y)*73)})
   for(const e of [0,1]){
     const first=e?line.at(-1):line[0],next=e?line.at(-2):line[1]
@@ -174,7 +174,7 @@ const skins=[
   [0x78181a,0xc75125,.74],[0xab3421,0xdaaa4d,.76],[0xa7471e,0xb1a549,.49]]
 const getRadius=seed=>.0333+.00165*rnd(seed,26)
 const appleSeed=(seed,i)=>(seed+Math.imul(i+1,87911))|0
-function fruit(b,seed,tag='') {
+function fruit(b,seed,tag='',seat) {
   const {lod}=b
   b.base='fruit'
   const r=getRadius(seed),phase=rnd(seed,13)*TAU
@@ -183,17 +183,23 @@ function fruit(b,seed,tag='') {
   const profile=curve(section.map(([x,y])=>[x,y,0]),b.detail(tag?13:28,tag?10:18,tag?7:10))
   // Retain both pole dimples, even on the coarse silhouette.
   const scaleY=.988+.059*rnd(seed,29)
-  b.skin(tag+'peel',b.base,red,b.detail(tag?20:48,tag?14:28,tag?9:16),profile.length-1,(u,t,i,j)=>{
-    const [rad,y]=profile[j],angle=u*TAU
+  const sides=b.detail(tag?20:48,tag?14:28,tag?9:16)
+  const peel=profile.map(([rad,y])=>path(sides,u=>{
+    const angle=u*TAU
     const lobe=Math.sin(5*angle+phase+.3*y),s=Math.sin(angle),z=Math.cos(angle)
     const radius=r*rad*(1+(.007+.029*y*y)*lobe+.012*Math.sin(2*angle+phase))
     const yy=r*(scaleY*y+.037*rad*lobe*y**3)
+    return [s*radius,yy,z*radius]
+  }))
+  if (seat) seat(peel)
+  b.skin(tag+'peel',b.base,red,sides,profile.length-1,(u,t,i,j)=>{
+    const [rad,y]=profile[j],angle=u*TAU,[x,yy,z]=peel[j][i]
     const blush=.22*Math.cos(angle+phase)+.084*Math.sin(6*angle+2*y)+.055*Math.cos(23*angle-1.6*y)
     const streak=.043*Math.sin(39*angle+phase+2.6*y)+.063*Math.sin(13*angle-y*2.7)
     const tint=limit(depth+.24*y+.085+rad*(blush+streak))
     color.copy(c).lerp(a,limit(1.34*tint-.21))
     const pore=.957+.038*Math.cos(34*angle+phase+yy*188)*Math.min(1,rad*2)
-    return [s*radius,yy,z*radius,u,t,pore*(.53+.47*limit(rad*3.1)),0,color]
+    return [x,yy,z,u,t,pore*(.53+.47*limit(rad*3.1)),0,color]
   },{poles:true,seam:true})
   const sy=r*scaleY*.59,dx=(rnd(seed,7)-.5)*.009
   const stem=[[0,sy-.002,0],[.0005,sy+.004,.0002],[dx*.29,sy+.01,.001],[dx,sy+.017,.002]]
@@ -208,8 +214,11 @@ function fruit(b,seed,tag='') {
       const w=.0044*Math.sin(Math.PI*t)*v
       return [dx+.022*t,sy+.016+.003*Math.sin(t*4.6)-.0018*Math.abs(v),.002+.006*t+w,t,v*.2,.75+.2*t]
     }
-    for(const s of signs)b.skin(tag+'leaf.'+s,b.base,s===1?0x667126:0x84834a,4,9,(v,t)=>f(.01+.98*t,2*v-1),{reverse:s===-1,seam:false})
-    tube(b,tag+'midrib',0x999451,path(9,t=>f(t,0).slice(0,3)),.00025,{n:5})
+    // Even a basket with twenty leaves must fit the triangle budget.
+    // One crease and two edges are enough for the smaller packed leaves.
+    for(const s of signs)b.skin(tag+'leaf.'+s,b.base,s===1?0x667126:0x84834a,tag?2:4,tag?6:9,
+      (v,t)=>f(.01+.98*t,2*v-1),{reverse:s===-1,normalOffset:sheetThickness/2})
+    tube(b,tag+'midrib',0x999451,path(tag?3:9,t=>f(t,0).slice(0,3)),.00025,{n:tag?3:5})
   }
 }
 
@@ -220,8 +229,9 @@ const wall=(theta,t,r=0)=>{
   return [(.142+.037*flare+r+swell)*Math.sin(theta),.006+.155*t+.0013*t*Math.cos(theta*3),
     (.105+.032*flare+r+swell)*Math.cos(theta)]
 }
+const weavePitch=.011
 function wicker(b) {
-  const {seed,lod}=b,step=.011
+  const {seed,lod}=b,step=weavePitch
   b.base='willow'
   // Splints interlace through the entire floor and enter a heavier foot wale.
   for(const zRun of [false,true]){
@@ -293,22 +303,68 @@ const sites=[
   [0,-1],[-2,1],[2,1],[0,1],[-2,-1],[2,-1],
   [-1,0],[1,0],[-1,-2],[1,2],[-3,0],[3,0],[-1,2],[1,-2],
   [0,1],[-2,-1],[2,-1],[0,-1],[-2,1],[2,1]]
-function packing(seed){
-  return sites.map(([a,c],i)=>{
-    const s=appleSeed(seed,i),r=getRadius(s),j=(t)=>.00075*(rnd(s,t)-.5)
-    const y=i<6?.01085+.905*r*(.988+.059*rnd(s,29)):i<14?.092:.1425
-    return [a*.036+j(8),y,c*.036+j(7)]
-  })
+// Two rounded flanks meet on a sloping plane. For a given slope the
+// separation is the highest point below minus the lowest point above.
+// Refine the slope towards the common tangent, using the actual lobes.
+function seatHeight(lower,upper,dx,dz) {
+  const gap=(a,c)=>{
+    let high=-Infinity,low=Infinity
+    for (const p of lower) high=Math.max(high,p.y+a*p.x+c*p.z)
+    for (const p of upper) low=Math.min(low,p.y+a*p.x+c*p.z)
+    return high-low
+  }
+  let a=dx/.05,c=dz/.05,y=gap(a,c)
+  for (let h=.25;h>.002;h*=.5) {
+    const x=a,z=c
+    for (let i=-1;i<=1;i++) for (let j=-1;j<=1;j++) if (i||j) {
+      const d=gap(x+i*h,z+j*h)
+      if (d<y) {a=x+i*h;c=z+j*h;y=d}
+    }
+  }
+  return y
+}
+
+// The interlaced splints have one high point at every crossing. A lobe
+// often lies between two of them. Rest on the first actual crossing under
+// a lower face, allowing a tenth of a millimetre for compression.
+function onMat(points,stride,height) {
+  const ray=new Ray(new Vector3(),new Vector3(0,1,0)),hit=new Vector3()
+  let low=Infinity
+  function face(a,b,c) {
+    if (Math.min(a.y,b.y,c.y)>=low) return
+    const x0=Math.ceil(Math.min(a.x,b.x,c.x)/weavePitch)
+    const z0=Math.ceil(Math.min(a.z,b.z,c.z)/weavePitch)
+    for (let x=x0;x*weavePitch<=Math.max(a.x,b.x,c.x);x++)
+      for (let z=z0;z*weavePitch<=Math.max(a.z,b.z,c.z);z++) {
+        ray.origin.set(x*weavePitch,-.05,z*weavePitch)
+        if (ray.intersectTriangle(a,b,c,false,hit)) low=Math.min(low,hit.y)
+      }
+  }
+  for (let i=stride+1;i<points.length;i++) if (i%stride) {
+    face(points[i-stride-1],points[i-stride],points[i-1])
+    face(points[i-stride],points[i],points[i-1])
+  }
+  return height-.00015-low
 }
 
 function filled(w,b) {
-  const {seed}=w,cuts=[]
+  const {seed}=w,cuts=[],placed=[]
   w.rig='apples'
-  packing(seed).forEach((at,i)=>{
-    const s=appleSeed(seed,i)
-    w.frame=new Matrix4().makeRotationFromEuler(new Euler((rnd(s,8)-.5)*.11,rnd(s,71)*TAU,(rnd(s,67)-.5)*.11)).setPosition(...at)
+  sites.forEach(([a,c],i)=>{
+    const s=appleSeed(seed,i),j=t=>.00075*(rnd(s,t)-.5),x=a*.036+j(8),z=c*.036+j(7)
+    w.frame=new Matrix4().makeRotationFromEuler(new Euler((rnd(s,8)-.5)*.11,rnd(s,71)*TAU,(rnd(s,67)-.5)*.11)).setPosition(x,0,z)
     w.fruitSeed=s
-    fruit(w,s,'apple.'+i+'.')
+    fruit(w,s,'apple.'+i+'.',peel=>{
+      const points=peel.flatMap(row=>row.map(p=>new Vector3(...p).applyMatrix4(w.frame)))
+      let y=i<6?onMat(points,peel[0].length,b.plan.measures.floor):0
+      for (const p of placed) {
+        const dx=x-p.x,dz=z-p.z
+        if (i>=6 && dx*dx+dz*dz<.070**2) y=Math.max(y,seatHeight(p.points,points,dx,dz)-.00004)
+      }
+      w.frame.setPosition(x,y,z)
+      for (const p of points) p.y+=y
+      placed.push({x,z,points})
+    })
     cuts.push(b.batches.get('apples/paint').i.length)
   })
   w.frame=null

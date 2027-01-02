@@ -12,6 +12,7 @@ import * as c_mailroom from '../collections/mailroom.js'
 import * as c_newsstand from '../collections/newsstand.js'
 import * as c_packing from '../collections/packing.js'
 import * as c_pastime from '../collections/pastime.js'
+import * as c_period from '../collections/period.js'
 import * as c_pottery from '../collections/pottery.js'
 import * as c_preserve from '../collections/preserve.js'
 import * as c_service from '../collections/service.js'
@@ -30,6 +31,7 @@ export default {
   'newsstand':c_newsstand,
   'packing':c_packing,
   'pastime':c_pastime,
+  'period':c_period,
   'pottery':c_pottery,
   'preserve':c_preserve,
   'service':c_service,

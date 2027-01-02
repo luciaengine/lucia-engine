@@ -125,7 +125,7 @@ export function makeInsectGroup(parent, model, capacity, batchFar=false) {
       pose = legacy
     }
     if (!pose || pose.visible === false) return null
-    if (view && !view.visible(pose.position, model.radius + (pose.contact?.length() ?? 0))) {
+    if (view && !view.visible(pose.position, model.radius * (pose.scale ?? 1) * Math.max(1, pose.aspect ?? 1) + (pose.contact?.length() ?? 0))) {
       stats.culled++
       return null
     }

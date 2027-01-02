@@ -7,8 +7,8 @@ const { clamp, radToDeg } = MathUtils;
 const option = (value, fallback, low, high) =>
   clamp(Number.isFinite(value) ? value : fallback, low, high);
 
-// From the Garden Designer stone spine. Adapt the block spacing to the
-// heading change, then cut both ends against a shared transverse section.
+// Adapt the block spacing to changes in heading, then cut both ends
+// against a shared transverse section.
 // In particular, a curve does not need a wedge-shaped filler at every joint.
 function buildEdging(plan, at, ground, options) {
   const { length, width, closed } = plan;

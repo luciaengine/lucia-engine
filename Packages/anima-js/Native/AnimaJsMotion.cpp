@@ -50,7 +50,9 @@ AnimalActivity ResolveEffectiveActivity(const SpeciesInfo& species, AnimalActivi
         return AnimalActivity::Flight;
     if (species.Kind == AnimalKind::Fish)
         return AnimalActivity::Swim;
-    if (species.Motion == AnimalMotion::Dive || species.Motion == AnimalMotion::Paddle)
+    if (species.Motion == AnimalMotion::Dive || species.Motion == AnimalMotion::Paddle ||
+        species.Motion == AnimalMotion::Swim || species.Motion == AnimalMotion::Undulate ||
+        species.Motion == AnimalMotion::Pulse)
         return AnimalActivity::Swim;
     if (species.Motion == AnimalMotion::Flutter || species.Motion == AnimalMotion::Patrol ||
         species.Motion == AnimalMotion::Reed || species.Motion == AnimalMotion::Hover ||
@@ -150,14 +152,17 @@ AnimalPoseState EvaluateAnimaPose(const AnimalSettings& rawSettings) noexcept
         pose.BodyPitch += 0.09f * std::sin(p * 3.1f);
         pose.BodyBank = 0.10f * std::sin(p * 1.4f);
     }
-    else if (sp.Kind == AnimalKind::Fish || sp.Motion == AnimalMotion::Dive)
+    else if (sp.Kind == AnimalKind::Fish || sp.Motion == AnimalMotion::Dive ||
+             sp.Motion == AnimalMotion::Swim || sp.Motion == AnimalMotion::Undulate ||
+             sp.Motion == AnimalMotion::Pulse)
     {
-        const float hz = std::max(0.5f, arch.DefaultBeatHz) * settings.WingbeatScale;
+        const float hz = std::max(0.4f, arch.DefaultBeatHz) * settings.WingbeatScale;
         pose.SwimWave = p * hz * kTau;
-        pose.SpineBend = 0.28f * std::sin(pose.SwimWave) * settings.StrideAmplitude;
-        pose.TailYaw = 0.48f * std::sin(pose.SwimWave - 1.1f) * settings.TailSway;
+        pose.SpineBend = (sp.Motion == AnimalMotion::Pulse ? 0.0f : 0.28f) * std::sin(pose.SwimWave) * settings.StrideAmplitude;
+        pose.TailYaw = (sp.Motion == AnimalMotion::Pulse ? 0.12f : 0.48f) * std::sin(pose.SwimWave - 1.1f) * settings.TailSway;
+        pose.WingElevation = (sp.Motion == AnimalMotion::Undulate) ? (0.35f * std::sin(pose.SwimWave) * settings.WingSpread) : 0.0f;
         pose.WingSweep = 0.24f * std::sin(pose.SwimWave * 1.5f) * settings.WingSpread;
-        pose.BodyHeave = arch.BodyHeight * 0.06f * std::sin(p * 2.1f);
+        pose.BodyHeave = arch.BodyHeight * (sp.Motion == AnimalMotion::Pulse ? 0.22f : 0.06f) * std::sin(pose.SwimWave);
     }
     else if (sp.Motion == AnimalMotion::Slither || sp.Motion == AnimalMotion::Burrow || sp.Motion == AnimalMotion::Glide)
     {

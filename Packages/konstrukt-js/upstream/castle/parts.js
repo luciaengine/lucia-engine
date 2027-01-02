@@ -113,7 +113,7 @@ export function rubbleHeap(s, { c, r = 5, h = 2, ground, seed = 1, blocks = 40, 
   if (!c || typeof ground !== 'function') throw new TypeError('Give a centre c and ground function for the rubble heap.')
   counts({ blocks }, 0, 10000)
   counts({ seed }, 0, Number.MAX_SAFE_INTEGER)
-  const keep = s.cut; s.cut = null; let a = seed; const rnd = () => (a = (a * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 5; i++) rnd()
+  const keep = s.cut; s.cut = null; let a = seed % 2147483647 ? seed : 48271; const rnd = () => (a = (a * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 5; i++) rnd()
   const N = 26, R = 7, w = Array.from({ length: N }, () => 1 + rnd() * .16), P = (i, j) => { const t = i / N * 6.2832, k = j / R, q = r * k * (blocks ? w[i % N] : 1 + .08 * Math.sin(t * 3)), x = c[0] + Math.cos(t) * q, z = c[1] + Math.sin(t) * q; return [x, ground(x, z) - .25 * k + h * (blocks ? (1 - k) ** 1.25 * (1 + .16 * Math.sin(i * .9 + j * 1.9) + .06 * Math.sin(i * 2.7 - j * 2.3)) : Math.min(1, 1.7 * (1 - k))) + .05, z] }
   for (let j = 0; j < R; j++) for (let i = 0; i < N; i++) { const q = [P(i, j), P(i, j + 1), P(i + 1, j + 1), P(i + 1, j)]; s.quad(mat, q, q.map(p => [p[0], p[2]]), [[1, 9], [1, 9], [1, 9], [1, 9]], [[0, 1, 0]]) }
   for (let b = 0; b < blocks; b++) {
@@ -147,11 +147,13 @@ export function drumCluster(s, { drums, base, ground, foot, parapet = PARAPET, w
     const walk = d.top - parapet.breast - parapet.merlon
     for (const [i0, i1] of arcs) {
       const a0 = i0 / N * 2 * Math.PI, a1 = i1 / N * 2 * Math.PI
-      const f = foot + 1, map = roundMap(d.c, d.r, a0, a1, { batter: v => v < f + batterHeight ? batter * ((f + batterHeight - v) / batterHeight) ** 1.4 : 0 })
+      const f = foot + 1, map = roundMap(d.c, d.r, a0, a1, { batter: batterHeight > 0 ? v => v < f + batterHeight ? batter * ((f + batterHeight - v) / batterHeight) ** 1.4 : 0 : null })
       if (map.length < .3) continue
       const g = ground ? u => ground(map(u, f, -.3)[0], map(u, f, -.3)[2]) : foot
       if (s.cut) { const k = Math.max(6, Math.ceil(map.length / 1.2)); brokenCrown(s, Array.from({ length: k + 1 }, (_, i) => { const p = map(map.length * i / k, 90); return [p[0], p[2]] }), { t: 3, cut: s.cut, closed: false, bottom: s.inside ?? foot, top: walk }) }
+      // The end of a low batter lies between the fixed rows; they must stay ascending.
       const rows = [base, foot - 1, f, f + 1.2, f + 2.5, f + 3.8, f + batterHeight, walk + .1]
+      if (batterHeight < 3.8) rows.splice(2, 5, ...[...new Set(rows.slice(2, 7))].sort((a, b) => a - b))
       const openings = (d.openings ?? []).map(o => ({ ...o, u: ((o.a - a0 + 4 * Math.PI) % (2 * Math.PI)) * d.r }))
       for (let i = 0; i + 1 < rows.length; i++) s.panel(wall, map, 0, map.length, rows[i], rows[i + 1], { openings: openings.filter(o => o.v > rows[i] && o.v + o.h < rows[i + 1]), foot: g, top: d.top, trim })
       for (const v of d.strings ?? []) s.string(trim, map, 0, map.length, v, { foot, top: d.top })
@@ -204,7 +206,7 @@ export function curtainWall(s, { line, t, top, base, ground = null, inner = null
       s.panel(wall, back, 0, l, (inner ?? base) - Math.max(0, -rise) - 1, w2 + .08, { foot: gi, top: tops[i + 1], openings: openings['r' + i] ?? [], trim })
       s.extrude(trim, back, 0, l, [[-.08, w2 - .1], [-.08, w2 + .1], [.35, w2 + .1], [.35, w2 - .1]], { top: tops[i + 1] })
     }
-    if (s.cut) brokenCrown(s, [A, B], { t, cut: s.cut, closed: false, bottom: 0, top: Math.min(walk, walk + rise), innerFace: false })
+    if (s.cut) brokenCrown(s, [A, B], { t, cut: s.cut, closed: false, bottom: base, top: Math.min(walk, walk + rise), innerFace: false })
     const w0 = tops[i] - pt, w1 = tops[i + 1] - pt, q = [[A[0], w0 + .06, A[1]], [B[0], w1 + .06, B[1]], [C[0], w1 + .06, C[1]], [D[0], w0 + .06, D[1]]]
     s.quad('paving', q, [[0, 0], [L, 0], [L, t], [0, t]], [[9, 9], [9, 9], [9, 9], [9, 9]], [[0, 1, 0]])
     walks.push({ poly: [A, B, C, D], y: [w0, w1, w1, w0] })
@@ -230,7 +232,7 @@ export function boundaryWall(s, { line, t = .8, height = 3, ground, wall = 'rubb
       if (crenels) s.battlement(wall, map, 0, l, g0 + height, { trim, outer: -t / 2, t: Math.min(.5, t * .5), breast: .5, merlon: .8, pitch: l / Math.round(l / 1.9), gap: .7, phase: 'gap' })
       s.extrude(trim, map, a0, a1, [[-t / 2 - .07, g0 + height], [-t / 2 - .07, g0 + height + .08], [0, g0 + height + .28], [t / 2 + .07, g0 + height + .08], [t / 2 + .07, g0 + height]], o)
     }
-    const edge = s.cut; if (edge) brokenCrown(s, offset([A, B], t / 2, false), { t, cut: (x, z) => Math.min(edge(x, z), ground(x, z) + height), closed: false, bottom: 0, innerFace: false })
+    const edge = s.cut; if (edge) brokenCrown(s, offset([A, B], t / 2, false), { t, cut: (x, z) => Math.min(edge(x, z), ground(x, z) + height), closed: false, bottom: Math.min(ground(...A), ground(...B)) - 2.5, innerFace: false })
     run += L
   }
 }

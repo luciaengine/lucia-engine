@@ -7,7 +7,7 @@
 import { createDeformation } from '../upstream/reactive/field.js';
 import { soils } from '../upstream/reactive/terrain.js';
 import { createGrounds } from '../upstream/height.js';
-import { QUALITY } from '../upstream/quality.js';
+import { QUALITY, qualitySettings, triangleLimit } from '../upstream/quality.js';
 import { corridor, ellipse, polygon, union } from '../upstream/shapes.js';
 import { transition } from '../upstream/transition.js';
 
@@ -18,8 +18,10 @@ export {
   ellipse,
   polygon,
   QUALITY,
+  qualitySettings,
   soils,
   transition,
+  triangleLimit,
   union,
 };
 

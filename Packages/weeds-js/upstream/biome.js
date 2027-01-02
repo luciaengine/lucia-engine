@@ -44,7 +44,7 @@ function createPlannedBiome(options){
   const group=new Group(),layers=new Map()
   group.name=biome==='coralGarden'?'Coral garden':biome==='reef'?'Reef garden':water?'Lagoon meadow':'Bed · '+biome
   const common={contacts:options.contacts,leafSeparation:options.leafSeparation,macroAt:options.macroAt,seed,maturity,heightAt,surfaceAt,windExposureAt,windDirection,
-    quality,distance,receiveShadow,castShadow,growth,fruit,season,wetness,drought,underground}
+    quality,distance,receiveShadow,castShadow,translucency:options.translucency,growth,fruit,season,wetness,drought,underground}
   const sizes={}
   function dispose(){
     group.removeFromParent()
@@ -140,7 +140,9 @@ export function createBiome(options={}){
   const p=seed*.127
   const gradient=biome==='floodplain'
   const common={contacts:options.contacts,heightAt,surfaceAt:options.surfaceAt,season:options.season,fruit:options.fruit,windExposureAt,windDirection,receiveShadow,extent,quality,distance,
-    wetness,drought,growth,maturity}
+    wetness,drought,growth,maturity,translucency:options.translucency,
+    // In borders only the upper layers cast, which get the option on their own.
+    castShadow:!border&&options.castShadow}
   // The placement callbacks for one accepted root run in sequence.
   // Cache just that site. No per-frame CPU sampling or world-sized maps.
   let lastX,lastZ
@@ -304,7 +306,8 @@ export function createBiome(options={}){
       const grain=texture(groundMap,centroid(xz.mul(.283))).r
       return ground.mul(grain.mul(.91).add(.53))
     },
-    sample:(x,z)=>({...at(x,z)}),
+    // Ask the masks again: a host may have changed them since the last call.
+    sample(x,z){lastX=undefined;return {...at(x,z)}},
     update(camera,time,wind,contact,debug){
       for(const l of layers)l.field.update(camera,time,wind,contact,debug)
     },

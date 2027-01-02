@@ -34,7 +34,10 @@ function glass() {
 }
 
 function turf(track = false) {
+  // The shader replaces this colour; it shows where renderers ignore onBeforeCompile.
   const mat = new MeshStandardMaterial({ roughness: 1 })
+  if (track) mat.color.setRGB(.24, .17, .1)
+  else mat.color.setRGB(.11, .13, .042)
   mat.customProgramCacheKey = () => track ? 'fort-track' : 'fort-turf'
   mat.onBeforeCompile = shader => {
     if (track) shader.vertexShader = 'varying float verge;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nverge=uv.y;')
@@ -84,6 +87,7 @@ function turf(track = false) {
 // Non-reflecting fallback for scenes without a planar reflection pass.
 function ditchWater() {
   const mat = new MeshStandardMaterial({ roughness: .35 })
+  mat.color.setRGB(.06, .12, .14) // replaced by the WebGL shader
   mat.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `
       #include <common>

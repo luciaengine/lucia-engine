@@ -368,7 +368,7 @@ export const channelShader=`
   // its plate instead of taking screen derivatives of broken seams.
   vec3 tilt=vec3(1.184*ridge.y+.748*grit.y*sharp,.0,1.046*ridge.w+.695*grit.w*sharp);
   vec3 n=normalize(normal-gradient*mix(.527+.203*sharp,.174+.21*sharp,wet)+tilt*wet*bands);
-  vec3 eye=normalize(fyEye.xyz-p);
+  vec3 eye=normalize(fyEye.xyz-p*fyEye.w);
   vec3 sun=normalize(vec3(-.69,.314,-.548));
   float diffuse=max(.0,dot(n,sun));
   float glint=pow(max(.0,dot(n,normalize(sun+eye))),16.0)*.694;
@@ -387,7 +387,7 @@ export const channelShader=`
   vec3 sheen=vec3(.082,.097,.113)*reflectSky*wet*(.183+.817*openSkin+.52*foil);
   vec3 color=rock*(1.0-energy*.757)+emit+sheen;
   float haze=smoothstep(9.0,36.0,distance(fyEye.xyz,p)/scale);
-  color=mix(color,vec3(.069,.049,.062),haze*.914);
+  color=mix(color,vec3(.069,.049,.062),haze*.914*fyEye.w);
   if(debug==1.0){color=vec3(wet,breach,crack);}
   if(debug==2.0){color=vec3(energy,heat*energy*energy,crust);}
   if(debug==3.0){color=vec3(.5+curl.r,.5+folds.g,.5+ridge.b);}

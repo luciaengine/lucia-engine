@@ -215,7 +215,7 @@ export function weathered(baked, { color = 0xffffff, stain = .5, moss = .5, patc
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor*=texture2D(normalMap,vNormalMapUv).a;')
       
   }
-  m.customProgramCacheKey = () => 'weathered'
+  m.customProgramCacheKey = () => 'konstruktjs-castle-weathered'
   return m
 }
 export { NOISE, noise, fbm }

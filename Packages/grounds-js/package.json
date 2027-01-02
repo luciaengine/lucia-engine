@@ -9,7 +9,7 @@
     "name": "GroundsJS",
     "url": "https://github.com/maxliebscher/GroundsJS.git",
     "ref": "HEAD",
-    "commit": "eee4dfd0efb38089d8eda4dfe4fd87df71a79129",
+    "commit": "e15331abab63df9a1766f6d3fc99f84ce6c9c867",
     "track": "ref"
   },
   "description": "Procedural ground surfaces (58 catalog presets) and reactive heightfield deformation for snow, mud, dry sand, and wet sand with footprints, wheel ruts, slope relaxation, seepage films, and weathering refill. Includes Apache-2.0 code adapted from GroundsJS; not affiliated with its upstream authors.",

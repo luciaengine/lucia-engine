@@ -10,7 +10,7 @@ export function footfall(ground,path,phase,holdSurface=false) {
   const a=new Vector2(),b=new Vector2(),uv=new Vector2()
   const heading=new Vector3(),tmp=new Vector3(),frame=makeFrame()
   const forward=new Vector3(),up=new Vector3(),side=new Vector3(),tip=new Vector3()
-  let now,period,yaw,rate,radius,pose,override,index
+  let now,period,yaw,rate,radius,pose,override,index,held=phase
   function route(t,out) {
     if(path){
       const p=path(t,out)
@@ -23,6 +23,7 @@ export function footfall(ground,path,phase,holdSurface=false) {
     if(override!=null)return override
     if(!path)return phase+t*rate
     route(t-.002,before);route(t+.002,after)
+    if(after.distanceToSquared(before)<=1e-14)return held
     return atan2(after.y-before.y,after.x-before.x)
   }
   function start(body,input,seconds,cycle,distance,turnRadius){
@@ -34,7 +35,7 @@ export function footfall(ground,path,phase,holdSurface=false) {
     radius=distance?turnRadius:0
     override=input.heading
     route(now,centre)
-    yaw=direction(now)
+    yaw=held=direction(now)
     ground.sample(centre.x,centre.y,now,frame)
     pose.position.copy(frame.position)
     pose.heading=yaw

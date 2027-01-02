@@ -312,9 +312,10 @@ Lucia Engine vendors the core precipitation, leaf/edge runoff, and surface-film 
 shading (`awRainSkin` / `awBeadLight`), surface runoff and side-drip simulator
 (`SurfaceRunoffSimulator`), optical depth-of-field rain streak/drip defocus, and ground
 splash rings/jets from
-[maxliebscher/AllWeatherJS](https://github.com/maxliebscher/AllWeatherJS/tree/4876307de96e7be156c8932195aa4bba9bb71f4f).
+[maxliebscher/AllWeatherJS](https://github.com/maxliebscher/AllWeatherJS/tree/83d7c1a54e65e59843e9aa8ad3bfc93830d09960).
 Copyright (c) 2026 Max Liebscher and AllWeatherJS contributors.
-See the [MIT license and copyright notice](Licenses/AllWeatherJS.txt) and
+See the [MIT license and copyright notice](Licenses/AllWeatherJS.txt),
+[`Packages/allweather/Licenses/NOTICE.txt`](Packages/allweather/Licenses/NOTICE.txt), and
 [upstream sync instructions](Packages/allweather/UPSTREAM.md).
 
 ## ProcThreeTree (TreeGen Studio)
@@ -386,8 +387,8 @@ the upstream license is staged at `Compositor.app/Contents/Resources/Upstream-LI
 
 ## AMD FidelityFX (Depth of Field, Lens, and Denoiser)
 
-- **Depth of Field (`Packages/depth-of-field/`):** Compute implementation adapted from AMD FidelityFX Depth of Field under the MIT License. See [`Packages/depth-of-field/LICENSE.txt`](Packages/depth-of-field/LICENSE.txt).
-- **Lens / Film Grain (`Packages/film-simulation/`):** Derived from AMD FidelityFX SDK under the MIT License. See [`Packages/film-simulation/LICENSE.txt`](Packages/film-simulation/LICENSE.txt).
+- **Depth of Field (`Packages/depth-of-field/`):** Compute implementation adapted from AMD FidelityFX Depth of Field (`v1.1.4`) under the MIT License (held back from `v2.x`, which moved to a proprietary binary-only license and removed Lens/DoF). See [`Packages/depth-of-field/LICENSE.txt`](Packages/depth-of-field/LICENSE.txt).
+- **Lens / Film Grain (`Packages/film-simulation/`):** Derived from AMD FidelityFX SDK (`v1.1.4`) under the MIT License (held back from `v2.x`, which moved to a proprietary binary-only license and removed Lens/DoF). See [`Packages/film-simulation/LICENSE.txt`](Packages/film-simulation/LICENSE.txt).
 - **Denoiser (`ThirdParty/FidelityFX-Denoiser/`):** MIT License. See [`ThirdParty/FidelityFX-Denoiser/LICENSE.txt`](ThirdParty/FidelityFX-Denoiser/LICENSE.txt).
 
 ## Runevision Erosion Filter (`ThirdParty/RunevisionErosionFilter/`)
@@ -501,13 +502,14 @@ Lucia Engine vendors and ports the following MIT- and Apache-2.0-licensed packag
 metadata in `UPSTREAM.md`):
 
 - **WeedsJS (`Packages/weeds-js/`, `Tools/Web/StandaloneThree/moss/upstream/`, `Apps/Editor/Include/SceneView/Moss/NativeMossBaker.h`, `Apps/Editor/Source/SceneView/Moss/NativeMossField.cpp`, `Apps/Editor/Source/SceneView/Moss/NativeMossGlb.cpp`):**
-  [maxliebscher/WeedsJS](https://github.com/maxliebscher/WeedsJS/tree/67726edff2b001a8e9339b94774af5aaf0f39a2b) (commit `67726edff2b001a8e9339b94774af5aaf0f39a2b`; moss-brush subset from `61e89963`).
+  [maxliebscher/WeedsJS](https://github.com/maxliebscher/WeedsJS/tree/281e926e51fc6820b292cac3c4196df556bc02d0) (commit `281e926e51fc6820b292cac3c4196df556bc02d0`; moss-brush subset from `61e89963`).
   Copyright (c) 2026 maxliebscher. MIT License — see [`Packages/weeds-js/Licenses/LICENSE.txt`](Packages/weeds-js/Licenses/LICENSE.txt).
+  Includes beech scaffold layout adapted from ProcThreeTree (Copyright (c) 2026 SamG-Coder and contributors, MIT License) — see [`Packages/weeds-js/Licenses/NOTICE.txt`](Packages/weeds-js/Licenses/NOTICE.txt).
 - **GeoloJS (`Packages/geolo-js/`):**
-  [maxliebscher/GeoloJS](https://github.com/maxliebscher/GeoloJS/tree/721c06d0eb9170218f06ad63edb15b833b31c187) (commit `721c06d0eb9170218f06ad63edb15b833b31c187`).
+  [maxliebscher/GeoloJS](https://github.com/maxliebscher/GeoloJS/tree/ac594596854937c15bd9c7e39890cff769cb91df) (commit `ac594596854937c15bd9c7e39890cff769cb91df`).
   Copyright (c) 2026 Max Liebscher. MIT License — see [`Packages/geolo-js/Licenses/LICENSE.txt`](Packages/geolo-js/Licenses/LICENSE.txt).
 - **WateryJS (`Packages/watery-js/`):**
-  [maxliebscher/WateryJS](https://github.com/maxliebscher/WateryJS/tree/650551bb4cb1cf0032b1c7b107a3aa0a3a06396f) (commit `650551bb4cb1cf0032b1c7b107a3aa0a3a06396f`).
+  [maxliebscher/WateryJS](https://github.com/maxliebscher/WateryJS/tree/93e2b6f4452339f45f83230300f4d4af21786fb6) (commit `93e2b6f4452339f45f83230300f4d4af21786fb6`).
   Copyright (c) 2026 Max Liebscher and WateryJS contributors. MIT License — see [`Packages/watery-js/Licenses/LICENSE.txt`](Packages/watery-js/Licenses/LICENSE.txt).
 - **Shadeland (`Packages/shadeland/`)**
   [xikhar/shadeland](https://github.com/xikhar/shadeland/tree/45ccfc130b6f379af496dc5bc85c6c103111ce75).
@@ -520,20 +522,20 @@ metadata in `UPSTREAM.md`):
   Exact revisions are recorded in [the package notes](Packages/shadeland/UPSTREAM.md).
 
 - **GroundsJS (`Packages/grounds-js/`):**
-  [maxliebscher/GroundsJS](https://github.com/maxliebscher/GroundsJS/tree/eee4dfd0efb38089d8eda4dfe4fd87df71a79129) (commit `eee4dfd0efb38089d8eda4dfe4fd87df71a79129`).
+  [maxliebscher/GroundsJS](https://github.com/maxliebscher/GroundsJS/tree/e15331abab63df9a1766f6d3fc99f84ce6c9c867) (commit `e15331abab63df9a1766f6d3fc99f84ce6c9c867`).
   Copyright 2026 Max Liebscher. Apache License 2.0 — see [`Packages/grounds-js/Licenses/LICENSE.txt`](Packages/grounds-js/Licenses/LICENSE.txt) and [`Packages/grounds-js/Licenses/NOTICE.txt`](Packages/grounds-js/Licenses/NOTICE.txt).
 - **KonstruktJS (`Packages/konstrukt-js/`):**
-  [maxliebscher/KonstruktJS](https://github.com/maxliebscher/KonstruktJS/tree/05b9cf5c39d4513c89bf5618be7c2c1feae9a08b) (commit `05b9cf5c39d4513c89bf5618be7c2c1feae9a08b`).
+  [maxliebscher/KonstruktJS](https://github.com/maxliebscher/KonstruktJS/tree/a001d2e64f0cf53687af5adfb78845dc4a6143d3) (commit `a001d2e64f0cf53687af5adfb78845dc4a6143d3`).
   Copyright (c) 2026 maxliebscher. MIT License — see [`Packages/konstrukt-js/Licenses/LICENSE.txt`](Packages/konstrukt-js/Licenses/LICENSE.txt).
   Includes Split Rail Fence Lab code under MIT License — see [`Packages/konstrukt-js/Licenses/SPLIT-RAIL-LICENSE.txt`](Packages/konstrukt-js/Licenses/SPLIT-RAIL-LICENSE.txt).
 - **FireyJS (`Packages/firey-js/`):**
-  [maxliebscher/FireyJS](https://github.com/maxliebscher/FireyJS/tree/d3d525f7a61bf79b019858e063eab95c5f26e527) (commit `d3d525f7a61bf79b019858e063eab95c5f26e527`).
+  [maxliebscher/FireyJS](https://github.com/maxliebscher/FireyJS/tree/9b89c5858d35d91600dbf154db921ae96ae3f1b9) (commit `9b89c5858d35d91600dbf154db921ae96ae3f1b9`).
   Copyright (c) 2026 Max Liebscher and FireyJS contributors. MIT License — see [`Packages/firey-js/Licenses/LICENSE.txt`](Packages/firey-js/Licenses/LICENSE.txt).
 - **AlltagJS (`Packages/alltag-js/`):**
-  [maxliebscher/AlltagJS](https://github.com/maxliebscher/AlltagJS/tree/2cb879cbbdcdab5b212a001b0516d18e1a7cec39) (commit `2cb879cbbdcdab5b212a001b0516d18e1a7cec39`).
+  [maxliebscher/AlltagJS](https://github.com/maxliebscher/AlltagJS/tree/92448b953ebe5ad3103120bccc48724094f626c2) (commit `92448b953ebe5ad3103120bccc48724094f626c2`).
   Copyright (c) 2026 maxliebscher. MIT License — see [`Packages/alltag-js/Licenses/LICENSE.txt`](Packages/alltag-js/Licenses/LICENSE.txt).
 - **animaJS (`Packages/anima-js/`):**
-  [maxliebscher/animaJS](https://github.com/maxliebscher/animaJS/tree/197ab39a698a46cbd7163c89ca0271f3b1c533d0) (commit `197ab39a698a46cbd7163c89ca0271f3b1c533d0`).
+  [maxliebscher/animaJS](https://github.com/maxliebscher/animaJS/tree/82d0bf20c10919cd3d7af8f607e614a604e2c905) (commit `82d0bf20c10919cd3d7af8f607e614a604e2c905`).
   Copyright (c) 2026 maxliebscher. MIT License — see [`Packages/anima-js/Licenses/LICENSE.txt`](Packages/anima-js/Licenses/LICENSE.txt) and [`Packages/anima-js/Licenses/THIRD_PARTY.md`](Packages/anima-js/Licenses/THIRD_PARTY.md).
 - **optimize-three (`Packages/optimize-three/`):**
   [maxliebscher/optimize-three](https://github.com/maxliebscher/optimize-three/tree/58d87e7f330bd6be99c17ae641c2628914ceee8d) (commit `58d87e7f330bd6be99c17ae641c2628914ceee8d`).

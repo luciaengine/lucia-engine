@@ -29,13 +29,22 @@ function leaf(c, a, course, w, { lobes = 4, thick = 0.13, k = 0.1, taper = 0.32 
   }, polar(a, mid[0], mid[1]), reach, { k: w * k })
 }
 
+// The lays of the two whorls in units of neck radius and capital height.
+// The fragment cutter also follows these courses, including the longer corner leaf.
+export const leafCourses = [
+  [[1.0, 0], [1.05, 0.14], [1.1, 0.25], [1.22, 0.335], [1.42, 0.36], [1.47, 0.315]],
+  [[1.0, 0.1], [1.08, 0.3], [1.14, 0.46], [1.3, 0.575], [1.55, 0.6], [1.6, 0.545]],
+  [[1.0, 0.1], [1.08, 0.3], [1.16, 0.46], [1.34, 0.575], [1.6, 0.6], [1.66, 0.545]]
+]
+export const bellRadius = t => 0.98 + 0.3 * Math.max(0, t - 0.25) ** 1.6
+
 function corinthian({ r, h, width, step, error }) {
-  const c = new Clay({ fold: eighth }), Y = v => v * h, half = width / 2, g = half * 1.27, bell = y => r * (0.98 + 0.3 * Math.max(0, y / h - 0.25) ** 1.6)
+  const c = new Clay({ fold: eighth }), Y = v => v * h, half = width / 2, g = half * 1.27, bell = y => r * bellRadius(y / h)
   c.solid((x, y, z) => (Math.hypot(x, z) - bell(y)) * 0.92, [0, Y(0.45), 0], h, { k: 0 })
   const L = (a, course, w, o) => leaf(c, a * DEG, course.map(([p, y]) => [r * p, Y(y)]), r * w, o)
-  L(22.5, [[1.0, 0], [1.05, 0.14], [1.1, 0.25], [1.22, 0.335], [1.42, 0.36], [1.47, 0.315]], 0.42, { lobes: 4, thick: 0.13 })
-  L(0, [[1.0, 0.1], [1.08, 0.3], [1.14, 0.46], [1.3, 0.575], [1.55, 0.6], [1.6, 0.545]], 0.43, { lobes: 5, thick: 0.12 })
-  L(45, [[1.0, 0.1], [1.08, 0.3], [1.16, 0.46], [1.34, 0.575], [1.6, 0.6], [1.66, 0.545]], 0.43, { lobes: 5, thick: 0.12 })
+  L(22.5, leafCourses[0], 0.42, { lobes: 4, thick: 0.13 })
+  L(0, leafCourses[1], 0.43, { lobes: 5, thick: 0.12 })
+  L(45, leafCourses[2], 0.43, { lobes: 5, thick: 0.12 })
   const roll = (cx, cy, q, turns, from, n = 18) => Array.from({ length: n }, (_, i) => { const t = i / (n - 1), a = from - t * turns, d = q * (1 - 0.8 * t); return [cx + Math.cos(a) * d, cy + Math.sin(a) * d] })
   // corner volutes in the diagonal plane, smaller helices towards the middle of the face
   const q = r * 0.3, R = roll(g - q * 1.1, Y(0.79) - q * 0.2, q, 8.6, 2.3), stem = [[r * 1.12, Y(0.5)], [r * 1.3, Y(0.68)]]
@@ -86,8 +95,8 @@ export function capital(order, { radius = .2, height, width, detail = 'full' } =
 }
 
 /** Plan of an abacus with hollow sides and cut corners. */
-function abacus(a, hollow = .12, cut = .16) {
-  const n = 10, c = a * (1 - cut * .5), out = []
+export function abacus(a, hollow = .12, cut = .16, n = 10) {
+  const c = a * (1 - cut * .5), out = []
   for (let k = 0; k < 4; k++) for (let i = 0; i <= n; i++) { const t = i / n * 2 - 1, x = t * c, z = a - a * hollow * (1 - t * t), q = k * Math.PI / 2; out.push([x * Math.cos(q) + z * Math.sin(q), -x * Math.sin(q) + z * Math.cos(q)]) }
   return out
 }

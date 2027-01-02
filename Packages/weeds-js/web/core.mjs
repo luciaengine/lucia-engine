@@ -15,7 +15,7 @@ import {
   cultivationStyles,
   patternFor,
 } from '../upstream/cultivation.js';
-import { scatterFieldPoisson2D } from '../upstream/felden-scatter.js';
+import { scatterFieldPoisson2D } from '../upstream/poisson-scatter.js';
 
 export {
   cellSeed,

@@ -134,13 +134,15 @@ export function createTrackProfile(options={}){
     lastX=x;lastZ=z
     return lastField
   }
+  // Density comes first at a new root and samples did not come from planting: both ask the masks again.
+  const fresh=(x,z)=>{lastX=NaN;return at(x,z)}
   const grass={
-    densityAt:(x,z)=>at(x,z).grass,
+    densityAt:(x,z)=>fresh(x,z).grass,
     heightScaleAt:(x,z)=>at(x,z).height,
     pigmentAt:(x,z,base)=>clamp(finite(base,'base pigment')+at(x,z).pigment)
   }
   const weeds={
-    densityAt:(x,z)=>at(x,z).weeds,
+    densityAt:(x,z)=>fresh(x,z).weeds,
     heightScaleAt:(x,z)=>at(x,z).weedHeight
   }
 
@@ -208,7 +210,7 @@ export function createTrackProfile(options={}){
 
   return {
     seed,rowSpacing,gauge,width,wear,moisture,alleys,wanderAmplitude,
-    sample(x,z){return {...at(x,z)}},
+    sample(x,z){return {...fresh(x,z)}},
     grass,weeds,groundColorNode
   }
 }

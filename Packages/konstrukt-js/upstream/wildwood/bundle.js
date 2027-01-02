@@ -42,6 +42,10 @@ export function fascine(model, track, settings) {
     const prefix = 'bundle-' + layer
     const bundle = { id: prefix, diameter, sticks: [], ties: [] }
     for (let ring = 0; ring <= rings; ring++) {
+      // The visible outer stems, flared tips and pin seats stay in place.
+      // Replace the buried rings with a single closed core at distance.
+      if (model.low && ring > 0 && ring < rings) continue
+      const core = model.low && ring === 0
       const slots = Math.max(1, 6 * ring)
       for (let j = 0; j < slots; j++) {
         const rng = random(seed + layer * 139 + ring * 31 + j)
@@ -63,8 +67,8 @@ export function fascine(model, track, settings) {
           return new Vector3(f.x + f.nx * normal + f.tx * edge, y, f.z + f.nz * normal + f.tz * edge)
         })
         const id = prefix + '-rod-' + ring + '-' + j
-        model.rod(id, 'bundle-rod', line, t => r * (closed ? 1 : mix(1, .91, t)),
-          { color: hue, closed, sides: 5, roughness: .035, data: { bundle: prefix, ring } })
+        model.rod(id, 'bundle-rod', line, t => core ? radius - 2 * twig : r * (closed ? 1 : mix(1, .91, t)),
+          { color: hue, closed, sides: core ? 16 : 5, roughness: core ? 0 : .035, data: { bundle: prefix, ring } })
         bundle.sticks.push(id)
       }
     }

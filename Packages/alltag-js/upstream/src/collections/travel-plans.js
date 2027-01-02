@@ -13,10 +13,10 @@ export const specs = {
     measures:{rear:.52,front:.38,axles:[-.78,.86],track:.66,seat:.80,box:1.10,floor:.46,
       body:[-1.12,.37],door:[-.42,.16],width:.51,belt:1.16,roof:1.92,shaft:3.24,step:[.70,.36,.06]}},
   // Standing on its long edge, handle up.
-  suitcase: {family:'street',size:[.648,.46,.214],measures:{body:[.64,.41,.19],handle:.45}},
+  suitcase: {family:'street',size:[.648,.46,.214],measures:{body:[.64,.41,.19],cane:0,handle:.45}},
   hatBox: {family:'street',size:[.372,.316,.361],measures:{radius:.172,lid:.20,handle:.30}},
   gladstoneBag: {family:'street',size:[.453,.376,.238],measures:{frame:.27,handle:.355}},
-  // Chocolate or matches from six drawers. pull opens the lowest one.
+  // Chocolate or matches from four drawers. pull opens the lowest one.
   coinAutomat: {family:'street',size:[.52,1.82,.384],state:{pull:0},
     measures:{slot:[.115,1.335,.172],drawer:[0,.80,.17],pitch:.085,travel:.075}},
   // Public weighing machine. The hand runs once round the dial up to 120 kg.
@@ -86,7 +86,7 @@ const poses = {
   coinAutomat(m,state,{rigs,anchor,four,box,access,result}) {
     four(.20,.13)
     rigs.drawer=hinge(Y,0,O,[m.drawer[0],m.drawer[1],m.drawer[2]+state.pull*m.travel])
-    anchor('slot','mount',m.slot,'fixed',Z,Y)
+    anchor('slot','mount',[m.slot[0]+.029,m.slot[1]+.03,m.slot[2]],'fixed',Z,Y)
     anchor('pull','hand',[0,0,.03],'drawer',Z,Y)
     box('foot',[0,.06,0],[.48,.12,.34])
     box('stem',[0,.40,0],[.20,.56,.20])
@@ -128,4 +128,11 @@ export function pose(plan,state,api) {
   if (!describe) throw new RangeError('Unknown travel object '+plan.kind)
   describe(plan.measures,state,api)
   return api.result
+}
+
+export const adjust={suitcase:{cane:[0,1]}}
+export function fit(plan) {
+  if (plan.kind!=='suitcase') return
+  const m=plan.measures
+  if (!Number.isInteger(m.cane)) throw new RangeError('Expected a whole number for cane')
 }

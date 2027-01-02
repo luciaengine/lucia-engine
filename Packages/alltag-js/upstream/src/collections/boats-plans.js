@@ -11,7 +11,8 @@ export const specs = {
   oarPair: {family:'street',size:[3.62,.136,.52],measures:{length:3.6,blade:[.72,.15]}},
 }
 const poses = {
-  riverBoat(m,s,{anchor,contact,surface,box,access}) {
+  riverBoat(m,s,{anchor,contact,surface,box,access,result}) {
+    result.draught=m.draught
     for (const x of signs) for (const z of signs) contact('chine.'+x+'.'+z,[x*1.6,0,z*.55],'fixed',.06)
     for (const x of [-1.9,.2,1.8]) anchor('thwart.'+x,'seat',[x,m.thwart,0],'fixed',X,Y)
     for (const z of signs) anchor('tholepin.'+z,'joint',[-.18,m.side+.06,z*.90],'fixed',Y,X)

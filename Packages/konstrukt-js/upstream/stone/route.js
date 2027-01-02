@@ -1,6 +1,6 @@
-// Adapted from the Garden Designer route-window classifier. A single
-// endpoint grade would flatten an entire hill whose two approaches start
-// at the same elevation. Keep the uphill and downhill runs distinct.
+// Classify short sections to keep uphill and downhill runs distinct.
+// A single grade between endpoints at the same elevation would flatten
+// the hill between them.
 const PLATFORM_ENTER = 0.03;
 const PLATFORM_EXIT = 0.05;
 const STAIRS_ENTER = 1 / 6;

@@ -1,4 +1,5 @@
 import { X, Y, Z, O, add, mul, unit, hinge, compose, identity } from '../math.js'
+import { bucketMeasures, bucketPose } from '../cooperage-plans.js'
 
 // Portable irrigation gear of a wine village yard around 1980. Metres, +Y up,
 // +Z towards the operator or the outlet, X across. Every object rests on y=0.
@@ -25,7 +26,7 @@ export const specs = {
   footValve: {family:'garden',size:[.096,.235,.19],state:{lever:0},
     measures:{base:.045,seat:.082,pin:[0,.128,.048],throw:.6,lift:.012,tail:.235,arm:.08}},
   wellBucket: {family:'garden',size:[.34,.35,.34],state:{bail:0},
-    measures:{radius:.125,topRadius:.146,base:.03,lip:.3,pivot:[0,.322,0],bailRadius:.162,rest:1.98,capacity:13,staves:16}},
+    measures:bucketMeasures},
   fieldSprayer: {family:'garden',size:[.47,.63,.62],state:{pump:0},
     measures:{tank:[.165,.09],section:3.2,skirt:.06,shoulder:.44,top:.505,pivot:[.192,.11,.05],crank:.06,rod:.07,throw:.5,
       grip:[.222,.3,.4],lance:[-.188,.08,0],capacity:15}},
@@ -259,24 +260,8 @@ export function pose(plan,state,{result,rigs,anchor,contact,box,access,spaces}) 
     result.leverAngle=angle
     result.lift=lift
   } else if (kind==='wellBucket') {
-    const p=m.pivot, R=m.bailRadius, angle=(1-state.bail)*m.rest
-    // The bail falls forward past the rim until its wire meets the staves.
-    rigs.bail=hinge(X,angle,p)
-    for (const s of signs) {
-      contact('chime.x.'+s,[s*(m.radius-.008),0,0])
-      contact('chime.z.'+s,[0,0,s*(m.radius-.008)])
-      anchor('pivot.'+s,'joint',[s*(m.topRadius-.008),p[1],0],'fixed',[s,0,0],Y)
-      box('ear.'+s,[s*(m.topRadius-.008),(m.lip+p[1]+.022)*.5,0],[.018,p[1]+.022-m.lip,.05])
-    }
-    anchor('grip','hand',[0,p[1]+R,0],'bail',X,Y)
-    anchor('hook','mount',[0,p[1]+R+.034,0],'bail',Y,Z)
-    anchor('mouth','fill',[0,m.lip,0],'fixed',Y,Z)
-    box('pail',[0,m.lip*.5,0],[2*m.topRadius,m.lip,2*m.topRadius])
-    box('bail',[0,p[1]+(R+.04)*.5,0],[2*R+.012,R+.04,.014],'bail')
-    space('swing',[0,p[1]+(R-.025)*.5,R*.5+.015],[2*R+.05,R+.115,R+.07])
+    bucketPose(m,state,{rigs,anchor,contact,box,spaces,result})
     access(.5,.5)
-    result.bailAngle=angle
-    result.resting=state.bail===0
   } else if (kind==='fieldSprayer') {
     const k=linkage(m,state.pump), [a,b]=m.tank, g=m.grip, l=m.lance, px=m.pivot[0]
     rigs.lever=hinge(X,k.angle,m.pivot)

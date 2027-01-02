@@ -39,7 +39,7 @@ function triangulate(surfaces) {
 function collider(plan) {
   if (!Array.isArray(plan?.surfaces)) throw new TypeError('Expected a plan or placement with walking surfaces.')
   const surfaces=Array.from(panels(plan.surfaces)).filter(s=>floors.has(s.role))
-  const crossing=plan.arch??plan.culvert??plan.vault
+  const crossing=plan.arch??plan.culvert??plan.vault??plan.ruinBridge
   const soffit=crossing?.soffit
   const ceiling=soffit ? triangulate(soffit.map(points=>({points}))).query : null
   // The channel bed is also a floor. Only the upper slab should mask a

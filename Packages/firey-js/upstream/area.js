@@ -270,7 +270,7 @@ export async function createFireArea({
   }
   update(0)
   return {object,fire,front,preset,state,set,update,reset,ignite,extinguish,
-    quench:front.quench,dispose,get needsFrame(){
+    quench:front.quench,dispose,get rain(){return weather.rain},get needsFrame(){
       return !disposed&&(state.active>0||!!front.embers?.count||front.smoke.some(n=>n>.002)||front.heat.some(n=>n>.002))
     }}
 }

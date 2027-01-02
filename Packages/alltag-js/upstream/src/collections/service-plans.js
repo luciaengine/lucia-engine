@@ -4,7 +4,7 @@ import { X, Y, Z, O, hinge } from '../math.js'
 const signs=[-1,1]
 export const specs = {
   // Front-strike machine. key sends one type bar to the platen, carriage runs a full line.
-  typewriter: {family:'market',size:[0.342,0.286,0.324],state:{key:0,carriage:.35},measures:{pivot:[0,.085,-.008],bar:.0797,strike:2.40,platen:[0,.158,-.061],travel:.12,letter:[-.0103,.0800,.112]}},
+  typewriter: {family:'market',size:[0.342,0.286,0.324],state:{key:0,carriage:.35},measures:{pivot:[0,.085,-.008],bar:.0797,strike:2.40,platen:[0,.158,-.061],travel:.12,letter:[.01125,.0729,.125]}},
   telegraphKey: {family:'market',size:[0.167,0.057,0.102],state:{press:0},measures:{pivot:[-.012,.034,0],dip:.055,knob:[.052,.0545,0]}},
   headphones: {family:'market',size:[0.216,0.049,0.244],measures:{cup:.031,gap:.078}},
   messagePad: {family:'market',size:[0.149,0.027,0.21],measures:{half:[.074,.105],top:.016}},
@@ -18,7 +18,7 @@ export const specs = {
   decanter: {family:'market',size:[0.117,0.282,0.117],state:{stopper:0},measures:{neck:.222,wine:.105}},
   flowerVase: {family:'market',size:[0.219,0.397,0.209],measures:{mouth:.182,radius:.034}},
   // Pot, milk jug, sugar bowl and two cups on their saucers.
-  teaService: {family:'market',size:[0.376,0.141,0.321],state:{lid:0},measures:{pot:[-.075,0,-.055],top:.112,jug:[.085,0,-.095],sugar:[.155,0,-.030],left:[-.115,0,.105],right:[.070,0,.095]}},
+  teaService: {family:'market',size:[0.376,0.141,0.321],state:{lid:0},measures:{pot:[-.075,0,-.055],tray:0,top:.112,jug:[.085,0,-.095],sugar:[.155,0,-.030],left:[-.115,0,.105],right:[.070,0,.095]}},
 }
 const feet=(contact,x,z,r=.006)=>{for (const i of signs) for (const j of signs) contact('foot.'+i+'.'+j,[i*x,0,j*z],'fixed',r)}
 const ringed=(contact,r,at=O,id='foot')=>{for (const i of signs) {contact(id+'.x.'+i,[at[0]+i*r,0,at[2]],'fixed',.004);contact(id+'.z.'+i,[at[0],0,at[2]+i*r],'fixed',.004)}}
@@ -88,7 +88,7 @@ const poses = {
     rigs.dome=hinge(X,-.75*Math.max(0,t-.35)/.65,O,[0,y+m.raise*t,-.06*t*t])
     for (const i of signs) {contact('x.'+i,[i*.155,0,0],'fixed',.02);contact('z.'+i,[0,0,i*.105],'fixed',.02)}
     for (const i of signs) anchor('handle.'+(i>0?'right':'left'),'hand',[i*.232,.030,0],'fixed',Z,Y)
-    anchor('knob','hand',[0,m.height-.012,0],'dome',Y,Z)
+    anchor('knob','hand',[0,m.height-y-.012,0],'dome',Y,Z)
     anchor('plate','cargo',[0,.030,0],'fixed',Y,Z)
     box('tray',[0,.014,0],[.50,.028,.32])
     box('dome',[0,.075,0],[.236,.15,.236],'dome')
@@ -106,7 +106,7 @@ const poses = {
   decanter(m,s,{rigs,anchor,contact,box,access}) {
     const t=s.stopper,u=Math.min(1,t/.4),v=Math.max(0,(t-.4)/.6),e=v*v*(3-2*v)
     // It comes to rest on the table on its side.
-    rigs.stopper=hinge(Z,-1.415*e,O,[.082*e,(m.neck+.075*u)*(1-e)+.0232*e+.05*Math.sin(Math.PI*e),.02*e])
+    rigs.stopper=hinge(Z,-1.357*e,O,[.082*e,(m.neck+.075*u)*(1-e)+.0172*e+.05*Math.sin(Math.PI*e),.02*e])
     ringed(contact,.044)
     anchor('neck','hand',[0,.185,0],'fixed',Y,Z)
     anchor('stopper','hand',[0,.040,0],'stopper',Y,Z)
@@ -122,18 +122,23 @@ const poses = {
     access(.5,.5)
   },
   teaService(m,s,{rigs,anchor,contact,box,access}) {
-    const t=s.lid,u=Math.min(1,t/.35),v=Math.max(0,(t-.35)/.65),e=v*v*(3-2*v),[x,,z]=m.pot
+    const h=m.tray?.008:0,t=s.lid,u=Math.min(1,t/.35),v=Math.max(0,(t-.35)/.65),e=v*v*(3-2*v),[x,,z]=m.pot
     // The lid is set down behind the jug.
-    rigs.lid=hinge(Y,0,O,[x+.092*e,(m.top+.055*u)*(1-e)+.0085*e+.05*Math.sin(Math.PI*e),z-.075*e])
-    ringed(contact,.034,m.pot,'pot');ringed(contact,.019,m.jug,'jug');ringed(contact,.024,m.sugar,'sugar')
-    ;[m.left,m.right].forEach((c,i)=>ringed(contact,.036,c,'saucer.'+i))
-    anchor('pot','hand',[x-.082,.066,z],'fixed',Y,X)
-    anchor('spout','outlet',[x+.098,.100,z],'fixed',[.8,.6,0],[-.6,.8,0])
+    rigs.lid=hinge(Y,0,O,[x+.092*e,h+(m.top+.055*u)*(1-e)+.0085*e+.05*Math.sin(Math.PI*e),z-.075*e])
+    if (m.tray) {
+      feet(contact,.17,.15)
+      box('tray',[0,.004,0],[.434,.008,.398])
+    } else {
+      ringed(contact,.034,m.pot,'pot');ringed(contact,.019,m.jug,'jug');ringed(contact,.024,m.sugar,'sugar')
+      ;[m.left,m.right].forEach((c,i)=>ringed(contact,.036,c,'saucer.'+i))
+    }
+    anchor('pot','hand',[x-.082,h+.066,z],'fixed',Y,X)
+    anchor('spout','outlet',[x+.098,h+.100,z],'fixed',[.8,.6,0],[-.6,.8,0])
     anchor('knob','hand',[0,.026,0],'lid',Y,Z)
-    ;[m.left,m.right].forEach((c,i)=>{anchor('cup.'+i,'hand',[c[0]+.046,.040,c[2]],'fixed',Y,X);box('cup.'+i,[c[0],.030,c[2]],[.14,.06,.14])})
-    anchor('sugar','hand',[m.sugar[0],.065,m.sugar[2]],'fixed',Y,Z)
-    anchor('jug','hand',[m.jug[0]+.036,.045,m.jug[2]],'fixed',Y,X)
-    box('pot',[x,.06,z],[.20,.12,.12]);box('jug',[m.jug[0],.035,m.jug[2]],[.075,.07,.055]);box('sugar',[m.sugar[0],.032,m.sugar[2]],[.07,.064,.07])
+    ;[m.left,m.right].forEach((c,i)=>{anchor('cup.'+i,'hand',[c[0]+.046,h+.040,c[2]],'fixed',Y,X);box('cup.'+i,[c[0],h+.030,c[2]],[.14,.06,.14])})
+    anchor('sugar','hand',[m.sugar[0],h+.065,m.sugar[2]],'fixed',Y,Z)
+    anchor('jug','hand',[m.jug[0]+.036,h+.045,m.jug[2]],'fixed',Y,X)
+    box('pot',[x,h+.06,z],[.20,.12,.12]);box('jug',[m.jug[0],h+.035,m.jug[2]],[.075,.07,.055]);box('sugar',[m.sugar[0],h+.032,m.sugar[2]],[.07,.064,.07])
     access(.5,.6)
   },
 }
@@ -142,4 +147,12 @@ export function pose(plan,state,api) {
   if (!describe) throw new RangeError('Unknown service object '+plan.kind)
   describe(plan.measures,state,api)
   return api.result
+}
+
+export const adjust={teaService:{tray:[0,1]}}
+export function fit(plan) {
+  if (plan.kind!=='teaService') return
+  const m=plan.measures
+  if (!Number.isInteger(m.tray)) throw new RangeError('Expected a whole number for tray')
+  plan.size=m.tray?[.518,.149,.398]:[.376,.141,.321]
 }

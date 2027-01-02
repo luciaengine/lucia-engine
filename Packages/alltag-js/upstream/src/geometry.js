@@ -1,8 +1,8 @@
 import {Vector3, BufferGeometry, Float32BufferAttribute, Uint8BufferAttribute, BoxGeometry, Color, CylinderGeometry,
   LatheGeometry, Vector2, Quaternion, Euler, SphereGeometry, TubeGeometry, CatmullRomCurve3,
-  Shape, Path, ExtrudeGeometry, TorusGeometry} from 'three'
+  Shape, ShapeUtils, Path, ExtrudeGeometry, TorusGeometry} from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { add,mul,sub,clamp,sample,unit } from './math.js'
+import { add,mul,sub,clamp,cross,dot,sample,unit } from './math.js'
 import { finishes, tint } from './materials.js'
 
 const V = p=>new Vector3(...p), up = new Vector3(0,1,0)
@@ -19,10 +19,49 @@ export function slot(w,h,x=0,y=0,n=8) {
     return [x+(i<=n?d:-d)+h*.5*Math.cos(a),y+h*.5*Math.sin(a)]
   })
 }
+
+// Keep the order of the outline. Three returns counterclockwise triangles.
+export function capTriangles(points) {
+  const contour=points.map(([x,y])=>new Vector2(x,y))
+  const clockwise=ShapeUtils.isClockWise(contour)
+  const triangles=ShapeUtils.triangulateShape(contour,[])
+  if (clockwise) for (const t of triangles) t.reverse()
+  return triangles
+}
+
+// A fan can cross itself on a grooved or concave end. Replace it only
+// when the centre lies outside an edge of the flat section.
+function flatCap(pole,ring) {
+  const centre=pole[0]
+  if (!pole.every(v=>v[0]===centre[0]&&v[1]===centre[1]&&v[2]===centre[2])) return
+  for (let k=0;k<3;k++) {
+    if (!ring.every(v=>Math.abs(v[k]-centre[k])<1e-9)) continue
+    const x=(k+1)%3,y=(k+2)%3
+    let sign=0
+    for (let i=0;i<ring.length;i++) {
+      const a=ring[i],b=ring[(i+1)%ring.length]
+      const d=(a[x]-centre[x])*(b[y]-centre[y])-(a[y]-centre[y])*(b[x]-centre[x])
+      if (Math.abs(d)<1e-12) continue
+      if (d*sign<0) return capTriangles(ring.map(v=>[v[x],v[y]]))
+      sign=Math.sign(d)
+    }
+  }
+}
+
 export function profileGrid(rows,flip=false,closed=true) {
   const positions=[],indices=[],uv=[],n=rows[0].length, stride=closed?n+1:n
+  const start=closed&&flatCap(rows[0],rows[1])
+  const end=closed&&flatCap(rows.at(-1),rows.at(-2))
   const vs=Array(stride).fill(0)
   for (let j=0;j<rows.length;j++) {
+    const cap=(j===1&&start)||(j===rows.length-1&&end)
+    if (cap) {
+      const offset=(j===1?1:j-1)*stride
+      for (const [a,b,c] of cap) {
+        if (flip===(j===1)) indices.push(offset+a,offset+b,offset+c)
+        else indices.push(offset+a,offset+c,offset+b)
+      }
+    }
     let u=0
     for (let i=0;i<stride;i++) {
       const p=rows[j][i%n]
@@ -31,7 +70,7 @@ export function profileGrid(rows,flip=false,closed=true) {
       if (j) vs[i]+=Math.hypot(...sub(p,rows[j-1][i%n]))
       uv.push(u/.64,vs[i]/.64)
       const k=j*stride+i
-      if (j&&i) {
+      if (j&&i&&!cap) {
         const a=k-1-stride,b=k-stride,c=k,d=k-1
         if (flip) indices.push(a,d,b,b,d,c)
         else indices.push(a,b,d,b,c,d)
@@ -96,6 +135,92 @@ function uvScale(g,u,v,swap=false) {
   }
 }
 
+// Extruded plates are closed and not indexed. A mirroring warp turns them inside out.
+function volume(p) {
+  let sum=0
+  for (let i=0;i<p.count;i+=3) {
+    const [a,b,c]=[i,i+1,i+2].map(k=>[p.getX(k)-p.getX(0),p.getY(k)-p.getY(0),p.getZ(k)-p.getZ(0)])
+    sum+=dot(a,cross(b,c))
+  }
+  return sum
+}
+function mirror(g) {
+  for (const {array,itemSize,count} of Object.values(g.attributes)) for (let i=0;i<count;i+=3) for (let k=0;k<itemSize;k++) {
+    const b=(i+1)*itemSize+k,c=(i+2)*itemSize+k,v=array[b];array[b]=array[c];array[c]=v
+  }
+}
+
+// A smoothed normal can point through a sharp fold. Split just that
+// corner so the neighbouring faces keep their normals and UVs.
+function sharpCorner(batch,i,x,y,z,debug) {
+  const {p,n,rgb,uv,mask,tints}=batch,j=3*i,k=p.length/3
+  const length=Math.sqrt(x*x+y*y+z*z),exposure=clamp(.24+.76*y/length)
+  p.push(p[j],p[j+1],p[j+2])
+  n.push(x/length,y/length,z/length)
+  rgb.push(rgb[j],rgb[j+1],debug==='wear'?exposure:rgb[j+2])
+  mask.push(mask[j],mask[j+1],exposure)
+  uv.push(uv[2*i],uv[2*i+1])
+  tints.push(tints[4*i],tints[4*i+1],tints[4*i+2],tints[4*i+3])
+  return k
+}
+
+function sameNormal(n,a,b) {
+  return n.getX(a)===n.getX(b)&&n.getY(a)===n.getY(b)&&n.getZ(a)===n.getZ(b)
+}
+
+// A deformation can turn a shared normal through a crease. Project it
+// back into the outward half-space. A correction at a shared corner may
+// affect its neighbour, so repeat only while there are conflicts.
+const origin=new Vector3(),edge=new Vector3(),face=new Vector3(),corner=new Vector3()
+export function alignNormals(g,keepFacing) {
+  const {position:p,normal:n}=g.attributes,ix=g.index.array
+  const end=Math.min(ix.length,g.drawRange.start+g.drawRange.count)
+  let flipped=false,adjusted=false
+  for (let pass=0;pass<8;pass++) {
+    let changed=false
+    for (let i=g.drawRange.start;i<end;i+=3) {
+      origin.fromBufferAttribute(p,ix[i])
+      face.fromBufferAttribute(p,ix[i+1]).sub(origin)
+        .cross(edge.fromBufferAttribute(p,ix[i+2]).sub(origin))
+      for (let j=i;j<i+3;j++) {
+        const k=ix[j],dot=corner.fromBufferAttribute(n,k).dot(face)
+        if (dot>=0) continue
+        // Flat strips can keep an authored normal as they change shape.
+        if (keepFacing&&sameNormal(n,ix[i],ix[i+1])&&sameNormal(n,ix[i],ix[i+2])) {
+          const second=ix[i+1]
+          ix[i+1]=ix[i+2];ix[i+2]=second
+          flipped=true
+          break
+        }
+        // Move past the tangent so a nearby face can also stay outward.
+        corner.addScaledVector(face,-1.65*dot/face.lengthSq()).normalize()
+        n.setXYZ(k,corner.x,corner.y,corner.z)
+        changed=adjusted=true
+      }
+    }
+    if (!changed) break
+  }
+  if (flipped) g.index.needsUpdate=true
+  if (keepFacing&&adjusted) n.needsUpdate=true
+}
+
+// On an inset, each corner shortens both adjacent edges by the bevel
+// width times tan(turn / 2). Stop before the edge runs backwards.
+function insetLimit(points,width) {
+  const n=points.length
+  const trim=points.map(([x,y],i)=>{
+    const a=points[(i+n-1)%n],b=points[(i+1)%n]
+    const ux=x-a[0],uy=y-a[1],vx=b[0]-x,vy=b[1]-y
+    const d=Math.hypot(ux,uy)*Math.hypot(vx,vy)+ux*vx+uy*vy
+    return d>0?Math.min(1,Math.abs(ux*vy-uy*vx)/d):1
+  })
+  for (let i=0;i<n;i++) {
+    const j=(i+1)%n,a=points[i],b=points[j],loss=trim[i]+trim[j]
+    if (loss>0) width=Math.min(width,.9*Math.hypot(b[0]-a[0],b[1]-a[1])/loss)
+  }
+  return width
+}
+
 // The builder is transient. A material/rig pair owns one final indexed buffer.
 // Range names survive batching for picking, inspection and host decals.
 export class Builder {
@@ -113,7 +238,7 @@ export class Builder {
   }
   detail(a,b,c){return this.near?a:this.far?c:b}
   add(id,slot,geo,options={}) {
-    const {rig=this.rig,color=tint[slot],wear=0,dirt=0,shade,offset=true}=options
+    const {rig=this.rig,color=tint[slot],wear=0,dirt=0,shade,offset=true,uvRepeat=1}=options
     orient(geo,options)
     const serial=this.names.get(id)??0
     this.names.set(id,serial+1)
@@ -143,7 +268,7 @@ export class Builder {
       else dest.rgb.push((r*(1-k)+.36*k)*intensity,(g*(1-k)+.29*k)*intensity,(b*(1-k)+.22*k)*intensity)
       dest.mask.push(abrasion,grime,exposure)
       dest.tints.push(byte(r),byte(g),byte(b),255)
-      dest.uv.push((uv?.getX(i)??x)+u,(uv?.getY(i)??z)+v)
+      dest.uv.push((uv?.getX(i)??x)*uvRepeat+u,(uv?.getY(i)??z)*uvRepeat+v)
       dest.p.push(x,y,z)
       dest.n.push(n.getX(i),ny,n.getZ(i))
     }
@@ -152,8 +277,24 @@ export class Builder {
       const a=idx?idx[i]:i,b=idx?idx[i+1]:i+1,c=idx?idx[i+2]:i+2
       const abx=p.getX(b)-p.getX(a),aby=p.getY(b)-p.getY(a),abz=p.getZ(b)-p.getZ(a)
       const acx=p.getX(c)-p.getX(a),acy=p.getY(c)-p.getY(a),acz=p.getZ(c)-p.getZ(a)
-      const area2=(aby*acz-abz*acy)**2+(abz*acx-abx*acz)**2+(abx*acy-aby*acx)**2
-      if (area2>1e-23) dest.i.push(a+base,b+base,c+base)
+      const x=aby*acz-abz*acy,y=abz*acx-abx*acz,z=abx*acy-aby*acx
+      const area2=x*x+y*y+z*z
+      if (area2<=1e-23) continue
+      const da=x*n.getX(a)+y*n.getY(a)+z*n.getZ(a)
+      const db=x*n.getX(b)+y*n.getY(b)+z*n.getZ(b)
+      const dc=x*n.getX(c)+y*n.getY(c)+z*n.getZ(c)
+      // Flat artwork supplies its own facing. Match it without changing
+      // the winding of a curved surface at a crease.
+      if (da<0&&sameNormal(n,a,b)&&sameNormal(n,a,c)) {
+        dest.i.push(a+base,c+base,b+base)
+      } else {
+        // A load may flatten to a fraction of its height. Split corners
+        // over 45 degrees before the deformation fixes the buffer size.
+        const limit=options.compressible?Math.sqrt(area2*.5):0
+        dest.i.push(da<=limit?sharpCorner(dest,a+base,x,y,z,this.debug):a+base,
+          db<=limit?sharpCorner(dest,b+base,x,y,z,this.debug):b+base,
+          dc<=limit?sharpCorner(dest,c+base,x,y,z,this.debug):c+base)
+      }
     }
     this.parts.push({id,rig,slot,first,count:dest.i.length-first,min,max})
     geo.dispose()
@@ -213,15 +354,19 @@ export class Builder {
     this.add(id,slot,g,o)
   }
   plate(id,slot,outline,depth,o={}) {
+    // Shape only turns the holes round for an outline that runs anticlockwise.
+    if (outline.reduce((s,[x,y],i)=>{const [p,q]=outline[(i+1)%outline.length];return s+x*q-p*y},0)<0) outline=[...outline].reverse()
     const shape=new Shape(outline.map(p=>new Vector2(...p)))
     for (const hole of o.holes??[]) shape.holes.push(new Path(hole.map(p=>new Vector2(...p))))
-    const bevel=this.near?Math.min(o.bevel??.0008,depth*.23):0
+    let bevel=this.near?Math.min(o.bevel??.0008,depth*.23):0
+    if (bevel) for (const hole of o.holes??[]) bevel=insetLimit(hole,bevel)
     const g=new ExtrudeGeometry(shape,{depth:depth-2*bevel,bevelEnabled:bevel>0,bevelSegments:1,
       bevelSize:bevel,bevelThickness:bevel,steps:1,curveSegments:4})
     g.translate(0,0,-depth*.5+bevel)
     if (o.warp) {
       const p=g.attributes.position
       for (let i=0;i<p.count;i++) p.setXYZ(i,...o.warp(p.getX(i),p.getY(i),p.getZ(i)))
+      if (volume(p)<0) mirror(g)
       g.computeVertexNormals()
     }
     uvScale(g,1,1)

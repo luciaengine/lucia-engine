@@ -72,9 +72,9 @@ function triangleHit(p,i,k,o,d,limit) {
   const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx
   const den=nx*d[0]+ny*d[1]+nz*d[2]
   const area=Math.hypot(nx,ny,nz)
-  if(!area||Math.abs(den)<=area*1e-12)return null
+  if(!area||Math.abs(den)<=area*1e-12)return -1
   const distance=(nx*(ax-o[0])+ny*(ay-o[1])+nz*(az-o[2]))/den
-  if(distance<0||distance>limit)return null
+  if(distance<0||distance>limit)return -1
   const x=o[0]+distance*d[0],y=o[1]+distance*d[1],z=o[2]+distance*d[2]
   const wx=x-ax,wy=y-ay,wz=z-az
   // Project onto the dominant normal axis for stable barycentric coordinates.
@@ -88,8 +88,18 @@ function triangleHit(p,i,k,o,d,limit) {
     det=nz;s=wx*vy-wy*vx;t=ux*wy-uy*wx
   }
   const u=s/det,v=t/det,eps=1e-10
-  if(u< -eps||v< -eps||u+v>1+eps)return null
-  return {distance,point:[x,y,z],normal:[nx/area,ny/area,nz/area]}
+  if(u< -eps||v< -eps||u+v>1+eps)return -1
+  return distance
+}
+
+function hitRecord(p,i,k,o,d,distance,part) {
+  const a=3*i[k],b=3*i[k+1],c=3*i[k+2]
+  const ux=p[b]-p[a],uy=p[b+1]-p[a+1],uz=p[b+2]-p[a+2]
+  const vx=p[c]-p[a],vy=p[c+1]-p[a+1],vz=p[c+2]-p[a+2]
+  const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx
+  const area=Math.hypot(nx,ny,nz)
+  return {distance,point:[o[0]+distance*d[0],o[1]+distance*d[1],o[2]+distance*d[2]],
+    normal:[nx/area,ny/area,nz/area],part,triangle:k/3}
 }
 
 function vector(v,name) {
@@ -110,27 +120,33 @@ export function createGorgeQuery(section) {
     ranges.push(indexRange(rock,r.id,r.start,r.visible))
   }
   ranges.push(indexRange(bed,'bed',0,bed.i.length))
+  const d=[0,0,0]
   return {
     raycast(origin,direction,maxDistance=Infinity) {
       vector(origin,'origin');vector(direction,'direction')
       if(!(typeof maxDistance==='number'&&maxDistance>=0))throw RangeError('maxDistance must be nonnegative')
-      const scale=Math.max(...direction.map(Math.abs))
+      const scale=Math.max(Math.abs(direction[0]),Math.abs(direction[1]),Math.abs(direction[2]))
       if(!scale)throw RangeError('direction must be nonzero')
-      const scaled=direction.map(v=>v/scale),length=Math.hypot(...scaled),d=scaled.map(v=>v/length)
-      let nearest=null,limit=maxDistance
-      for(const {mesh:{p,i},part,bounds,runs} of ranges) {
+      for(let k=0;k<3;k++)d[k]=direction[k]/scale
+      const length=Math.hypot(d[0],d[1],d[2])
+      for(let k=0;k<3;k++)d[k]/=length
+      let nearest=-1,nearestRange,limit=maxDistance
+      for(const range of ranges) {
+        const {mesh:{p,i},bounds,runs}=range
         if(!runs.length||!intersects(bounds,origin,d,limit))continue
         for(const {first,last,box} of runs) {
           if(!intersects(box,origin,d,limit))continue
           for(let k=first;k<last;k+=3) {
-            const hit=triangleHit(p,i,k,origin,d,limit)
-            if(hit&&(!nearest||hit.distance<limit)) {
-              nearest={...hit,part,triangle:k/3};limit=hit.distance
+            const distance=triangleHit(p,i,k,origin,d,limit)
+            if(distance>=0&&(nearest<0||distance<limit)) {
+              nearest=k;nearestRange=range;limit=distance
             }
           }
         }
       }
-      return nearest
+      if(nearest<0)return null
+      const {mesh:{p,i},part}=nearestRange
+      return hitRecord(p,i,nearest,origin,d,limit,part)
     }
   }
 }

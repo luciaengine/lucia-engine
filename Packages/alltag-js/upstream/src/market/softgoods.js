@@ -33,7 +33,7 @@ export function sack(b,plan) {
     }
     rows.push(row)
   }
-  const shell=profileGrid(rows,false,true)
+  const shell=profileGrid(rows,true,true)
   const {position,uv}=shell.attributes
   for (let i=0;i<position.count;i++) {
     const x=position.getX(i),z=position.getZ(i)
@@ -96,26 +96,43 @@ function makeGlove(b,plan,id,center,angle,thumbSide,leather) {
   const at=(name,local,r,opts={})=>b.ball(id+'.'+name,'cloth',p(local),r,
     {color:leather,n:b.detail(20,14,9),wear:.72,dirt:.3,rot:[0,angle,0],...opts})
   at('palm',[0,.027,-.027],[.047,.022,.064],{n:b.detail(24,16,10),shade:()=>.86+sample(plan.seed,id,'palm')*.12})
-  at('cuff',[0,.027,-.094],[.038,.019,.028],{color:tintHex(leather,.91)})
+  // Flared canvas gauntlet with an open, bound mouth.
+  const loop=(a,b)=>Array.from({length:24},(_,j)=>[a*Math.cos(tau*j/24),b*Math.sin(tau*j/24)])
+  b.plate(id+'.cuff','cloth',loop(.051,.021),.067,{
+    holes:[loop(.043,.014).reverse()],at:p([0,.027,-.104]),rot:[0,angle,0],
+    color:0x896f4d,wear:.45,warp:(x,y,z)=>[x*(1-z*4),y,z]})
+  b.tube(id+'.binding','cloth',loop(.057,.019).map(([x,y])=>p([x,y+.027,-.137])),.0027,
+    {closed:true,steps:24,sides:6,color:0x503824})
   const fingerX=[-.029,-.01,.011,.031],fingerLength=[.112,.139,.129,.098],fingerWidth=[.013,.014,.013,.011]
   for (let i=0;i<4;i++) {
-    const x=fingerX[i],length=fingerLength[i],width=fingerWidth[i],splay=(x/Math.abs(x||1))*.006
-    at('finger.'+i+'.shaft',[x,.023,.027+length*.42],[width,.0165,length*.53],{n:b.detail(18,12,8),color:leather})
-    at('finger.'+i+'.tip',[x+splay,.020,.027+length*.84],[width*.91,.0145,length*.2],{n:b.detail(18,12,8),color:tintHex(leather,.985)})
-    for (const t of [.43,.7]) {
-      const z=.027+length*t,points=[]
-      for (let j=0;j<12;j++) {
-        const a=tau*j/12
-        points.push(p([x+splay*t,.023+Math.sin(a)*.017,z+Math.cos(a)*width*.9]))
+    const x=-thumbSide*fingerX[i],length=fingerLength[i],width=fingerWidth[i],splay=x*.44
+    // Flattened leather fourchettes narrow at the sewn end. A shallow fold
+    // crosses each finger where the empty glove has collapsed on the table.
+    const n=b.detail(16,10,8),steps=b.detail(18,12,8),rows=[]
+    for (let j=0;j<=steps;j++) {
+      // Cluster sections at the rounded tip even on the coarsest mesh.
+      const t=1-(1-j/steps)**1.55,z=-.009+(length+.036)*t
+      const taper=j===steps?0:Math.sqrt(1-Math.max(0,(t-.89)/.11)**2)
+      const crease=Math.exp(-(((t-.51-.028*i)/.052)**2))
+      const row=[]
+      for(let k=0;k<n;k++){
+        const a=tau*k/n,h=Math.sin(a),w=Math.cos(a)
+        row.push(p([x+splay*t*t+width*(1-.18*t)*w*taper*Math.min(1,t*12),
+          .022+.002*Math.cos(6*t)+(.014-.003*crease)*h*taper*Math.min(1,t*12),z]))
       }
-      b.tube(id+'.finger.seam.'+i+'.'+t,'cloth',points,.00125,{closed:true,color:0x503824,steps:12,sides:5,wear:.78})
+      rows.push(row)
     }
+    const skin=profileGrid(rows)
+    b.add(id+'.finger.'+i,'cloth',skin,{color:tintHex(leather,.86+i*.045),wear:(x,y,z)=>z>.09?.85:.44})
+    if (!b.far) b.tube(id+'.gusset.'+i,'cloth',rows.map(r=>r[0]),.0011,
+      {steps,sides:4,color:0x503824,wear:.58})
   }
+  at('reinforcement',[0,.023,.009],[.046,.017,.024],{color:tintHex(leather,.89)})
   const thumb=bend([ [thumbSide*.035,.027,-.015],[thumbSide*.055,.024,.002],
     [thumbSide*.077,.022,.035],[thumbSide*.075,.021,.057] ].map(p),.012,4)
   b.tube(id+'.thumb','cloth',thumb,.0115,{color:leather,n:b.detail(36,20,10),steps:b.detail(28,18,10),wear:.73,dirt:.28})
   at('thumb.tip',[thumbSide*.074,.024,.054],[.011,.014,.017],{color:tintHex(leather,.96)})
-  // Outlined palm and radial saddle seam are raised just enough to catch light.
+  // The saddle seam follows the crown of the leather.
   const outline=[]
   for (let i=0;i<28;i++) {
     const a=tau*i/28,x=.044*Math.cos(a),z=-.027+.059*Math.sin(a)
@@ -123,19 +140,13 @@ function makeGlove(b,plan,id,center,angle,thumbSide,leather) {
     outline.push(p([x,.027+.022*Math.sqrt(q)+.0007,z]))
   }
   b.tube(id+'.palm.stitch','cloth',outline,.00125,{closed:true,color:0x503824,steps:28,sides:5,wear:.8})
-  const seam=[[-.008,.049,-.08],[-.004,.049,-.052],[0,.049,-.024],[.004,.048,.006],[-.003,.045,.026]]
-  b.tube(id+'.back.seam','cloth',seam.map(p),.0015,{color:0x503824,steps:22,sides:5,wear:.78})
-  at('knuckle.patch',[0,.041,.008],[.023,.0015,.012],{color:tintHex(leather,1.04),wear:.76,n:b.detail(20,14,9)})
-  const cuffPath=[]
-  for (let i=0;i<20;i++) {
-    const a=tau*i/20
-    cuffPath.push(p([.035*Math.cos(a),.027+.018*Math.sin(a),-.094]))
-  }
-  b.tube(id+'.cuff.binding','cloth',cuffPath,.0028,{closed:true,color:0x624b34,steps:20,sides:6,wear:.75})
-  for (let i=0;i<3;i++) {
-    const x=thumbSide*(.019+i*.009)
-    const stitch=[p([x,.047,-.075]),p([x+thumbSide*.004,.048,-.064]),p([x,.047,-.053])]
-    b.tube(id+'.cuff.stitch.'+i,'cloth',stitch,.0012,{color:0x503824,steps:8,sides:4,wear:.8})
+  // Three raised welts follow the rounded back.
+  for (const i of [-1,0,1]) {
+    const line=Array.from({length:10},(_,j)=>{
+      const x=i*(.012+j*.0009),z=-.067+j*.009
+      return p([x,.027+.022*Math.sqrt(1-(x/.047)**2-((z+.027)/.064)**2),z])
+    })
+    b.tube(id+'.welt.'+i,'cloth',line,.0019,{steps:10,sides:5,color:0x513420,wear:.6})
   }
 }
 

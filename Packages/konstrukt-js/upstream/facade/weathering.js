@@ -58,7 +58,7 @@ const evenRuns = colour.slice(colour.indexOf('float across'), colour.indexOf('fl
 
 function drawRuns(data, ledges, { places, corners, seed, from, span }) {
   const px = WIDE / span; data.fill(0)
-  for (let i = 0; i < ledges.length; i++) for (let side = 0; side < SIDES; side++) {
+  for (let i = 0; i < ledges.length; i++) if (ledges[i][2] > 0) for (let side = 0; side < SIDES; side++) {
     const r = randomFrom(seed * 7919 + i * 131 + side * 17 + 1), row = (side * LEDGES + i) * WIDE, used = [], along = side < 2 ? 2 : 0, y = ledges[i][0]
     const add = (at, k = 1) => {
       if (used.some(u => Math.abs(u - at) < .03)) return; used.push(at)
@@ -122,6 +122,6 @@ export function createWeatheredStone({ stone = 0xb9ab8c, soot = 0x3c372f, moss =
 export function startRunOffs(material, { places = [], corners = [], seed = 1, from = -30, span = 80 } = {}) {
   const u = material?.userData?.weathering; if (!u?.wsRuns) throw new TypeError('Give a weathered stone made with `runs`.')
   if (!(span > 0) || ![from, span, seed].every(Number.isFinite) || !places.every(p => p.length === 3 && p.every(Number.isFinite)) || !corners.every(c => c.length === 2 && c.every(Number.isFinite))) throw new RangeError('Run-offs need places [x, y, z], corners [x, z], a seed and a span above zero.')
-  const l = u.wsLedge.value, ledges = []; for (let i = 0; i < l.length && l[i + 2] > 0; i += 3) ledges.push(l.slice(i, i + 3))
+  const l = u.wsLedge.value, ledges = []; for (let i = 0; i < l.length; i += 3) ledges.push(l.slice(i, i + 3)) // a ledge keeps its row
   drawRuns(u.wsRuns.value.image.data, ledges, { places, corners, seed, from, span }); u.wsSpan.value.set(from, span); u.wsRuns.value.needsUpdate = true
 }

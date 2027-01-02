@@ -19,13 +19,13 @@ export const specs = {
   // turn carries one leaf from the right page over to the left.
   openBook: {family:'market',size:[0.297,0.023,0.208],state:{turn:0},measures:{page:[.140,.021,.0065],length:.200}},
   bookPile: {family:'market',size:[0.195,0.176,0.252],measures:{books:5}},
-  foldedNewspaper: {family:'market',size:[0.301,0.013,0.215],measures:{layers:4}},
+  foldedNewspaper: {family:'market',size:[0.301,0.013,0.215],measures:{copies:1,layers:4}},
   openNewspaper: {family:'market',size:[0.737,0.016,0.552],measures:{sheet:[.75,.55]}},
   letterSet: {family:'market',size:[0.334,0.018,0.229],measures:{pen:[.105,.0068,.045],envelope:[-.075,.0012,.055]}},
   // fan spreads seven cards of a hand around their lower ends.
   playingCards: {family:'market',size:[0.297,0.017,0.112],state:{fan:1},measures:{card:[.063,.088],pivot:[-.06,.105],spread:.95}},
   chessBoard: {family:'market',size:[0.42,0.104,0.42],measures:{pitch:.045,top:.019}},
-  violin: {family:'market',size:[0.599,0.089,0.211],measures:{body:.356,scale:.327,top:.0425}},
+  violin: {family:'market',size:[0.758,0.089,0.271],measures:{body:.356,scale:.327,top:.0425}},
   // Shaped wooden case with violin and bow. lid opens it to the rear.
   violinCase: {family:'market',size:[0.772,0.136,0.272],state:{lid:0},measures:{split:.076,top:.110,swing:1.8,rear:-.121}},
   teddyBear: {family:'market',size:[0.231,0.292,0.205],measures:{head:.222,seat:.075}},
@@ -60,9 +60,9 @@ const poses = {
   },
   foldedNewspaper(m,s,{anchor,contact,surface,box,access}) {
     for (const i of signs) for (const j of signs) contact('lie.'+i+'.'+j,[i*.12,0,j*.08],'fixed',.02)
-    anchor('grip','hand',[0,.006,.11],'fixed',X,Y)
-    surface('page',[0,.010,0],[.24,.18])
-    box('paper',[0,.006,0],[.30,.012,.224])
+    anchor('grip','hand',[0,.006*m.copies,.11],'fixed',X,Y)
+    surface('page',[0,.010+.012*(m.copies-1),0],[.24,.18])
+    box('paper',[0,.006*m.copies,0],[.30,.012*m.copies,.224])
     access(.4,.5)
   },
   openNewspaper(m,s,{anchor,contact,box,access}) {
@@ -109,6 +109,9 @@ const poses = {
     anchor('scroll','mount',[.27,.03,0],'fixed',X,Y)
     box('body',[-.10,.03,0],[.36,.06,.208])
     box('neck',[.19,.025,0],[.22,.05,.05])
+    contact('bow',[-.34,0,.150],'fixed',.006)
+    anchor('frog','hand',[-.34,.012,.150],'fixed',X,Y)
+    box('bow',[-.003,.006,.153],[.758,.012,.026])
     access(.5,.7)
   },
   violinCase(m,s,{rigs,anchor,contact,box,access}) {
@@ -130,8 +133,9 @@ const poses = {
     access(.4,.4)
   },
   spinningTop(m,s,{rigs,anchor,contact,box,access,spaces,result}) {
-    const rise=Math.min(1,s.spin*5),lean=(1-rise*rise*(3-2*rise))*(Math.PI/2-Math.atan2(m.radius,m.belly)-.012)
-    const turn=s.spin*m.turns*2*Math.PI,tip=[-.036,.0016*(1-rise),0]
+    // Pivot about the steel point until the widest ring also meets the table.
+    const rise=Math.min(1,s.spin*5),lean=(1-rise*rise*(3-2*rise))*Math.atan2(m.belly,m.radius)
+    const turn=s.spin*m.turns*2*Math.PI,tip=[-.036,0,0]
     const a=hinge(Z,-lean,O,tip),b=hinge(Y,turn)
     rigs.top={x:mulDir(a,b.x),y:mulDir(a,b.y),z:mulDir(a,b.z),origin:tip}
     contact('tip',[-.036,0,0],'fixed',.002)
@@ -149,4 +153,12 @@ export function pose(plan,state,api) {
   if (!describe) throw new RangeError('Unknown pastime object '+plan.kind)
   describe(plan.measures,state,api)
   return api.result
+}
+
+export const adjust={foldedNewspaper:{copies:[1,12]}}
+export function fit(plan) {
+  if (plan.kind!=='foldedNewspaper') return
+  const m=plan.measures
+  if (!Number.isInteger(m.copies)) throw new RangeError('Expected a whole number for copies')
+  plan.size[1]=.013+(m.copies-1)*.012
 }

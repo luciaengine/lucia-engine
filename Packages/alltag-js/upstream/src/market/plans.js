@@ -29,7 +29,7 @@ export function marketPose(plan,state,{result,rigs,anchor,contact,four,box,surfa
     rigs.tableLeft=hinge(Z,angle,leftPivot,leftPivot)
     rigs.tableRight=hinge(Z,-angle,rightPivot,rightPivot)
     box('top',[0,h-m.top*.5,0],[m.length,m.top,m.width])
-    surface('table',[0,h,0],[m.length,m.width])
+    if (fold<.001) surface('table',[0,h,0],[m.length,m.width])
     for (const [name,rig,x,zOffset] of [['left','tableLeft',-m.frameX,-.035],['right','tableRight',m.frameX,.035]]) {
       for (const s of signs) {
         contact('foot.'+name+'.'+s,[x,0,s*m.footZ+zOffset],rig,.018,fold<.001)

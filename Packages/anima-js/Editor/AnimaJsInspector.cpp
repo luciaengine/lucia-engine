@@ -155,10 +155,10 @@ void BuildAnimaCreatureInspector(const InspectorContext& ctx)
     const Components::AnimaCreature snapshot = *comp;
     const SpeciesInfo& currentSpecies = GetSpeciesByIndex(snapshot.SpeciesIndex);
 
-    // Species dropdown (all 318 species)
+    // Species dropdown (all 329 species)
     {
         UIElement* row = InspectorUI::AddRow(ctx.Parent);
-        InspectorUI::AddLabel(row, "Species", "Select any of the 318 animaJS wildlife species.");
+        InspectorUI::AddLabel(row, "Species", "Select any of the 329 animaJS wildlife species.");
         UIElement* cell = InspectorUI::AddFieldContainer(row);
         auto dd = std::make_unique<Dropdown>();
         dd->AddClass("inspector-dropdown");

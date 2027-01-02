@@ -1,7 +1,6 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Modified for boot relief shared with the close-range sole atlas.
 import {sole as outline, pressure, lip, boot} from './sole.js'
 // Index the individual soles once. A query only visits prints touching its tile.
 const clamp = x => Math.max(0, Math.min(1, x))

@@ -27,7 +27,7 @@ function stretcher(w,id,a,b,r,color=ebony) {
   w.skin(id,black,color,w.detail(16,10,5),n,(u,v)=>{
     const f=u*TAU,q=w.lod==='far'?.5:.5+.5*cos(2*(f-v*L/(r*6.5)*TAU)),k=r*(1-.34*(1-q)),h=k*cos(f),y=k*sin(f)
     return [mix(a[0],b[0],v)-t[1]*h,a[1]+y,mix(a[2],b[2],v)+t[0]*h,f*r/.28,v*L/.28,.55+.5*q]
-  },{seam:true,wear:.08,dirt:.05})
+  },{seam:true,reverse:true,wear:.08,dirt:.05})
 }
 const board=(b,id,at,size,color=ebony,o={})=>b.box(id,black,at,size,{color,radius:.003,wear:.06,...o})
 

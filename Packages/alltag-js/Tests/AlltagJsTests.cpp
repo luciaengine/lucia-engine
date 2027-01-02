@@ -32,16 +32,16 @@ bool IsFiniteVertex(const Vertex& v) noexcept
            std::isfinite(v.Normal[0]) && std::isfinite(v.Normal[1]) && std::isfinite(v.Normal[2]);
 }
 
-TEST(AlltagJsTests, CatalogContainsAll460KindsAnd50Collections)
+TEST(AlltagJsTests, CatalogContainsAll495KindsAnd53Collections)
 {
-    EXPECT_EQ(GetCatalogCount(), 460u);
-    EXPECT_EQ(kAlltagCollectionCount, 50u);
+    EXPECT_EQ(GetCatalogCount(), 495u);
+    EXPECT_EQ(kAlltagCollectionCount, 53u);
     EXPECT_EQ(GetCoreKindIndices().size(), 41u);
 
     const std::size_t garden = GetKindIndicesByFamily(AlltagFamily::Garden).size();
     const std::size_t market = GetKindIndicesByFamily(AlltagFamily::Market).size();
     const std::size_t street = GetKindIndicesByFamily(AlltagFamily::Street).size();
-    EXPECT_EQ(garden + market + street, 460u);
+    EXPECT_EQ(garden + market + street, 495u);
     EXPECT_GT(garden, 100u);
     EXPECT_GT(market, 100u);
     EXPECT_GT(street, 100u);

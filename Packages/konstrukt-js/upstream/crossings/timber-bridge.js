@@ -130,14 +130,15 @@ function deckBoards(site, o, baseDeck) {
 // Four surveyed corners determine the same diagonal used by walk panels.
 // A horizontal box at the centre of a bend would collide on one edge and
 // leave an oversized gap on the other. The roof reuses these upright cuts.
-function plate(model,role,color,top,depth,info) {
+export function plate(model,role,color,top,depth,info,wearingFace) {
   const [a,b,c,d]=top
   const foot=top.map((p,i)=>p.clone().addScaledVector(up,-(typeof depth==='number'?depth:depth[i])))
   const [e,f,g,h]=foot
   const from=xyz(a.clone().lerp(d,.5)),to=xyz(b.clone().lerp(c,.5))
   return model.add(role,'wood',color,{from,to,...info},batch=>{
     const quad=(p,q,r,s,tone)=>face(batch,p,q,r,s,p.distanceTo(q),p.distanceTo(s),tone)
-    quad(a,d,c,b,1)
+    if(wearingFace)wearingFace(batch,a,d,c,b)
+    else quad(a,d,c,b,1)
     quad(e,f,g,h,.71)
     quad(a,b,f,e,.84)
     quad(c,d,h,g,.84)
@@ -309,7 +310,6 @@ function addCovered(model, site, o, deckY) {
 function addTrusses(model, site, o, deckY) {
   const bays = Math.max(2, Math.round(site.length / o.bay)), stations = stationsBetween(site,o,bays,.056)
   for (const side of signs) {
-    if (!sideEnabled(o.railing, side)) continue
     const offset = side * (o.width / 2 - .075)
     const lowerY = s => deckY(s) + .13, upperY = s => deckY(s) + o.trussHeight
     member(model, 'truss-chord', 'wood', darkOak,

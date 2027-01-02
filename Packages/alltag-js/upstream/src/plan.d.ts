@@ -73,8 +73,13 @@ export interface PlanOptions<K extends Kind = Kind> {
   repaired?: boolean
   wear?: number
   path?: K extends 'hose' ? Point[] : never
-  /** Own dimensions in metres, for kinds that are cut to size. `bar` is the reach of the wagon pole, `split` 0 stacks round logs. */
-  measures?: K extends 'hewnBeam' ? Partial<Measures<'hewnBeam'>> : K extends 'ladderWagon' ? Partial<Pick<Measures<'ladderWagon'>, 'bar'>> : K extends 'logStack' ? Partial<Pick<Measures<'logStack'>, 'split'>> : never
+  /** Dimensions in metres or whole item counts. Set cane or tray to 1 to select that variant. `bar` is the reach of the wagon pole, `split` 0 stacks round logs. */
+  measures?: K extends 'foldedNewspaper' ? Partial<Pick<Measures<'foldedNewspaper'>, 'copies'>> :
+    K extends 'woodenBarrow' ? Partial<Pick<Measures<'woodenBarrow'>, 'planks'>> :
+    K extends 'suitcase' ? Partial<Pick<Measures<'suitcase'>, 'cane'>> :
+    K extends 'foldedTowels' ? Partial<Pick<Measures<'foldedTowels'>, 'towels'>> :
+    K extends 'teaService' ? Partial<Pick<Measures<'teaService'>, 'tray'>> :
+    K extends 'hewnBeam' ? Partial<Measures<'hewnBeam'>> : K extends 'ladderWagon' ? Partial<Pick<Measures<'ladderWagon'>, 'bar'>> : K extends 'logStack' ? Partial<Pick<Measures<'logStack'>, 'split'>> : never
   state?: Partial<State<K>>
 }
 export interface Plan<K extends Kind = Kind> {
@@ -95,6 +100,8 @@ export interface Contact extends Orientation { radius: number, active: boolean, 
 export interface Surface extends Orientation { size: Pair }
 export interface Box extends Orientation { size: Point }
 export interface Liquid { up: Point, level: number, radius: number, taper: number, base: number, litres: number, overflow: number }
+/** A candle in the requested frame. Colour is sRGB and strength is relative to one candle. */
+export interface Flame { id: string, position: Point, color: number, strength: number }
 export interface PoseData<K extends Kind = Kind> {
   state: State<K>
   rigs: Record<string, Frame>
@@ -104,6 +111,8 @@ export interface PoseData<K extends Kind = Kind> {
   collision: Box[]
   spaces: Box[]
   water?: Liquid
+  /** Litres the vessel holds or currently contains. */
+  litres?: number
   cargo?: {litres: number, depth: number, heap: number}
   handleHeight?: number
   wheelAngle?: number
@@ -116,8 +125,15 @@ export interface PoseData<K extends Kind = Kind> {
   strokeAngle?: number
   /** Height of the water surface above the keel of a boat. */
   draught?: number
+  flames?: Flame[]
+  travel?: number
+  bailAngle?: number
+  resting?: boolean
 }
 export type Pose<K extends Kind = Kind> = PoseData<K> & (
+  K extends 'poleLantern' | 'paperLantern' | 'lanternString' ? { flames: Flame[] } :
+  K extends 'festivalCart' ? { travel: number, turnRadius: number | null } :
+  K extends 'washingPlank' ? { bailAngle: number, resting: boolean } :
   K extends 'wateringCan' ? { water: Liquid & { outletHead: number } } :
   K extends 'bucket' ? { water: Liquid } :
   K extends 'handcart' ? { wheelAngle: number, turnRadius: number | null } :

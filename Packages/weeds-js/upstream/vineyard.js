@@ -5,7 +5,7 @@ import {
   attribute,vec2,vec3,float,mix,sin,cos,smoothstep,dot,normalize,abs,length,max,texture,
   positionGeometry,normalGeometry,transformNormalToView,positionViewDirection
 } from 'three/tsl'
-import {random,cellSeed,finite,positive,unit,fieldState,gustNode,centroid,pigment,maps,LeafMaterial} from './foliage.js'
+import {random,cellSeed,finite,positive,unit,fieldState,gustNode,centroid,pigment,maps,LeafMaterial,uploadPrefix} from './foliage.js'
 import {
   vineyardProfile,vineyardLayout,vineTemplate,supportTemplate,vinePixels,
   cordon,post,Y,run,fork,shoulder,tilt,fixingX,tau,headHeight,inset
@@ -131,8 +131,8 @@ function vineMaterial(u,map,training){
   const wax=rim.mul(rim).mul(marks.z).mul(centroid(ripen)).mul(vec3(.029,.034,.060))
   m.colorNode=centroid(color.mul(float(1).sub(u.wet.mul(.22)))).mul(pattern).add(wax)
   const wet=fruit.select(u.wet.mul(.28).add(.64),u.wet)
-  m.surface(leaf.select(.72,fruit.select(.055,0)),leaf.select(sky.mul(.82).add(.27),.86),
-    leaf.select(far.mul(.30),fruit.select(.03,.25)),wet)
+  m.surface(leaf.select(sky.mul(.72),0),leaf.select(sky.mul(.82).add(.27),.86),
+    leaf.select(far.mul(.30),fruit.select(.03,.25)),wet,{u,species:'vineyard',vein:detail.r})
   m.fieldNode=maps(u,gust.mul(wind),vigor,push,u.wet,stress,age)
   return m
 }
@@ -193,7 +193,7 @@ export function createVineyard(options={}){
     mesh.castShadow=castShadow
     mesh.visible=false
     group.add(mesh)
-    const b={mesh,data,count:0,include(values){
+    const b={mesh,data,count:0,range:{start:0,count:0},include(values){
       data.array.set(values,12*this.count++)
       geometry.boundingBox.union(box)
     }}
@@ -309,15 +309,13 @@ export function createVineyard(options={}){
         vines[variant][d<near*near?2:d<mid*mid?1:0].include(values)
       }
     }
-    for(const {mesh,data,count} of batches){
+    for(const {mesh,data,range,count} of batches){
       const g=mesh.geometry
       g.instanceCount=count
       mesh.visible=count>0
       if(!count)continue
       g.boundingBox.getBoundingSphere(g.boundingSphere)
-      data.clearUpdateRanges()
-      data.addUpdateRange(0,12*count)
-      data.needsUpdate=true
+      uploadPrefix(data,range,12*count)
     }
     previous.copy(clip)
     valid=true

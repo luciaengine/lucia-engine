@@ -8,6 +8,7 @@ export const beds = [-4, -3.32, -2.6, -2, -1.32, -.74, -.12, .37, .98, 1.65, 2.2
 // has its own block length, joint phase and repair colour.
 export function revetmentMaterial() {
   const material = new MeshStandardMaterial({ roughness: .88 })
+  material.color.setRGB(.34, .27, .19) // replaced by the WebGL shader
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `
       #include <common>

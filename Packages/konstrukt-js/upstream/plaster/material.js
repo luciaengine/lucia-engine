@@ -59,13 +59,13 @@ const vertexBody = `#include <project_vertex>
     vPlFace = plasterFace; vPlEdge = plasterEdge;
   #endif
   #ifdef PL_GROUND
-    vPlGround = plasterGround;
+    vPlGround = plasterGround * plUnit;
   #endif
 }`
 
 const fragmentHead = `#include <common>
 varying vec3 vPlWorld; varying vec3 vPlNormal; varying vec2 vPlWall;
-uniform sampler2D plTile, plAge, plSand; uniform vec4 plMeasure, plTurn, plAgeA, plAgeB, plAshlar, plBond; uniform vec3 plBase, plMasonColor, plMortar; uniform float plGround, plSpread, plVary, plPitch; uniform vec2 plRows, plRows2;
+uniform sampler2D plTile, plAge, plSand; uniform vec4 plMeasure, plTurn, plAgeA, plAgeB, plAshlar, plBond; uniform vec3 plBase, plMasonColor, plMortar; uniform float plUnit, plGround, plSpread, plVary, plPitch; uniform vec2 plRows, plRows2;
 vec2 plPx2;
 #ifdef PL_LOSS
 uniform sampler2D plMason; uniform vec4 plMasonSize;
@@ -155,7 +155,7 @@ float plHeight( vec2 w ) {
 #if PL_STEPS > 0
 float plShade( vec3 dir ) {
   float n = dot( dir, plN ); if ( n <= 0. ) return 1.;
-  vec2 go = vec2( dot( dir, plT ), dot( dir, plB ) ) / max( n, .04 ); float s = length( go ), room = max( plTop - plDepth, 0. ), near = ( 1. - smoothstep( float( PL_NEAR ) * .5, float( PL_NEAR ), length( vViewPosition ) ) ) * smoothstep( .3, .15, plFine / plPitch ), dark = 0.;
+  vec2 go = vec2( dot( dir, plT ), dot( dir, plB ) ) / max( n, .04 ); float s = length( go ), room = max( plTop - plDepth, 0. ), near = ( 1. - smoothstep( float( PL_NEAR ) * .5, float( PL_NEAR ), length( vViewPosition ) * plUnit ) ) * smoothstep( .3, .15, plFine / plPitch ), dark = 0.;
   float reach = min( room, .09 / max( s, .001 ) );
   if ( near > 0. ) { float j = fract( 52.98 * fract( dot( gl_FragCoord.xy, vec2( .0671, .00584 ) ) ) );
     for ( int i = 0; i < PL_STEPS; i++ ) { float k = ( float( i ) + .35 + .65 * j ) / float( PL_STEPS ); k *= k; float up = reach * k; dark = max( dark, ( plHeight( plAt + go * up ) - plDepth - up - .00012 ) / ( .0004 + .05 * s * up ) ); }
@@ -202,7 +202,7 @@ const fragmentBody = `#include <color_fragment>
   #if PL_STEPS > 0
   {
     // Parallax: walk along the view into the relief.
-    vec3 eye = normalize( vViewPosition ); float n = max( dot( eye, plN ), .12 ), close = ( 1. - smoothstep( float( PL_NEAR ) * .35, float( PL_NEAR ) * .7, length( vViewPosition ) ) ) * smoothstep( .3, .15, plFine / plPitch );
+    vec3 eye = normalize( vViewPosition ); float n = max( dot( eye, plN ), .12 ), close = ( 1. - smoothstep( float( PL_NEAR ) * .35, float( PL_NEAR ) * .7, length( vViewPosition ) * plUnit ) ) * smoothstep( .3, .15, plFine / plPitch );
 
     #if defined( PL_CORE ) && defined( PL_LOSS )
       bool walk = true; float sink = plSink;
@@ -322,7 +322,7 @@ export function createPlaster({ finish = 'smooth', colour, base = 0xb5a78e, weat
     plTile: { value: t.texture }, plAge: { value: set.age(D.age) }, plSand: { value: set.sand() }, plMason: { value: null }, plMasonSize: { value: new Vector4(1, 1, 1, .01) },
     plMeasure: { value: new Vector4(t.width, t.height, t.relief, t.slope) }, plRows: { value: new Vector2(t.rows || 1024, t.columns || 1024) }, plRows2: { value: new Vector2(1 / D.age, 0) }, plTurn: { value: new Vector4(Math.cos(angle), Math.sin(angle), r() * 9, r() * 9) }, plSpread: { value: t.spread }, plPitch: { value: t.pitch }, plVary: { value: variation },
     plAgeA: { value: new Vector4() }, plAgeB: { value: new Vector4() }, plBase: { value: new Color(base) }, plMasonColor: { value: new Color(masonColour ?? (masonry === 'brick' ? 0x8a5b48 : 0x8f8475)) }, plMortar: { value: new Color(mortarColour) },
-    plAshlar: { value: new Vector4(1, 1, 0, 0) }, plBond: { value: new Vector4() }, plGround: { value: ground }, plOrigin: { value: new Vector3(...origin) }, plUnit: { value: 1 / unit }, plSink: { value: lost + (blocks?.depth ?? 0) }, plClear: { value: lost + (blocks?.depth ?? 0) + (blocks?.rise ?? 0) }
+    plAshlar: { value: new Vector4(1, 1, 0, 0) }, plBond: { value: new Vector4() }, plGround: { value: ground / unit }, plOrigin: { value: new Vector3(...origin).divideScalar(unit) }, plUnit: { value: 1 / unit }, plSink: { value: lost + (blocks?.depth ?? 0) }, plClear: { value: lost + (blocks?.depth ?? 0) + (blocks?.rise ?? 0) }
   }
   if (blocks) uniforms.plAshlar.value.set(blocks.length, blocks.course, blocks.joint, blocks.depth)
   const made = new Map()

@@ -115,7 +115,7 @@ export const lavaShader=`
   vec3 grad=(bx*dx+by*dy)*(sign(det)*siteScale/max(abs(det),.00000000001));
   vec3 tilt=vec3(ridges.y+fine.y*.729*bands,.0,ridges.w+fine.w*.746*bands);
   vec3 n=normalize(baseN-grad*mix(.591+.152*sharp,.324,shape)+tilt*shape*mix(.45,1.06,cap)*bands);
-  vec3 eye=normalize(fyEye.xyz-p);
+  vec3 eye=normalize(fyEye.xyz-p*fyEye.w);
   vec3 sun=normalize(vec3(-.72,.383,-.41));
   float diffuse=max(.0,dot(n,sun));
   float glint=pow(max(.0,dot(n,normalize(sun+eye))),17.0);
@@ -137,7 +137,7 @@ export const lavaShader=`
   vec3 sheen=vec3(.052,.064,.079)*pow(grazing,3.8)*shape*(.236+.591*cap+.294*islands+.477*flake);
   vec3 color=rock*(1.0-.743*glow)+emission+sheen;
   float haze=smoothstep(8.0,24.0,distance(fyEye.xyz,p)/siteScale);
-  color=mix(color,vec3(.014,.012,.02)+vec3(.081,.017,.007)*red,haze*.31);
+  color=mix(color,vec3(.014,.012,.02)+vec3(.081,.017,.007)*red,haze*.31*fyEye.w);
   if(debug==1.0){color=vec3(shape,fresh,cracks);}
   if(debug==2.0){color=vec3(heat*glow,heat*fluid*fluid,crust);}
   if(debug==3.0){color=vec3(.5+curl.r,.5+plates.g,.5+fine.b);}

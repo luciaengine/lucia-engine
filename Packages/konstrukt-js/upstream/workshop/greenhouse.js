@@ -1,6 +1,7 @@
 import { DoubleSide } from 'three'
 import { updateDoorClearance } from './hinges.js'
 import { Assembly, beam, member, random, strand, vec, xyz } from '../crossings/geometry.js'
+import { backAndEdges } from '../paths/strip.js'
 
 const timber = 0x704830
 const timberLight = 0x936743
@@ -163,7 +164,8 @@ function crossProfile(s, frame, station) {
       { across: width / 2, y: base(width / 2), name: 'rightBase' },
     ].map(p => ({ ...p, point: world(station, p.across, p.y) }))
   }
-  const steps = profile === 'tunnel' ? 20 : 24
+  // Every second rib section lines up with a purlin and a glazing seam.
+  const steps = profile === 'tunnel' ? 16 : 20
   const sideY = across => profile === 'tunnel' ? base(across) : eaveY
   const first = { across: -width / 2, y: groundAt(station, -width / 2) + plinthHeight }
   const last = { across: width / 2, y: groundAt(station, width / 2) + plinthHeight }
@@ -239,6 +241,8 @@ function panel(model, role, material, color, corners, uvSize, info = {}) {
     }
     triangle(corners[0], corners[1], corners[2], [0, 0], [u, 0], [u, v])
     triangle(corners[0], corners[2], corners[3], [0, 0], [u, v], [0, v])
+    // Opaque plinths need a real inside face, unlike the two-sided glazing.
+    if (role === 'plinth-panel') backAndEdges(batch, corners, area1.normalize().multiplyScalar(-.045))
   })
 }
 
@@ -303,21 +307,23 @@ function frameMembers(model, s, frame) {
   for (const side of [-1, 1]) {
     const z = side * width / 2
     for (let i = 0; i < stations.length - 1; i++) {
-      const a = stations[i] + .045, b = stations[i + 1] - .045
+      const a = stations[i] + .015, b = stations[i + 1] - .015
       const baseCenters = [a, b].map(station => frame.world(station, z, frame.groundAt(station, z) + plinthHeight))
-      addMember(model, 'base-rail', frameMaterial, frameColor, baseCenters, across, .075, .075,
+      // Recess the side faces at the post joint to avoid coplanar patches.
+      addMember(model, 'base-rail', frameMaterial, frameColor, baseCenters, across, .07, .075,
         { side, bay: i })
     }
     const midCenters = stations.map(station => {
       const base = frame.groundAt(station, z) + plinthHeight
       return frame.world(station, z, base + (frame.eaveY - base) * .54)
     })
-    if (profile !== 'tunnel')
+    if (profile !== 'tunnel') {
       addMember(model, 'side-rail', frameMaterial, frameColor, midCenters, across, .052, .05, { side, fraction: .54 })
-    if (profile === 'gable') {
       const eaveCenters = stations.map(station => frame.world(station, z, frame.eaveY))
       addMember(model, 'eave-rail', frameMaterial, frameColor, eaveCenters, across, .07, .065, { side })
-      for (const fraction of [.34, .68]) {
+    }
+    if (profile === 'gable') {
+      for (const fraction of [1/3, 2/3]) {
         const centers = stations.map(station => sectionAt(s, frame, station,
           side * width / 2 * (1 - fraction)))
         addMember(model, 'roof-purlin', frameMaterial, frameColor, centers, across, .052, .045,
@@ -368,22 +374,22 @@ function addGlassWall(model, s, frame, stationA, stationB, side) {
   const role = skin === 'film' ? 'film-sheet' : 'glass-pane'
   const material = skin === 'film' ? 'film' : 'glass'
   const tint = skin === 'film' ? film : glass
-  const rows = 2
-  for (let row = 0; row < rows; row++) {
-    const fractionA = row / rows, fractionB = (row + 1) / rows
+  const cuts = [0, .54, 1]
+  for (let row = 0; row < cuts.length - 1; row++) {
+    const fractionA = cuts[row], fractionB = cuts[row + 1]
     const baseA = frame.groundAt(stationA, z) + plinthHeight
     const baseB = frame.groundAt(stationB, z) + plinthHeight
-    const top = frame.eaveY - .08
+    const top = frame.eaveY
     const yA0 = baseA + (top - baseA) * fractionA + .012
     const yA1 = baseA + (top - baseA) * fractionB - .012
     const yB0 = baseB + (top - baseB) * fractionA + .012
     const yB1 = baseB + (top - baseB) * fractionB - .012
     if (Math.min(yA1 - yA0, yB1 - yB0) < .035) continue
-    const p0 = frame.world(stationA + .045, z, yA0)
-    const p1 = frame.world(stationB - .045, z, yB0)
-    const p2 = frame.world(stationB - .045, z, yB1)
-    const p3 = frame.world(stationA + .045, z, yA1)
-    panel(model, role, material, tint, [p0, p1, p2, p3], [stationB - stationA - .09, Math.max(yA1 - yA0, yB1 - yB0)],
+    const p0 = frame.world(stationA + .015, z, yA0)
+    const p1 = frame.world(stationB - .015, z, yB0)
+    const p2 = frame.world(stationB - .015, z, yB1)
+    const p3 = frame.world(stationA + .015, z, yA1)
+    panel(model, role, material, tint, [p0, p1, p2, p3], [stationB - stationA - .03, Math.max(yA1 - yA0, yB1 - yB0)],
       { side, bay: Math.round(stationA / ((stationB - stationA) || 1)), row })
   }
 }
@@ -399,15 +405,15 @@ function addGableRoofPanes(model, s, frame, stationA, stationB, side) {
   for (let j = 0; j < segments; j++) {
     // The vent sash replaces this pane. It never sits on top of a second glass layer.
     if (ventBay && j === 1) continue
-    const f0 = j / segments + .015, f1 = (j + 1) / segments - .015
+    const f0 = j / segments, f1 = (j + 1) / segments
     const across0 = side * width / 2 * (1 - f0)
     const across1 = side * width / 2 * (1 - f1)
-    const a0 = sectionAt(s, frame, stationA + .045, across0)
-    const a1 = sectionAt(s, frame, stationA + .045, across1)
-    const b0 = sectionAt(s, frame, stationB - .045, across0)
-    const b1 = sectionAt(s, frame, stationB - .045, across1)
+    const a0 = sectionAt(s, frame, stationA + .025, across0)
+    const a1 = sectionAt(s, frame, stationA + .025, across1)
+    const b0 = sectionAt(s, frame, stationB - .025, across0)
+    const b1 = sectionAt(s, frame, stationB - .025, across1)
     panel(model, role, material, tint, [a0, b0, b1, a1],
-      [stationB - stationA - .09, Math.hypot(a1.x - a0.x, a1.y - a0.y)],
+      [stationB - stationA - .05, a1.distanceTo(a0)],
       { side, bay: stationA, roofRow: j })
   }
 }
@@ -422,14 +428,16 @@ function addCurvedPanes(model, s, frame, stationA, stationB) {
   const ventBay = s.roofVents && profile === 'arched' && bayIndex === s.ventBayIndex
   for (let j = 0; j < divisions; j++) {
     if (ventBay && j === Math.floor(divisions / 2) - 1) continue
-    const t0 = j / divisions + .012, t1 = (j + 1) / divisions - .012
+    // Measure to the rail centres. Percentage insets left daylight on
+    // every side and a particularly large gap at the vertical spring.
+    const t0 = j / divisions, t1 = (j + 1) / divisions
     const z0 = -width / 2 + width * t0, z1 = -width / 2 + width * t1
-    const p0 = sectionAt(s, frame, stationA + .045, z0)
-    const p1 = sectionAt(s, frame, stationB - .045, z0)
-    const p2 = sectionAt(s, frame, stationB - .045, z1)
-    const p3 = sectionAt(s, frame, stationA + .045, z1)
+    const p0 = sectionAt(s, frame, stationA + .015, z0)
+    const p1 = sectionAt(s, frame, stationB - .015, z0)
+    const p2 = sectionAt(s, frame, stationB - .015, z1)
+    const p3 = sectionAt(s, frame, stationA + .015, z1)
     const arcLength = Math.hypot(p3.x - p0.x, p3.y - p0.y, p3.z - p0.z)
-    panel(model, role, material, tint, [p0, p1, p2, p3], [stationB - stationA - .09, arcLength],
+    panel(model, role, material, tint, [p0, p1, p2, p3], [stationB - stationA - .03, arcLength],
       { bay: stationA, acrossStart: z0, acrossEnd: z1 })
   }
 }
@@ -438,8 +446,8 @@ function addPlinthPanes(model, s, frame, stationA, stationB, side) {
   if (s.plinthHeight < .04) return
   const z = side * s.width / 2
   const a0 = frame.groundAt(stationA, z), a1 = frame.groundAt(stationB, z)
-  const p0 = frame.world(stationA + .018, z, a0)
-  const p1 = frame.world(stationB - .018, z, a1)
+  const p0 = frame.world(stationA + .018, z, frame.groundAt(stationA + .018, z) - .015)
+  const p1 = frame.world(stationB - .018, z, frame.groundAt(stationB - .018, z) - .015)
   const p2 = frame.world(stationB - .018, z, a1 + s.plinthHeight)
   const p3 = frame.world(stationA + .018, z, a0 + s.plinthHeight)
   const corners = side < 0 ? [p0, p3, p2, p1] : [p0, p1, p2, p3]
@@ -490,7 +498,7 @@ function swingOpening(s, frame, station, outward) {
 function addEndPanels(model, s, frame, end) {
   const { width, profile, skin, plinthHeight, door, doorAt, doorWidth } = s
   const station = end === 'start' ? 0 : s.length
-  const panelStation = end === 'start' ? .035 : s.length - .035
+  const panelStation = end === 'start' ? .012 : s.length - .012
   const role = skin === 'film' ? 'film-sheet' : 'glass-pane'
   const material = skin === 'film' ? 'film' : 'glass'
   const tint = skin === 'film' ? film : glass
@@ -506,7 +514,7 @@ function addEndPanels(model, s, frame, end) {
   const across = [...breaks].sort((a, b) => a - b)
   const mullionMaterial = profile === 'gable' ? 'wood' : 'metal'
   const mullionColor = profile === 'gable' ? timberLight : metal
-  if (profile === 'gable') for (const z of across.slice(1, -1)) {
+  if (skin === 'glass') for (const z of across.slice(1, -1)) {
     if (doorHere && Math.abs(z) <= halfDoor + .115) continue
     const bottom = frame.groundAt(station, z) + plinthHeight
     const top = topAtAcross(s, frame, station, z)
@@ -516,7 +524,8 @@ function addEndPanels(model, s, frame, end) {
       { info: { end, across: z } })
   }
   for (let i = 0; i < across.length - 1; i++) {
-    const z0 = across[i] + .012, z1 = across[i + 1] - .012
+    const z0 = across[i] + (skin === 'glass' || i === 0 ? .012 : 0)
+    const z1 = across[i + 1] - (skin === 'glass' || i === across.length - 2 ? .012 : 0)
     if (z1 - z0 < .025) continue
     const mid = (z0 + z1) / 2
     const inDoor = doorHere && Math.abs(mid) < halfDoor - .005
@@ -529,19 +538,19 @@ function addEndPanels(model, s, frame, end) {
     const doorTop1 = (opening?.sillY ?? floor1) + height
     const paneBottom0 = inDoor ? Math.max(base0, doorTop0) : base0
     const paneBottom1 = inDoor ? Math.max(base1, doorTop1) : base1
-    const a = frame.world(panelStation, z0, paneBottom0 + .012)
-    const b = frame.world(panelStation, z1, paneBottom1 + .012)
-    const c = frame.world(panelStation, z1, top1 - .025)
-    const d = frame.world(panelStation, z0, top0 - .025)
+    const a = frame.world(panelStation, z0, paneBottom0)
+    const b = frame.world(panelStation, z1, paneBottom1)
+    const c = frame.world(panelStation, z1, top1 - .008)
+    const d = frame.world(panelStation, z0, top0 - .008)
     if (c.y > b.y + .035 && d.y > a.y + .035) {
       panel(model, role, material, tint, [a, b, c, d], [z1 - z0, Math.max(c.y - b.y, d.y - a.y)],
         { end, acrossStart: z0, acrossEnd: z1, aboveDoor: inDoor })
     }
     if (!inDoor && plinthHeight > .04) {
-      const q0 = frame.world(panelStation, z0, floor0 + .002)
-      const q1 = frame.world(panelStation, z1, floor1 + .002)
-      const q2 = frame.world(panelStation, z1, base1 - .003)
-      const q3 = frame.world(panelStation, z0, base0 - .003)
+      const q0 = frame.world(panelStation, z0, frame.groundAt(panelStation, z0) - .015)
+      const q1 = frame.world(panelStation, z1, frame.groundAt(panelStation, z1) - .015)
+      const q2 = frame.world(panelStation, z1, base1)
+      const q3 = frame.world(panelStation, z0, base0)
       const corners = end === 'start' ? [q0, q1, q2, q3] : [q0, q3, q2, q1]
       panel(model, 'plinth-panel', 'stone', stone, corners, [z1 - z0, plinthHeight], { end })
     }
@@ -890,8 +899,9 @@ export function buildGreenhouse(kind, points, options = {}, heightAt = () => 0, 
       }
     } else {
       addCurvedPanes(model, s, frame, a, b)
-      if (profile === 'arched') {
-        for (const side of [-1, 1]) addPlinthPanes(model, s, frame, a, b, side)
+      for (const side of [-1, 1]) {
+        addPlinthPanes(model, s, frame, a, b, side)
+        if (profile === 'arched') addGlassWall(model, s, frame, a, b, side) // the arch starts at the eave
       }
     }
   }

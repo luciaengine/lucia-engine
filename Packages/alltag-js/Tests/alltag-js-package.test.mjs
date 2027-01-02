@@ -19,8 +19,8 @@ import {
   waterPlane,
 } from '../web/index.mjs';
 
-test('catalog exposes all 460 kinds across 3 families and 50 collections', () => {
-  assert.equal(kinds.length, 460);
+test('catalog exposes all 495 kinds across 3 families and 53 collections', () => {
+  assert.equal(kinds.length, 495);
   assert.deepEqual([...families], ['garden', 'market', 'street']);
 
   const collections = new Set();
@@ -32,7 +32,7 @@ test('catalog exposes all 460 kinds across 3 families and 50 collections', () =>
     else coreCount++;
   }
   assert.equal(coreCount, 41);
-  assert.equal(collections.size, 50);
+  assert.equal(collections.size, 53);
   assert.ok(isTool('spade'));
   assert.ok(isTool('rake'));
   assert.equal(isTool('wheelbarrow'), false);

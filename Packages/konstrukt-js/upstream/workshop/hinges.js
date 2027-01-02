@@ -111,10 +111,7 @@ export function doorPose(door, angle, turn) {
     colliderBounds: glazingCorners ? panelCollider(glazingCorners) : door.obstruction.colliderBounds,
   } : null
   const clearance = doorClearance(door, resolved, corners)
-  if (door.clearance?.colliderBounds) {
-    clearance.colliderBounds = union(clearance.colliderBounds,
-      boundsOf(moved(cornersOf(door.clearance.colliderBounds), door, resolved, turn)))
-  }
+  keepCollider(clearance, door, resolved, turn)
   return {
     ...door,
     angle: resolved,
@@ -123,6 +120,18 @@ export function doorPose(door, angle, turn) {
     obstruction,
     clearance,
   }
+}
+
+// The built box covers parts beyond the corners. It is kept with its angle, so that
+// a chain of poses turns that box and not the box round the box of the pose before.
+function keepCollider(clearance, joint, angle, turn) {
+  const colliderBounds = joint.clearance?.colliderBounds
+  const built = joint.clearance?.builtCollider ?? (colliderBounds && { bounds: colliderBounds, angle: joint.angle })
+  if (!built) return
+  clearance.builtCollider = built
+  clearance.colliderBounds = union(clearance.colliderBounds,
+    // A given `turn` starts at the pose of `joint`; from the built pose only the hinge itself is known.
+    boundsOf(moved(cornersOf(built.bounds), { ...joint, angle: built.angle }, angle, built.angle === joint.angle ? turn : undefined)))
 }
 
 function ventClearance(vent, angle, corners) {
@@ -157,10 +166,7 @@ export function ventPose(vent, angle, turn) {
     colliderBounds: glazingCorners ? panelCollider(glazingCorners) : vent.obstruction.colliderBounds,
   } : null
   const clearance = ventClearance(vent, resolved, corners)
-  if (vent.clearance?.colliderBounds) {
-    clearance.colliderBounds = union(clearance.colliderBounds,
-      boundsOf(moved(cornersOf(vent.clearance.colliderBounds), vent, resolved, turn)))
-  }
+  keepCollider(clearance, vent, resolved, turn)
   return {
     ...vent,
     angle: resolved,

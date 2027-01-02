@@ -66,7 +66,9 @@ function wallMaterial(u,info){
   if(trained)attachClimberDetail(mat,organ,grape||info.species==='ivy'||info.species==='bostonIvy')
   const exposure=leaf.select(.92,.73)
   const film=grape?kind.equal(4).select(wet.mul(.4).add(.46),wet):wet
-  mat.surface(tint.a,exposure,smoothstep(3,10,length(hinge.xyz.sub(u.eye))).mul(.22),trained?film.max(.085):film)
+  const petal=kind.equal(3)
+  mat.surface(leaf.or(petal).select(tint.a,0),exposure,smoothstep(3,10,length(hinge.xyz.sub(u.eye))).mul(.22),
+    trained?film.max(.085):film,{u,species:info.species,petal,evergreen:info.profile.evergreen||info.species==='ivy'})
   mat.fieldNode=maps(u,pressure,shade,float(0),wet,u.stress,age)
   return mat
 }
@@ -172,7 +174,8 @@ export function createWallPlant(options={}){
     frustum.setFromProjectionMatrix(clip,camera.coordinateSystem,camera.reversedDepth)
     box.copy(bounds).expandByPoint(local.set(0,0,0)).expandByScalar(.095)
     box.min.multiplyScalar(scale);box.max.multiplyScalar(scale)
-    const visible=!bounds.isEmpty()&&d<distance&&u.growth.value>0&&frustum.intersectsBox(box)
+    // A plant out of the picture may still throw its shadow into it.
+    const visible=!bounds.isEmpty()&&d<distance&&u.growth.value>0&&(castShadow||frustum.intersectsBox(box))
     if(active)active.visible=false
     if(visible){
       active=load(level);active.visible=true
@@ -186,7 +189,7 @@ export function createWallPlant(options={}){
   return {group,outline,update,setConditions:state.setConditions,
     setGrowth(value){u.growth.value=unit(value,'growth')},
     setHeight(value){
-      if(info.group==='climber'&&(options.clearanceAt||options.support||options.supportAt)&&value!==height){
+      if(info.group==='climber'&&(options.depthAt||options.clearanceAt||options.support||options.supportAt)&&value!==height){
         throw new RangeError('Rebuild fitted climbers at the new height to preserve clearance')
       }
       u.height.value=positive(value,'height')

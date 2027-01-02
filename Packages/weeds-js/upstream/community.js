@@ -246,7 +246,8 @@ export function createCommunity(options){
     cx=x;cz=z
     return s
   }
-  const common={contacts:options.contacts,heightAt,surfaceAt:options.surfaceAt,season,fruit:options.fruit,windExposureAt,windDirection,extent,quality,receiveShadow,wetness,drought,maturity,growth,cutHeight}
+  const common={contacts:options.contacts,heightAt,surfaceAt:options.surfaceAt,season,fruit:options.fruit,windExposureAt,windDirection,extent,quality,receiveShadow,wetness,drought,maturity,growth,cutHeight,
+    translucency:options.translucency}
   function add(field,meters){
     group.add(field.group)
     layers.push({field,meters})

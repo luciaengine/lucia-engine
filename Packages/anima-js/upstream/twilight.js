@@ -1,5 +1,5 @@
 import {Matrix4,Vector2,Vector3} from 'three'
-import {makeFrame,orient,offset,smooth,TAU,makeSurface} from './frame.js'
+import {makeFrame,orient,offset,smooth,TAU,makeSurface,followPath} from './frame.js'
 import { flightTrace, wingMotion } from './insect-flight-tracks.js'
 import {canSignal} from './litter.js'
 import {solver} from './joints.js'
@@ -134,7 +134,7 @@ export function makeTwilight({model,water,ground,phase=0,path}={}) {
   const here=new Vector2(),before=here.clone(),after=here.clone(),front=new Vector3()
   const centre=makeFrame(),frame=makeFrame()
   function curve(t,out) {
-    if(path) {path(t,out);return}
+    if(path) {followPath(path,t,out);return}
     if(beetle){
       const a=phase+t*1.737+.085*Math.sin(2.62*t+phase)
       out.set(.221*Math.sin(a),.193*Math.cos(a)+.019*Math.sin(a*2.38))
@@ -155,7 +155,8 @@ export function makeTwilight({model,water,ground,phase=0,path}={}) {
       0.082+0.0059*Math.sin(3.453*t+phase)+0.0012*Math.sin(6.142*t)
     front.copy(frame.forward).multiplyScalar(after.x-before.x).addScaledVector(frame.across,after.y-before.y)
     orient(pose,frame.up,front)
-    offset(pose.position,{...frame,position:centre.position},0,rise,0)
+    frame.position.copy(centre.position)
+    offset(pose.position,frame,0,rise,0)
     pose.seconds=t
     pose.pitch=input.pitch??(beetle?.087+.102*Math.cos(1.54*t+phase):bat?.187*Math.cos(3.481*t+phase):.07+.219*Math.sin(2.262*t+phase))
     pose.bank=input.bank??(beetle?.156+.083*Math.sin(2.96*t+phase):bat?.48*Math.sin(1.54*t+phase+.36):.18*Math.sin(t*3.827+phase))

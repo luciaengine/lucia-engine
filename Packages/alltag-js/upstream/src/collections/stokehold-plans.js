@@ -94,7 +94,7 @@ const poses = {
     const t=s.lid,u=Math.min(1,Math.max(0,(t-.2)/.25)),v=Math.max(0,(t-.45)/.55)
     // The bail falls aside first. The cup lifts straight off, turns over and stands beside the can.
     const e=v*v*(3-2*v),flip=Math.PI*e,h=.148+.062*u
-    rigs.lid=hinge(Z,-flip,O,[.150*e,(h+.10*Math.sin(Math.PI*e))*(1-e)+(.058+.10*Math.sin(Math.PI*e))*e,0])
+    rigs.lid=hinge(Z,-flip,O,[.150*e,(h+.10*Math.sin(Math.PI*e))*(1-e)+(.0515+.10*Math.sin(Math.PI*e))*e,0])
     rigs.bail=hinge(X,Math.max(1-s.bail,Math.min(1,t/.2))*1.75,O,[0,m.pivot,0])
     for (const i of signs) {contact('x.'+i,[i*.052,0,0],'fixed',.004);contact('z.'+i,[0,0,i*.052],'fixed',.004)}
     anchor('grip','hand',[0,m.rise,0],'bail',X,Y)

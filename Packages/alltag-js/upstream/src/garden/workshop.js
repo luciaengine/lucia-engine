@@ -151,19 +151,29 @@ function rack(b,m) {
     wear:(x,y,z,ny)=>Math.min(1,.08+.4*touch(x)+.16*Math.max(0,ny)),
     dirt:(x,y)=>Math.min(1,.12+.24*touch(x))})
   for (const s of signs) {
-    b.rod('lag.'+s,'steel',[s*.558,.05,0],[s*.558,.05,.058],.008,{n:6,wear:.28})
-    if (!b.far) b.rod('lag.slot.'+s,'zinc',[s*.558-.003,.05,.063],[s*.558+.003,.05,.063],.0012,{n:6})
+    b.rod('washer.'+s,'zinc',[s*.558,.05,.049],[s*.558,.05,.053],.017,{n:b.detail(24,12,8),dirt:.38})
+    b.rod('lag.'+s,'steel',[s*.558,.05,.002],[s*.558,.05,.058],.008,{n:6,wear:.28})
+    if (!b.far) b.rod('lag.slot.'+s,'zinc',[s*.558-.003,.05,.058],[s*.558+.003,.05,.058],.0012,{n:6})
+  }
+  for (const s of signs) {
+    b.rod('cleat.bead.'+s,'wood',[-.617,.052+s*.041,.049],[.617,.052+s*.041,.049],.003,
+      {n:b.detail(10,6,4),color:0x674428,wear:.47})
   }
   for (let j=0;j<m.count;j++) {
     const x=(j-1)*m.spacing
-    b.box('cleat.rub.'+j,'wood',[x,.052,.0511],[.062,.057,.0018],
+    b.box('cleat.rub.'+j,'wood',[x,.052,.0504],[.056,.054,.001],
       {color:0xa78354,radius:.006,wear:.52,dirt:.16})
     b.box('hook.plate.'+j,'steel',[x,.055,.053],[.052,.05,.006],{color:0x77796f,radius:.003,wear:.38})
     if (!b.far) for (const s of signs) b.ball('hook.screw.'+j+'.'+s,'zinc',
-      [x+s*.015,.055,.058],.0035,{n:8,wear:.3})
+      [x+s*.017,.055,.056],.0045,{n:8,wear:.3})
+    b.rod('hook.socket.'+j,'steel',[x,.055,.056],[x,.055,.079],.010,{n:b.detail(16,10,6),wear:.42})
+    b.rod('hook.brace.'+j,'steel',[x,.034,.056],[x,.054,.107],.004,{n:8})
     const path=[[x,.055,.057],[x,.055,.132],[x,.055,.145],[x,.075,.153],[x,.087,.148],[x,.087,.128]]
     b.tube('hook.'+j,'steel',bend(path,.016),.0055,{color:0x64675f,wear:(px,y,z)=>
       Math.min(1,.18+.35*smooth(.08,.14,z)+.16*smooth(.06,.085,y)),dirt:.12})
+    b.rod('hook.grip.'+j,'rubber',[x,.055,.078],[x,.055,.132],.0078,{color:0x382e28,wear:.53})
+    if (!b.far) for (const z of [.082,.126]) b.rod('grip.rib.'+j+'.'+z,'rubber',
+      [x,.055,z],[x,.055,z+.003],.0086,{n:10,color:0x261f1b,wear:.52})
     b.ball('hook.end.'+j,'steel',[x,.087,.128],.0058,{wear:.38})
   }
 }

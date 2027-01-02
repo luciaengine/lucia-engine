@@ -1,7 +1,6 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Modified to validate the optional suspended silt fraction.
 // Priority flood from the open boundary. The first path reaching a vertex
 // minimises its highest saddle. Use only edges present in the terrain mesh.
 export function fillBasins(grid, options) {

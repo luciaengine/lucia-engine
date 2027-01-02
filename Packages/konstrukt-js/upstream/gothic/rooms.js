@@ -66,7 +66,7 @@ export function fan(mesh, foot, ends, { sweep = 80, steps = 18, web = 'vault', z
   counts({ steps, ribs })
   const a = sweep * Math.PI / 180, curve = e => Array.from({ length: steps + 1 }, (_, i) => { const t = lerp(start, 1, i / steps) * a, k = (1 - Math.cos(t)) / (1 - Math.cos(a)), h = Math.sin(t) / Math.sin(a); return V(lerp(foot.x, e.x, k), lerp(foot.y, e.y, h), lerp(foot.z, e.z, k)) })
   const mid = ends.reduce((s, e) => s.add(e), V(0, 0, 0)).divideScalar(ends.length), out = mid.clone().sub(foot).setY(0).normalize()
-  const lines = ends.map(curve), first = lines[0][5], last = lines.at(-1)[5], turn = first.clone().sub(foot).cross(last.clone().sub(foot)).y
+  const lines = ends.map(curve), k = Math.min(5, steps), first = lines[0][k], last = lines.at(-1)[k], turn = first.clone().sub(foot).cross(last.clone().sub(foot)).y
   mesh.loft(turn > 0 ? lines : [...lines].reverse(), web, { crease: 60 })
   const up = p => out.clone().multiplyScalar(.6).add(V(p.x - foot.x, 0, p.z - foot.z).normalize().multiplyScalar(.6)).add(V(0, -1, 0).multiplyScalar(lerp(.05, 1.4, (p.y - foot.y) / (mid.y - foot.y))))
   lines.forEach((l, i) => { if (i % ribs === 0) rib(mesh, l, width, depth, zone, up) })
@@ -96,15 +96,15 @@ export function timberTruss(mesh, f, s, { half = 4, foot = 12, plate = 15, ridge
   for (const [x, w] of [[-.95, .38], [-.33, .42], [.33, .42], [.95, .38]]) { const top = roofAt(Math.abs(x) + w / 2) - .4; if (top - y1 > .6) holes.push(openingOutline({ s: s + x, y: y1 + .2, w, h: Math.min(1.35, top - y1 - .2), head: 'trefoil', rise: w * .8 })) }
   for (const k of [-1, 1]) { const x = h + (half - h) * .42; const top = roofAt(x + .2) - .3; if (top - plate > .5) holes.push(openingOutline({ s: s + k * x, y: plate + .15, w: .42, h: top - plate - .15, head: 'trefoil', rise: .35 })) }
   mesh.slab(f, outline, -thickness / 2, thickness / 2, zone, { holes, back: true, edge: .025, holeEdge: [[.05, 0], [.03, .015], [.01, .05], [0, .08]], backEdge: .025 })
-  for (const g of [f.out(thickness / 2), new Frame([f.at(f.length, 0, -thickness / 2).x, f.at(f.length, 0, -thickness / 2).z], [f.at(0, 0, -thickness / 2).x, f.at(0, 0, -thickness / 2).z])]) {
+  for (const g of [f.out(thickness / 2), new Frame([f.at(f.length, 0, -thickness / 2).x, f.at(f.length, 0, -thickness / 2).z], [f.at(0, 0, -thickness / 2).x, f.at(0, 0, -thickness / 2).z], f.y)]) {
     const c = g.length - s, m = Math.abs(g.x - f.at(0, 0, thickness / 2).x) + Math.abs(g.z - f.at(0, 0, thickness / 2).z) < .01 ? s : c
     for (const p of [[...big.map(([x, y]) => [m - x, y]), ...big.slice(0, -1).reverse().map(([x, y]) => [m + x, y])], small.map(([x, y]) => [m - x, y]), [...small].reverse().map(([x, y]) => [m + x, y])]) mesh.strip(g, p, labelProfile(.027, .2, -.01, .1), zone, { crease: 48 })
     mesh.box(g, m - half, m + half, plate - .12, plate + .1, 0, .07, zone); mesh.box(g, m - (half - .3) * (1 - collar), m + (half - .3) * (1 - collar), y1 - .1, y1 + .1, 0, .07, zone)
   }
   for (const k of [-1, 1]) {
     const p = f.at(s + k * h, 0), q = f.at(s + k * (half - .14), 0)
-    mesh.lathe([p.x, 0, p.z], [[0, plate - 1.75], [.06, plate - 1.7], [.17, plate - 1.5], [.1, plate - 1.38], [.2, plate - 1.2], [.24, plate - 1.0], [.24, plate - .9], [.17, plate - .85]], zone, { sides: 20 })
-    mesh.lathe([q.x, 0, q.z], [[0, foot - .75], [.12, foot - .6], [.09, foot - .5], [.2, foot - .2], [.24, foot], [.2, foot + .1]], zone, { sides: 20 })
+    mesh.lathe([p.x, f.y, p.z], [[0, plate - 1.75], [.06, plate - 1.7], [.17, plate - 1.5], [.1, plate - 1.38], [.2, plate - 1.2], [.24, plate - 1.0], [.24, plate - .9], [.17, plate - .85]], zone, { sides: 20 })
+    mesh.lathe([q.x, f.y, q.z], [[0, foot - .75], [.12, foot - .6], [.09, foot - .5], [.2, foot - .2], [.24, foot], [.2, foot + .1]], zone, { sides: 20 })
   }
 }
 /** Stone or timber balustrade of cusped openings that may climb: from [s0, y0] to [s1, y1]. */

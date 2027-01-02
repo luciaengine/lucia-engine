@@ -8,7 +8,7 @@
     "name": "WeedsJS",
     "url": "https://github.com/maxliebscher/WeedsJS.git",
     "ref": "HEAD",
-    "commit": "67726edff2b001a8e9339b94774af5aaf0f39a2b",
+    "commit": "281e926e51fc6820b292cac3c4196df556bc02d0",
     "track": "ref"
   },
   "description": "Procedural grass meadows, row crops, vineyards, wildflower habitats, surface moss and lichens, and wind-coupled vegetation fields for native C++ scenes and Three.js web exports. Includes MIT-licensed code adapted from WeedsJS; not affiliated with its upstream authors.",

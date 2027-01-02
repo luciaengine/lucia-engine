@@ -1,7 +1,13 @@
 // Woods and orchards for the classic WebGLRenderer: every tree picks its detail by distance, crowns move in the wind and
 // leaves let the light through. Metres, y up. Needs only Three.js and trees from `weedsjs/trees`.
 import * as THREE from 'three'
+import {overlap} from './grove-range.js'
+import {createMatureGrove} from './mature-grove.js'
 import {growTree} from './trees.js'
+import {bindLeafColour,patchLeafShader} from './transmission.js'
+import {unit} from './seed.js'
+
+export {createMatureGrove}
 
 /** Reach of the details in metres for a tree of ordinary size. */
 export const groveReach=Object.freeze({full:20,mid:50,low:130,far:Infinity})
@@ -20,9 +26,10 @@ const BEND=`
     if(loose>0.){vec3 q=p*1.7+phase;d+=vec3(sin(t*3.1+q.x+q.y),.6*sin(t*3.7+q.z),cos(t*2.9+q.z-q.y))*strength*.035*min(1.,h*.5);}
     return d;}`
 
-function moving(source,shared,glow,band){
-  const leaf=glow!==null,m=source.clone(),before=source.onBeforeCompile
-  m.customProgramCacheKey=()=>'weedsjs-grove-'+(leaf?'leaf':'wood')+Boolean(band)+source.customProgramCacheKey()
+function moving(source,shared,leaf,band,info){
+  const m=source.clone(),before=source.onBeforeCompile
+  const variant=info.tissue?'mixed':info.species==='willow'?'willow':'plain'
+  m.customProgramCacheKey=()=>'weedsjs-grove-'+(leaf?'leaf':'wood')+Boolean(band)+variant+source.customProgramCacheKey()
   m.onBeforeCompile=(s,r)=>{
     before?.call(source,s,r);Object.assign(s.uniforms,shared)
     const bend=`transformed+=inverse(mat3(modelMatrix)*mat3(instanceMatrix))*groveBend(stood,rootAt,${leaf?'1.':'0.'});`
@@ -81,6 +88,7 @@ function moving(source,shared,glow,band){
           float vein=abs(fract(15.*vBark.w-1.6*vDamp+.12*sin(40.*vBark.w))-.5);
           float detail=1.-smoothstep(1.6,4.8,vRange);
           float secondary=(1.-smoothstep(.0,.11,vein))*(1.-vDamp);
+          weedsVein=detail*max(rib,.6*secondary);
           diffuseColor.rgb+=vec3(.125,.14,.037)*(rib+.23*secondary)*detail;
           diffuseColor.rgb*=1.+detail*(.12-.19*vDamp);
         }
@@ -109,45 +117,60 @@ function moving(source,shared,glow,band){
           diffuseColor.rgb=mix(bark,diffuseColor.rgb,smoothstep(9.,30.,vRange));
         }`}`)
     }
-    if(!leaf)return
+    if(!leaf||m.isMeshDepthMaterial)return
     // Leaves shade by the crown they belong to, so the back of a blade is not turned into the dark.
     s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nuniform float uGlow;')
       .replace('#include <normal_fragment_begin>','vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;float faceDirection=1.;')
-      .replace('#include <lights_fragment_begin>',THREE.ShaderChunk.lights_fragment_begin.replaceAll('RE_Direct( directLight,',`reflectedLight.directDiffuse+=directLight.color*diffuseColor.rgb*vec3(1.05,1.15,.55)*uGlow*(.25+.75*pow(saturate(dot(directLight.direction,-geometryViewDir)),2.))*RECIPROCAL_PI*saturate(.65-.5*dot(geometryNormal,directLight.direction));
-        RE_Direct( directLight,`))
+    // A caller can supply a leaf material already using the shared helper.
+    // Preserve its pigment and apply the grove strength exactly once.
+    if(s.fragmentShader.includes('vec3 weedsLeafTransmission(')){
+      s.fragmentShader=s.fragmentShader.replaceAll('+=weedsLeafTransmission(','+=uGlow*weedsLeafTransmission(')
+    }else{
+      patchLeafShader(s,{pass:'uGlow*'+bindLeafColour(s,info)})
+    }
   }
   return m
 }
 
 /**
+ * Pass a flat list of live mature trees for a mature grove, or use the level arrays below.
  * Plants `species`, each a list of levels `{tree, upTo}` sorted from near to far, at `places` as for `plantTrees`.
  * A level can hold `{card, upTo}` with a card from `weedsjs/cards`. A place is
  * `{at:[x,y,z], tree, turn, scale, tall, tone}`. Call `update(camera, seconds, wind)` once per picture.
  * A level may bring its own `wood` and `leaves` materials. `cull` draws only the trees that the camera of `update` can see,
  * while shadow maps still get all of them.
  */
-export function createGrove(species,places,{wood,leaves,glow=.8,slack=.12,cull=false}={}){
+export function createGrove(species,places,options={}){
+  if(species.some(tree=>!Array.isArray(tree)))return createMatureGrove(species,places,options)
+  const {wood,leaves,glow=1,translucency=glow,slack=.12,cull=false}=options
+  unit(translucency,'translucency')
   if(!species.length||species.some(l=>!l.length||l.some((v,i)=>!(v.upTo>(i?l[i-1].upTo:0)))||l.at(-1).upTo!==Infinity))throw new RangeError('Levels need a rising reach that ends with Infinity')
   if(places.some(p=>!species[p.tree??0]))throw new RangeError('A place names a tree that does not exist')
   if(species.some(l=>l.some(v=>!v.card&&(!(v.wood??wood)||!(v.leaves??leaves)))))throw new RangeError('A grove needs a material for wood and one for leaves')
-  const group=new THREE.Group(),shared={uWind:{value:new THREE.Vector4(1,0,.4,0)},uGlow:{value:glow}},mats=new Map(),o=new THREE.Object3D(),tone=new THREE.Color()
+  const group=new THREE.Group(),shared={uWind:{value:new THREE.Vector4(1,0,.4,0)},uGlow:{value:translucency}},mats=new Map(),o=new THREE.Object3D(),tone=new THREE.Color()
   group.name='grove'
-  const skin=(m,leaf,band)=>{const k=m.uuid+leaf+(band?band.x+","+band.y:"");if(!mats.has(k))mats.set(k,moving(m,shared,leaf?glow:null,band));return mats.get(k)}
+  const skin=(m,leaf,band,info={})=>{
+    const k=m.uuid+leaf+(band?band.x+","+band.y:"")+(leaf?info.species+'/'+info.season+'/'+!!info.tissue:'')
+    if(!mats.has(k))mats.set(k,moving(m,shared,leaf,band,info))
+    return mats.get(k)
+  }
   const shapes=l=>l.card?[l.card.geometry]:[l.tree.wood,l.tree.leaves]
   const rows=places.map(p=>{const k=p.scale??1;o.position.set(...p.at);o.rotation.set(0,p.turn??0,0);o.scale.set(k,k*(p.tall??1),k);o.updateMatrix();return{at:new THREE.Vector3(...p.at),kind:p.tree??0,size:Math.max(k,.01),tone:p.tone??1,matrix:o.matrix.clone(),level:-1,ball:null}})
   const depth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking,side:THREE.DoubleSide})
+  const cards=[]
   const sets=species.map((levels,kind)=>{
     const mine=rows.filter(r=>r.kind===kind)
     const fade=levels.every(l=>l.tree?.wood.attributes.willowSway)
     const meshes=levels.map((l,j)=>shapes(l).map((g,i)=>{
       const band=g.attributes.willowSway
         ?new THREE.Vector2(fade&&j?levels[j-1].upTo:-1,!fade||l.upTo===Infinity?1e20:l.upTo):null
-      const material=l.card?.material??skin(i?l.leaves??leaves:l.wood??wood,i,band)
+      const material=l.card?.material??skin(i?l.leaves??leaves:l.wood??wood,i,band,g.userData)
       const m=new THREE.InstancedMesh(g,material,Math.max(1,mine.length))
       m.setColorAt(0,tone.setScalar(1))
-      m.count=0;m.castShadow=true;m.receiveShadow=!l.card
-      if(l.card)m.customDepthMaterial=l.card.shadow
-      else if(band)m.customDepthMaterial=skin(depth,0,band)
+      m.count=0;m.castShadow=m.receiveShadow=true
+      if(l.card){m.customDepthMaterial=l.card.shadow;cards.push(m)}
+      // Shadows bend like the trees that throw them. Willows share one depth patch, leaves flutter apart from wood.
+      else m.customDepthMaterial=skin(depth,band?0:i,band)
       m.frustumCulled=false
       group.add(m)
       // Trees behind the viewer still throw shadows, after visible ones in the buffer.
@@ -160,6 +183,26 @@ export function createGrove(species,places,{wood,leaves,glow=.8,slack=.12,cull=f
     }))
     return {levels,mine,fade,meshes}
   })
+  // Cards can be shared by independent groves. Keep their original material
+  // until this grove requests its own gain, then share only its textures.
+  function setLight(value){
+    shared.uGlow.value=unit(value,'translucency')
+    for(const mesh of cards){
+      const source=mesh.material,key=source.uuid+'/card'
+      if(!mats.has(key)){
+        const m=source.clone()
+        m.customProgramCacheKey=source.customProgramCacheKey.bind(source)
+        m.onBeforeCompile=(s,r)=>{
+          source.onBeforeCompile(s,r)
+          if(s.uniforms.uWeedsLeaf)s.uniforms.uGlow=shared.uGlow
+        }
+        mats.set(key,m)
+      }
+      mesh.material=mats.get(key)
+    }
+    cards.length=0
+  }
+  if(translucency!==1)setLight(translucency)
   if(cull)for(const s of sets){
     const box=new THREE.Box3();for(const l of s.levels)for(const g of shapes(l)){if(!g.boundingBox)g.computeBoundingBox();if(!g.boundingBox.isEmpty())box.union(g.boundingBox)}
     const ball=box.getBoundingSphere(new THREE.Sphere());for(const r of s.mine)r.ball=ball.clone().applyMatrix4(r.matrix)
@@ -194,12 +237,10 @@ export function createGrove(species,places,{wood,leaves,glow=.8,slack=.12,cull=f
           let l=0
           while(d>s.levels[l].upTo)l++
           if(!s.fade&&r.level>=0&&l!==r.level&&d<s.levels[r.level].upTo*(1+slack)&&(r.level===0||d>s.levels[r.level-1].upTo*(1-slack)))l=r.level
-          let first=l,end=l
-          if(s.fade){
-            while(first>0&&d<=s.levels[first-1].upTo*1.12)first--
-            while(end+1<s.levels.length&&d>=s.levels[end].upTo*.88)end++
-          }
-          if(first!==r.first||end!==r.end||l!==r.level){r.first=first;r.end=end;r.level=l;dirty=true;count++}
+          const prevFirst=r.first,prevEnd=r.end
+          if(s.fade)overlap(r,s.levels,l,d)
+          else r.first=r.end=l
+          if(prevFirst!==r.first||prevEnd!==r.end||l!==r.level){r.level=l;dirty=true;count++}
         }
         if(cull){const seen=inside(r);if(seen!==r.seen){r.seen=seen;dirty=true}}
       }
@@ -233,7 +274,7 @@ export function createGrove(species,places,{wood,leaves,glow=.8,slack=.12,cull=f
       if(moved)last.copy(eye)
       changed=sort(moved);return changed
     },
-    set({glow:g}={}){if(g!==undefined)shared.uGlow.value=g},
+    set({glow,translucency=glow}={}){if(translucency!==undefined)setLight(translucency)},
     dispose(){group.removeFromParent();for(const s of sets)for(const p of s.meshes)for(const m of p)m.dispose();for(const m of mats.values())m.dispose()}
   }
 }

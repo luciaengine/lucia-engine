@@ -11,7 +11,7 @@ import { solver, greater } from './joints.js'
 import { catRun, catTrot, dogRun, step, trot, readTrack, catAngles, catHindStep } from './stride-tracks.js'
 import { companionLookDown, pounceTrack, barkCycle, puppySniff, groundScent, tailWag,
   groomCycle, catStalk, colliePressure, pantBreath, foxHeadDip } from './companion-tracks.js'
-import { clamp, makeFrame, makeSurface, mod, offset, orient, smooth, TAU } from './frame.js'
+import { clamp, followPath, makeFrame, makeSurface, mod, offset, orient, smooth, TAU } from './frame.js'
 
 export const carnivoreActions=Object.freeze(['walk','stalk','trot','run','jump','sit','groom','sleep','idle'])
 const rising=Object.freeze([...carnivoreActions,'rise'])
@@ -141,7 +141,7 @@ export function makeCarnivore({model,ground=makeSurface(),path,activity='walk',p
   const distance=canid?3.541*H:(key==='lynx'?1.418:1.04)*stride*scale*(ground.center&&model.span<1?.68:1)
   let mode,gait,time,heading,period,speed,radius,shortLeap,spanning,mousing
   function route(t,out) {
-    if(path) { path(t,out);return out }
+    if(path)return followPath(path,t,out)
     if(mode==='jump') {
       const n=Math.floor(t/cycle),at=mod(t,cycle)
       const f=mousing?traverse(at,travel,.062,.141):spanning?traverse(at,travel,.657*travel,.51*travel):

@@ -11,14 +11,21 @@ export function hashWord(i, j, salt) {
   h ^= h >>> 16
   return h
 }
-export function hash4(i, j, salt) {
-  const h = hashWord(i, j, salt),
-    u = Math.imul
+export function hash4(i, j, salt, out = undefined) {
+  return hashValues(hashWord(i, j, salt), out)
+}
+export function hashValues(h, out) {
+  const u = Math.imul
   let k = (u(h, 747796405) + 2891336453) >>> 0
   k ^= k >>> 15
   k = u(k, 277803737)
   k ^= k >>> 13
-  return [(h & 65535) / 65536, (h >>> 16) / 65536, (k & 65535) / 65536, (k >>> 16) / 65536]
+  if (!out) return [(h & 65535) / 65536, (h >>> 16) / 65536, (k & 65535) / 65536, (k >>> 16) / 65536]
+  out[0] = (h & 65535) / 65536
+  out[1] = (h >>> 16) / 65536
+  out[2] = (k & 65535) / 65536
+  out[3] = (k >>> 16) / 65536
+  return out
 }
 /** Stone of a cell: x, z, radius (0 for none), random value. */
 export function stone(i, j, loose) {

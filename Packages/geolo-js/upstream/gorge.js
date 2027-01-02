@@ -78,6 +78,8 @@ function assemble(cfg,previous) {
   const {a,lod,material,fall,scree,chock}=cfg
   const channelData=previous??channel(cfg)
   const line=channelData.line,bed=previous?.bed??surface(channelData.m,'bed',material)
+  // The bed never moves, so its source coordinates are its positions.
+  bed.rockPositions=bed.positions
   const parts=[],placements=[]
   let detached,fracture
   for(const side of ['left','right']){

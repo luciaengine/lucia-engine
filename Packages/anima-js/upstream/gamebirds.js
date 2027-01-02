@@ -1,6 +1,6 @@
 import { Matrix4, Vector2, Vector3 } from 'three'
 import { animalSpecies } from './animals.js'
-import { makeFrame, orient, offset, smooth, clamp, mod, TAU } from './frame.js'
+import { makeFrame, orient, offset, smooth, clamp, mod, TAU, followPath } from './frame.js'
 import { makeBirdSupport } from './bird-support.js'
 import { birdLegs } from './bird-legs.js'
 import { pigeonGaze,pigeonDip } from './bird-behavior-tracks.js'
@@ -143,7 +143,12 @@ export function makeGamebird({model,ground,path,phase=0,activity,wingControl={}}
   const heading=new Vector3(),tmp=new Vector3(),wind=new Vector3()
   const rotate=new Matrix4(),scale=new Vector3(1,1,1)
   const anchor=new Vector2(),launchAt=Number.isFinite(wingControl.flushStart)?wingControl.flushStart:0
-  const flightPath=path??makeGamebirdFlightPath({span:S,phase:phase*0.17})
+  const circuit=makeGamebirdFlightPath({span:S,phase:phase*0.17})
+  const flightPath=path??circuit
+  // A triggered flush is a closed loop from wherever the bird stands. With a
+  // host path the loop rides on the path, so the host keeps moving the bird.
+  const takeoff=new Vector2(),circuitHeading=Math.atan2(.18*Math.sin(.17*phase),.44*Math.cos(.17*phase))
+  let takeoffHeading=0
   const radius=Math.min(3.12,0.63+S*2.15)
   // The specimen loop keeps a presentation-scaled duration; only the launch
   // event order follows high-speed quail observations, not their milliseconds.
@@ -171,7 +176,7 @@ export function makeGamebird({model,ground,path,phase=0,activity,wingControl={}}
   let cadence=0,travel=0,arc=0,bob=0,control
 
   function readPath(seconds,out) {
-    if(path) path(seconds,out)
+    if(path) followPath(path,seconds,out)
     else flightPath(seconds,out)
     if(!Number.isFinite(out.x+out.y)) throw new TypeError('Expected finite path coordinates')
     return out
@@ -184,22 +189,46 @@ export function makeGamebird({model,ground,path,phase=0,activity,wingControl={}}
     return a
   }
 
+  function startFlush(seconds,kind) {
+    automaticFlush=seconds
+    if(path) return
+    const forage=kind==='forage'
+    if(kind==='walk'||forage) {
+      arc=forage?10:steps
+      takeoffHeading=walkRoute(forage?2*Math.floor(seconds/3.2)+2*smooth(1.47,3.077,mod(seconds,3.2)):seconds*steps/16,takeoff)
+    } else {
+      takeoff.copy(anchor)
+      takeoffHeading=control.heading??phase
+    }
+  }
+
+  function pathHeading(seconds) {
+    readPath(seconds,uv)
+    readPath(seconds-.006,before)
+    readPath(seconds+.006,after)
+    return after.distanceToSquared(before)>1e-14?Math.atan2(after.y-before.y,after.x-before.x):control.heading??phase
+  }
+
   function setSurface(seconds,kind,stage) {
     let a=control.heading??phase
     const forage=kind==='forage',walk=kind==='walk'
     const cycle=mod(seconds,3.2)
+    const triggered=kind==='flush'&&automaticFlush!=null
     arc=forage?10:steps
     travel=walk?seconds*steps/16:forage?2*Math.floor(seconds/3.2)+2*smooth(1.47,3.077,cycle):0
     if(path&&control.stridePhase!=null)travel=control.stridePhase
     cadence=travel+.326
     if(path){
-      const t=kind==='flush'?0:seconds
+      const t=kind==='flush'&&!triggered?0:seconds
       readPath(t,uv)
       readPath(t-.006,before)
       readPath(t+.006,after)
       if(after.distanceToSquared(before)>1e-14)a=Math.atan2(after.y-before.y,after.x-before.x)
     }else if(walk||forage)a=walkRoute(travel,uv)
-    else {
+    else if(triggered) {
+      uv.copy(takeoff)
+      a=takeoffHeading
+    } else {
       uv.copy(anchor)
       if(kind==='flush')a=Math.atan2(.18*Math.sin(.17*phase),.44*Math.cos(.17*phase))
     }
@@ -643,17 +672,29 @@ export function makeGamebird({model,ground,path,phase=0,activity,wingControl={}}
       flight=smooth(clip.windup,clip.windup+(pigeon?.36:.78),clipT)*(1-smooth(clip.descent,clip.touchdown,clipT))
       landing=smooth(clip.descent,clip.touchdown,clipT)
       airTime=clipT-clip.windup
-      readPath(14.15*u,uv)
-      if(path) {
+      if(automaticFlush!=null) {
+        const course=path?pathHeading(seconds):takeoffHeading
+        const turn=course-circuitHeading,c=Math.cos(turn),s=Math.sin(turn),a=TAU*u+phase*.17
+        const x=.44*Math.cos(a),z=.18*Math.sin(a)
+        circuit(14.15*u,after)
+        if(path) readPath(seconds,uv)
+        else uv.copy(takeoff)
+        uv.set(uv.x+c*after.x-s*after.y,uv.y+s*after.x+c*after.y)
+        heading.set(c*x-s*z,0,s*x+c*z)
+      } else if(path) {
+        readPath(14.15*u,uv)
         readPath(14.15*u-0.035,before)
         readPath(14.15*u+0.035,after)
         heading.set(after.x-before.x,0,after.y-before.y)
-      } else heading.set(0,0,0)
+      } else {
+        readPath(14.15*u,uv)
+        heading.set(0,0,0)
+      }
     } else {
       u=0
       const a=seconds*(TAU/(4.8+L))+phase
       if(path) {
-        path(seconds,uv);path(seconds-0.035,before);path(seconds+0.035,after)
+        followPath(path,seconds,uv);followPath(path,seconds-0.035,before);followPath(path,seconds+0.035,after)
         if(!Number.isFinite(uv.x+uv.y+before.x+before.y+after.x+after.y))
           throw new RangeError('Gamebird path must return finite metre coordinates')
         heading.set(after.x-before.x,0,after.y-before.y)
@@ -668,9 +709,14 @@ export function makeGamebird({model,ground,path,phase=0,activity,wingControl={}}
       landing=0
     }
     ground.sample(uv.x,uv.y,seconds,base)
-    if(clipT!=null&&!path) {
+    if(clipT!=null&&!path&&automaticFlush==null) {
       const a=TAU*u+phase*.17
       heading.set(.44*Math.cos(a),0,.18*Math.sin(a))
+    }
+    // A host path that stands still has no tangent. Keep the host's facing.
+    if(path&&heading.lengthSq()<1e-8) {
+      const facing=control.heading??phase
+      heading.set(Math.cos(facing),0,Math.sin(facing))
     }
     const tangentX=heading.x,tangentZ=heading.z
     if(heading.lengthSq()<1e-8)heading.copy(base.forward)
@@ -724,13 +770,13 @@ export function makeGamebird({model,ground,path,phase=0,activity,wingControl={}}
     lastTime=seconds
     const approach=Number(wingControl.approach??0)
     if(!Number.isFinite(approach)||approach<0||approach>1) throw new RangeError('wingControl.approach must be in [0, 1]')
-    if(!young&&mode!=='flush'&&requested!=='dust-bathe'&&requested!=='display'&&approach>=0.72&&lastApproach<0.72) automaticFlush=seconds
+    if(!young&&mode!=='flush'&&requested!=='dust-bathe'&&requested!=='display'&&approach>=0.72&&lastApproach<0.72) startFlush(seconds,requested)
     lastApproach=approach
     const manualFlush=Number(wingControl.flush??0)
     if(!Number.isFinite(manualFlush)) throw new TypeError('wingControl.flush must be finite')
-    if(!young&&mode!=='flush'&&requested!=='dust-bathe'&&requested!=='display'&&manualFlush>0.52&&lastFlushSignal<=0.52&&automaticFlush==null) automaticFlush=seconds
+    if(!young&&mode!=='flush'&&requested!=='dust-bathe'&&requested!=='display'&&manualFlush>0.52&&lastFlushSignal<=0.52&&automaticFlush==null) startFlush(seconds,requested)
     if(mode!=='flight'&&mode!=='flush') lastFlushSignal=clamp01(manualFlush)
-    if(mode==='flight') return airborne(seconds,null,frame.wind)
+    if(mode==='flight'||requested==='flight'&&!young&&!web) return airborne(seconds,null,frame.wind)
     if(requested==='dust-bathe') {
       if(!dustBathBirds.has(model.key))throw new RangeError('This bird does not dust-bathe')
       return dustBath(seconds)
@@ -739,9 +785,12 @@ export function makeGamebird({model,ground,path,phase=0,activity,wingControl={}}
       if(!['indian-peacock','turkey','capercaillie','black-grouse'].includes(model.key))throw new RangeError('This bird has no display activity')
       return grounded(seconds,'display')
     }
-    if(mode==='flush') {
+    if(mode==='flush'||requested==='flush'&&!young&&!web) {
+      automaticFlush=null
       const start=Number.isFinite(wingControl.flushStart)?wingControl.flushStart:launchAt
-      const clipT=((seconds-start)%clip.end+clip.end)%clip.end
+      // A set start time has not come yet: the bird waits on the ground.
+      const waiting=Number.isFinite(wingControl.flushStart)&&seconds<start
+      const clipT=waiting?0:((seconds-start)%clip.end+clip.end)%clip.end
       if(clipT<clip.windup) return grounded(seconds,'alert',clipT)
       if(clipT<clip.touchdown) return airborne(seconds,clipT,frame.wind,start)
       return grounded(seconds,'alert',clipT)

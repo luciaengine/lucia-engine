@@ -182,8 +182,11 @@ export function deadHedge(model, track, spec) {
       }
     }
     const hue = pick(rng, loose ? coppiced : aged)
-    model.rod(id, 'branch', line, (t, i) => radii[i], {
-      color: hue, endColor: loose ? 0xd6ac78 : 0xc59e79, sides: loose ? 7 : 6,
+    // At distance three sides suffice for the piled brush. Match the mean
+    // projected width of a full hexagonal rod (perimeter ratio).
+    const scale = model.low ? 2 / Math.sqrt(3) : 1
+    model.rod(id, 'branch', line, (t, i) => radii[i] * scale, {
+      color: hue, endColor: loose ? 0xd6ac78 : 0xc59e79, sides: model.low ? 4 : loose ? 7 : 6,
       roughness: .068, data: { layer, station: nodes[0].s }
     })
     forks(model, track, spec, nodes, id, pieces, hue, loose)

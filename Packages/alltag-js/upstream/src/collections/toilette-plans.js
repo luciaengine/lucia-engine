@@ -2,6 +2,7 @@ import { X, Y, Z, O, hinge } from '../math.js'
 
 // Clothing, linen and toilet things about 1900 to 1914, laid down for use.
 const signs=[-1,1]
+export const secondsOffset=.00968
 export const specs = {
   // Round steel spectacles. fold brings both sides in behind the lenses.
   spectacles: {family:'market',size:[0.126,0.043,0.149],state:{fold:0},measures:{lens:.0205,centre:.0322,hinge:[.0615,.0345,-.004]}},
@@ -37,6 +38,7 @@ const poses = {
     // The dial is read from the pendant side at -Z, twelve at the top.
     rigs.hour=hinge(Y,a,O,[0,m.top-.0022,0])
     rigs.minute=hinge(Y,12*a,O,[0,m.top-.0016,0])
+    rigs.seconds=hinge(Y,720*a,O,[0,m.top-.00259,secondsOffset])
     rigs.lid=hinge(Z,s.lid*m.swing,O,[m.hinge,m.top-.0004,0])
     contact('case',O,'fixed',.012)
     contact('chain',[.09,0,.028],'fixed',.003)
@@ -127,10 +129,10 @@ const poses = {
   },
   foldedTowels(m,s,{anchor,contact,surface,box,access}) {
     corners(contact,.14,.09,.03)
-    anchor('fold','hand',[0,.05,.125],'fixed',X,Z)
+    anchor('fold','hand',[0,m.top/2,.125],'fixed',X,Z)
     anchor('top','cargo',[0,m.top,0],'fixed',Y,Z)
     surface('top',[0,m.top,0],[.30,.18])
-    box('towels',[0,.057,0],[.37,.114,.25])
+    box('towels',[0,m.top/2,0],[.37,m.top,.25])
     access(.4,.5)
   },
 }
@@ -139,4 +141,13 @@ export function pose(plan,state,api) {
   if (!describe) throw new RangeError('Unknown toilette object '+plan.kind)
   describe(plan.measures,state,api)
   return api.result
+}
+
+export const adjust={foldedTowels:{towels:[1,6]}}
+export function fit(plan) {
+  if (plan.kind!=='foldedTowels') return
+  const m=plan.measures
+  if (!Number.isInteger(m.towels)) throw new RangeError('Expected a whole number for towels')
+  m.top=.038*m.towels
+  plan.size[1]=m.top-.002
 }

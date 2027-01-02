@@ -1,12 +1,11 @@
 /**
- * Optional zero-dependency adapter for `feldenengine/wasm` heightfield kernels
- * (compatible with both the WASM SIMD128 backend and its pure-JS twin).
+ * Optional zero-dependency adapter for WebAssembly SIMD128 or JavaScript
+ * heightfield kernels.
  */
 
 /**
- * Create a terrain chunk heightfield/normal generator backed by any
- * `feldenengine/wasm`-compatible `{ generateHeightfield, computeHeightfieldNormals }`
- * kernel object.
+ * Generate terrain heights and normals with a kernel object that provides
+ * `generateHeightfield` and `computeHeightfieldNormals`.
  *
  * @param {object} kernels
  * @param {Function} kernels.generateHeightfield

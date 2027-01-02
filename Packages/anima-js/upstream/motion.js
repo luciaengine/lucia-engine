@@ -1,5 +1,5 @@
 import { Vector2, Vector3 } from 'three'
-import { TAU, clamp, makeFrame, mod, offset, orient, smooth } from './frame.js'
+import { TAU, clamp, followPath, makeFrame, mod, offset, orient, smooth } from './frame.js'
 import { beePitch } from './insect-flight-tracks.js'
 
 const still = new Vector3()
@@ -19,7 +19,7 @@ export function makeDragonfly({ water, length = 0.94, width = 0.32, clearance = 
   function at(t, wind, out) {
     const u = t * TAU / period + phase
     const a = u + 0.22 * Math.sin(2 * u - 0.6)
-    if (path) path(t, uv)
+    if (path) followPath(path, t, uv)
     else uv.set(length * 0.5 * Math.sin(a), width * 0.5 * Math.cos(a) * (1 + 0.16 * Math.sin(a)))
     water.sample(uv.x, uv.y, t, site)
     const h = clearance * (1 + 0.17 * Math.sin(2 * u + 0.3) + 0.042 * Math.sin(5 * u))
@@ -141,9 +141,9 @@ export function makeGroundBeetle({ ground, phase = 0, frequency = 3.45,
     planted: true, uv: new Vector2(), lift: 0,
   }))
   function track(t) {
-    path(t, uv)
-    path(t - 0.0005, trail)
-    path(t + 0.0005, lead)
+    followPath(path, t, uv)
+    followPath(path, t - 0.0005, trail)
+    followPath(path, t + 0.0005, lead)
     heading.subVectors(lead, trail)
     if (heading.lengthSq() < 1e-18) heading.set(1, 0)
     heading.normalize()

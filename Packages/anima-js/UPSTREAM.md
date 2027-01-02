@@ -1,9 +1,9 @@
 # animaJS Upstream Sync
 
-This package vendors the core runtime ES modules from [animaJS](https://github.com/maxliebscher/animaJS) (v0.7.1) under the MIT license for Lucia Engine Three.js web exports and provides a native C++20 procedural wildlife port covering the full 318-species taxonomy (53 packs across birds, insects, mammals, amphibians, reptiles, fish, molluscs, and annelids), archetype proportions, articulated body/limb/wing/tail mesh builders, biome suitability filtering, and gait/flight/swim/hop/slither/glide phase animation evaluation.
+This package vendors the core runtime ES modules from [animaJS](https://github.com/maxliebscher/animaJS) (v0.7.1) under the MIT license for Lucia Engine Three.js web exports and provides a native C++20 procedural wildlife port covering the full 329-species taxonomy (55 packs across birds, insects, mammals, amphibians, reptiles, fish, molluscs, annelids, cnidarians, crustaceans, and echinoderms), archetype proportions, articulated body/limb/wing/tail mesh builders, biome suitability filtering, and gait/flight/swim/hop/slither/glide/pulse/undulate/sidestep phase animation evaluation.
 
 - **Upstream repository:** `https://github.com/maxliebscher/animaJS`
-- **Pinned commit:** `197ab39a698a46cbd7163c89ca0271f3b1c533d0`
+- **Pinned commit:** `82d0bf20c10919cd3d7af8f607e614a604e2c905`
 - **Upstream version:** `0.7.1`
 - **License:** MIT (`Licenses/LICENSE.txt`, `upstream/LICENSE.txt`, and upstream notices in `Licenses/THIRD_PARTY.md`)
 
@@ -11,8 +11,10 @@ This package vendors the core runtime ES modules from [animaJS](https://github.c
 
 | Local Path | Upstream Path |
 | --- | --- |
-| `Packages/anima-js/upstream/*.js` | `src/*.js` (all 88 runtime ES modules) |
+| `Packages/anima-js/upstream/*.js` | `src/*.js` (all 106 runtime ES modules) |
+| `Packages/anima-js/upstream/package.json` | `package.json` |
 | `Packages/anima-js/upstream/LICENSE.txt` | `LICENSE` |
+| `Packages/anima-js/Licenses/THIRD_PARTY.md` | `THIRD_PARTY.md` |
 
 Note: Binary GLB packs (`assets/*.glb`) and optional AI-sculpted assets (`extras/sculpts/`) are intentionally omitted from the vendored source tree; the native C++20 module builds articulated procedural meshes directly with zero external asset files required, and the web adapter supports both upstream GLB packs and procedural fallback meshes.
 
@@ -21,10 +23,17 @@ Note: Binary GLB packs (`assets/*.glb`) and optional AI-sculpted assets (`extras
 - `upstream/` — Verbatim animaJS `src/*.js` runtime modules (taxonomy, biome ecology, gait/flight/swim kinematics, joint solvers, wildlife simulation, and batching).
 - `web/core.mjs` — Dependency-free Node-safe metadata helpers, biome filtering, archetype proportions, and phase animation evaluator matching the native C++20 port.
 - `web/index.mjs` — Lucia Engine Three.js runtime adapter re-exporting upstream modules plus `createLuciaAnima` convenience lifecycle wrapper.
-- `Native/` — Native C++20 module (`GePkgModule_AnimaJs`): full 318-species catalog across 53 packs, biome suitability filter, archetype proportions, procedural animation phase evaluator, articulated body/limb/wing/tail CPU mesh builder, ECS component, extraction system (`ProceduralMeshInstanceService` using `FlatMap`/`FlatSet`), and scene schema.
+- `Native/` — Native C++20 module (`GePkgModule_AnimaJs`): full 329-species catalog across 55 packs, biome suitability filter, archetype proportions, procedural animation phase evaluator, articulated body/limb/wing/tail CPU mesh builder, ECS component, extraction system (`ProceduralMeshInstanceService` using `FlatMap`/`FlatSet`), and scene schema.
 - `Editor/` — Editor module (`GePkgModule_AnimaJsEditor`): real-time live-preview Inspector (`onPreview`, single-undo-step `onCommit`, `SetOnCancel`, neutral styling, no manual Regenerate button) and component traits/pick integration.
 - `Tests/anima-js-package.test.mjs` — Node.js tests for vendored modules, taxonomy parity, ecology filtering, gait tracks, and phase animation evaluation.
 - `Tests/AnimaJsTests.cpp` — GTest unit tests for the native C++20 catalog, biome suitability, archetype proportions, motion evaluation, mesh builder, hashing, scene schema round-trip, and headless extraction system.
+
+## Upstream Changelog (`197ab39a69..82d0bf20c1`, 8 commits)
+
+- Added river and coastal wildlife packs (`marine`, `coast`, +11 species: 318 -> 329, 53 -> 55 packs), `sea` biome (`Coastal waters`), `makeFishSchool`, and aquatic/coastal motion/instancing/skinning modules (`aquatic-instances.js`, `aquatic-skin.js`, `coast.js`, `crab.js`, `ray.js`, `school.js`, `seal.js`, `swim.js`, `coat-maps.js`) (`#25`).
+- Fixed path handling (`followPath`, `odometer`), `paddlePhase`, `liveSite` symbol reads, refuge `crowding`, `strikeable`, `atNest`, early-update `remember()` interpolation, bounds clamping (`safeX`/`safeZ`), `updatePatch` capacity clamping, `spatialIndex` `kept` count, `farBatch` shadow forwarding, and frustum culling scaling (`#26`).
+- Added standalone high-detail red stag study modules (`stag.js`, `stag-*.js`) and updated `THIRD_PARTY.md` (`#27`, `#28`, `#29`, `#30`).
+- Native parity: updated `AnimaJsTypes.h`, `AnimaJsCatalogData.inl`, `AnimaJsCatalog.cpp`, `AnimaJsMotion.cpp`, `AnimaJsInspector.cpp`, and `AnimaJsTests.cpp` for all 329 species / 55 packs / `Sea` biome / new kinds and motions. The standalone red stag hero study (`stag*.js`) and aquatic schooling/skinning Three.js modules are not yet ported to native C++.
 
 ## Updating From Upstream
 

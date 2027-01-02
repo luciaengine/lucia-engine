@@ -315,7 +315,12 @@ function trowel(w){
         .00012*Math.sin(u*8.6+w.seed*.001)*Math.sin(Math.PI*u)+.000064,
         v*(.032*Math.pow(1-u,.91)+.00013)+.00018*Math.sin(u*TAU*1.12+w.seed*.0003)*u*(1-u)])
     }
-    w.sweep('trowel.hone.'+i,'steel',i%3?0xb7b6ac:0x544d40,row,.000058,{n:4})
+    // A scratch is a surface mark. It has no hidden wall under the blade.
+    w.skin('trowel.hone.'+i,'steel',i%3?0xb7b6ac:0x544d40,1,row.length-1,(u,v,_,j)=>{
+      const [x,y,z]=row[j],a=row[Math.max(0,j-1)],c=row[Math.min(j+1,row.length-1)]
+      const dx=c[0]-a[0],dz=c[2]-a[2],d=(2*u-1)*.000058/Math.hypot(dx,dz)
+      return [x-d*dz,y,z+d*dx,u,v]
+    })
   }
   return w
 }
@@ -684,6 +689,15 @@ function photoScale(w){
     },{centre:true,reverse:x>0})
   }
 
+  // Coarser reverse for long shots. Keep both zero edges coincident.
+  for(let i=0;i<6;i++){
+    const x=-.15+i*.05
+    rectXZ(w,'photoScale.reverse.'+i,'paint',i%2?cream:red,x,x+.05,-.014,.014,-.00006,{reverse:false})
+  }
+  for(let i=1;i<60;i+=2){
+    const x=-.15+i*.005
+    rectXZ(w,'photoScale.half.'+i,'paint',dark,x-.00013,x+.00013,.0162,.01715,.004)
+  }
   // One-centimetre alternating blocks and a narrow ivory rail for the digits.
   for(let cm=0;cm<30;cm++){
     const x0=-.15+cm*.01,x1=x0+.01
@@ -706,6 +720,27 @@ function photoScale(w){
     const cx=limit((center+.142)/.284)*.284-.142
     for(let i=0;i<label.length;i++)topDigit(w,
       'photoScale.label.'+cm+'.'+i,label[i],cx-span/2+i*step,.01092,dark)
+  }
+  // Short perpendicular subdivisions at the zero end for millimetre work.
+  if(w.lod!=='far') for(let i=1;i<50;i++){
+    if(i%5===0)continue
+    const x=-.15+i*.001
+    rectXZ(w,'photoScale.mm.'+i,'paint',dark,x-.00008,x+.00008,.01655,.01715,.004)
+  }
+  // Folded metal shoes protect the measuring ends. Only the return
+  // projects onto the painted face, clear of the terminal numerals.
+  for(const s of [-1,1]) for(let i=0;i<8;i++){
+    if(i===2)continue
+    const a=profile[i],b=profile[(i+1)%8]
+    w.skin('photoScale.shoe.'+s+'.'+i,'steel',0x82766a,1,1,(u,v)=>[
+      s*(.15-.003*u),.002+1.035*(mix(a[0],b[0],v)-.002),mix(a[1],b[1],v)*1.006,u*.01,v*.08
+    ],{reverse:s<0,wear:.56})
+  }
+  if(w.lod!=='far') for(const s of [-1,1]) for(const side of [-1,1]){
+    w.skin('photoScale.pin.'+s+'.'+side,'steel',0xc7baa0,10,1,(u,v)=>[
+      s*.1485+.00065*v*Math.cos(u*TAU),.002+.00065*v*Math.sin(u*TAU),
+      side*(width/2+.00018),u,v
+    ],{centre:true,reverse:side>0,wear:.65})
   }
   // Short red end slashes remain within the 300 mm span.
   for(const [i,x] of [-.15,.147].entries())

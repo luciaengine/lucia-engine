@@ -1,10 +1,5 @@
 /**
- * Optional zero-dependency adapter for `feldenengine/wasm` 2D Poisson-disk scatter
- * (compatible with both the WASM SIMD128 backend and its pure-JS twin).
- */
-
-/**
- * Scatter 2D points across a field using any `feldenengine/wasm`-compatible
+ * Scatter 2D points across a field using a caller-provided
  * `{ poissonScatter2D }` kernel object.
  *
  * @param {object} kernels

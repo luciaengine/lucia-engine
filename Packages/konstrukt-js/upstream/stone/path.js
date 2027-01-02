@@ -1,7 +1,7 @@
 import { CatmullRomCurve3, Vector3 } from 'three';
 
-// Construction centerline, adapted from the Garden Designer path layout solver.
-// The first and last authored anchors must survive the pointer noise filter.
+// Keep the first and last anchors of the construction centerline when
+// filtering pointer noise.
 const EPSILON = 1e-6;
 
 export function simplifyPaintStroke(points, width = 0.72) {

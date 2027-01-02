@@ -1,5 +1,5 @@
 import {Matrix4,Quaternion,Vector2,Vector3} from 'three'
-import {clamp,makeFrame,mod,orient,smooth,TAU} from './frame.js'
+import {clamp,makeFrame,mod,odometer,orient,smooth,TAU} from './frame.js'
 import {solver} from './joints.js'
 
 const {sin,cos,hypot,sqrt,max,min,atan2,abs,floor}=Math
@@ -84,6 +84,7 @@ export function makeReptile({model,ground,path,phase=0}={}) {
   const axis=at.clone(),normal=at.clone(),pole=at.clone(),A=at.clone(),B=at.clone(),C=at.clone()
   const parent=new Matrix4(),m=new Matrix4(),groundQ=new Quaternion()
   const travel=t=>working(t+phase*.192+.221,active)*speed
+  const walked=odometer()
   const radius=lizard?.156:min(.315,span*.597)
   function circuit(s,out) {
     const a=phase+s/radius
@@ -164,7 +165,8 @@ export function makeReptile({model,ground,path,phase=0}={}) {
     pace=path?after.distanceTo(before)*100:100*(travel(time+.005)-travel(time-.005))
     const weight=smooth(.0002,.028,pace)
     const moving=pace>.0007
-    const progress=path?(input.pathDistance??time*speed):travel(time)
+    const travelled=path?walked(time,pace):travel(time)
+    const progress=path?input.pathDistance??travelled:travelled
     const cycle=progress/step
     // The clips show long still periods between head movements. Their frame
     // cadence does not resolve chest expansion reliably, so respiration stays

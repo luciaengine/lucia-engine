@@ -1,1 +1,137 @@
-{"type":"module"}
+{
+  "name": "animajs",
+  "version": "0.7.1",
+  "description": "Animated animals and optional wildlife simulation for Three.js, WebGL 2 and WebGPU.",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "homepage": "https://maxliebscher.github.io/animaJS/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maxliebscher/animaJS.git"
+  },
+  "bugs": {
+    "url": "https://github.com/maxliebscher/animaJS/issues"
+  },
+  "keywords": [
+    "three",
+    "threejs",
+    "webgpu",
+    "webgl2",
+    "procedural-animation",
+    "wildlife",
+    "birds",
+    "insects",
+    "gltf"
+  ],
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./loader": {
+      "types": "./src/loader.d.ts",
+      "import": "./src/loader.js"
+    },
+    "./detail": {
+      "types": "./src/detail.d.ts",
+      "import": "./src/detail.js"
+    },
+    "./harness": {
+      "types": "./src/harness.d.ts",
+      "import": "./src/harness.js"
+    },
+    "./horns": {
+      "types": "./src/horns.d.ts",
+      "import": "./src/horns.js"
+    },
+    "./coat": {
+      "types": "./src/coat.d.ts",
+      "import": "./src/coat.js"
+    },
+    "./stag": {
+      "types": "./src/stag.d.ts",
+      "import": "./src/stag.js"
+    },
+    "./wildlife-motion": {
+      "types": "./src/wildlife-motion.d.ts",
+      "import": "./src/wildlife-motion.js"
+    },
+    "./wildlife": {
+      "types": "./src/wildlife.d.ts",
+      "import": "./src/wildlife.js"
+    },
+    "./ecology": {
+      "types": "./src/ecology.d.ts",
+      "import": "./src/ecology.js"
+    },
+    "./hunt": {
+      "types": "./src/hunt.d.ts",
+      "import": "./src/hunt.js"
+    },
+    "./assets/*": "./assets/*"
+  },
+  "files": [
+    "src",
+    "assets",
+    "docs",
+    "example/minimal.js",
+    "example/encounters.js",
+    "example/stag.html",
+    "example/stag.js",
+    "example/stag-views.js",
+    "example/stag-views/*.webp",
+    "example/stag-bank.js",
+    "example/stag-beech.js",
+    "example/stag-beech.bin",
+    "example/stag-canopy.js",
+    "example/stag-floor.js",
+    "example/stag-water.js",
+    "example/stag-wood.js",
+    "example/stag-shoots.bin",
+    "example/stag-trees.js",
+    "example/stag-tsl.js",
+    "tools/builders.json",
+    "README.md",
+    "CHANGELOG.md",
+    "THIRD_PARTY.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "dev": "node tools/server.mjs",
+    "build": "node tools/build.mjs",
+    "prepare:packs": "node tools/expand.mjs",
+    "prepare:animals": "node tools/fauna.mjs",
+    "gallery": "node tools/gallery.mjs",
+    "collection": "node tools/collection.mjs",
+    "test": "node --test test/*.test.mjs && tsc -p test/tsconfig.json",
+    "qa": "node tools/build.mjs && node tools/check.mjs",
+    "measure": "node tools/measure.mjs",
+    "measure:wildlife": "node tools/wildlife-bench.mjs",
+    "regional": "node tools/regional.mjs",
+    "ecology": "node tools/ecology-check.mjs",
+    "wildlife": "node tools/wildlife-check.mjs",
+    "batch": "node tools/batch-check.mjs",
+    "reel": "node tools/field-reel.mjs",
+    "motion": "node tools/motion.mjs",
+    "build:pages": "node tools/pages.mjs",
+    "check:pages": "node tools/check-pages.mjs"
+  },
+  "peerDependencies": {
+    "three": ">=0.185.1 <0.189.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.185.0",
+    "allweatherjs": "git+https://github.com/maxliebscher/AllWeatherJS.git#4cdd9a40fd5213f17d17a15e8ab302f883368a52",
+    "esbuild": "0.25.12",
+    "geolojs": "git+https://github.com/maxliebscher/GeoloJS.git#721c06d0eb9170218f06ad63edb15b833b31c187",
+    "groundsjs": "git+https://github.com/maxliebscher/GroundsJS.git#d4f27af5a91e1531784faa555148e2086baf6c64",
+    "playwright": "1.60.0",
+    "three": "0.185.1",
+    "typescript": "5.9.3",
+    "wateryjs": "git+https://github.com/maxliebscher/WateryJS.git#e3df60c9a5127b5e66100cc2b063d1cf44136422",
+    "weedsjs": "git+https://github.com/maxliebscher/WeedsJS.git#e77e1dfe76c0d726bd64e31d4befcfbeb12228b7"
+  }
+}

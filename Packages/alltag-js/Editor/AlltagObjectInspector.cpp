@@ -412,7 +412,7 @@ void BuildAlltagObjectInspector(const InspectorContext& ctx)
     {
         UIElement* body = catalogSec->GetContentContainer();
 
-        // Kind selector covering all 460 catalog models.
+        // Kind selector covering all 495 catalog models.
         {
             UIElement* row = InspectorUI::AddRow(body);
             InspectorUI::AddLabel(row, "Kind");

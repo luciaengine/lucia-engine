@@ -10,6 +10,7 @@ export {
   periodic,
   gust,
   windHistory,
+  sortDescending,
 } from '../upstream/math.js';
 export {
   createThermalBody,

@@ -49,7 +49,7 @@ export function makeMustelid({model,ground=makeSurface(),water=ground,path,activ
   const A=new Vector3(),B=new Vector3(),C=new Vector3(),D=new Vector3(),tip=new Vector3()
   const size=new Vector3(),q=new Vector3(),r=new Vector3(),temp=new Vector3(),next=new Vector3()
   const previous=path?null:skin.map(()=>new Matrix4())
-  let before=null,transition=-Infinity,lastTime=-Infinity,lastMode='',phaseOffset=phase/TAU,lastPeriod=1
+  let before=null,transition=-Infinity,lastTime=-Infinity,lastMode='',phaseOffset=phase/TAU,lastPeriod=1,shift=0,lastSpeed=0
   const left=new Quaternion(),right=new Quaternion(),other=new Vector3()
   let along,speed,now,facing
   // The host may supply a path. Outside the lab the fallback route is a
@@ -99,7 +99,9 @@ export function makeMustelid({model,ground=makeSurface(),water=ground,path,activ
     const drive=gait?clamp(frame.strideWeight??1):0
     const distance=gait?motion[gait[0]]*drive:0
     speed=distance/period
-    along=frame.pathDistance??speed*t
+    if(t<lastTime-1e-6)shift=0
+    else if(t>lastTime&&t-lastTime<.126)shift+=(lastSpeed-speed)*t
+    along=frame.pathDistance??speed*t+shift
     facing=frame.heading??phase
     if(t<lastTime-1e-6){
       transition=-Infinity
@@ -408,6 +410,7 @@ export function makeMustelid({model,ground=makeSurface(),water=ground,path,activ
     }
     lastTime=t
     lastPeriod=period
+    lastSpeed=speed
     lastMode=mode
     return pose
   }

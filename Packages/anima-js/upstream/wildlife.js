@@ -4,7 +4,7 @@ import { makeFarmCare } from './farm-care.js'
 import { grow, pivotRadius, departure, departureSpan, strideLength, foxFlight, otterMealSeconds, sleepCycle, restTempo } from './wildlife-gaits.js'
 import { wildlifeProfiles } from './life-profiles.js'
 import { birdGait, hitchRise, hopSpeed } from './bird-hops.js'
-import { clamp, d2, distance, wrap, point, patchRecord, spatialIndex } from './wildlife-sites.js'
+import { clamp, d2, distance, wrap, point, patchRecord, spatialIndex, liveSite } from './wildlife-sites.js'
 export { wildlifeProfiles } from './life-profiles.js'
 export { marginPatches } from './wildlife-sites.js'
 
@@ -34,6 +34,9 @@ function newSeed(value) {
 // No Three.js objects or GLBs are required. Actors persist between draws.
 // Fixed 30 Hz integration, staggered attention and a separate biological
 // clock let a host accelerate a season without speeding up a wingbeat.
+// Site values that drift a little every frame.
+const slowSite=new Set(['hour','sunrise','sunset','moisture'])
+
 export function createWildlife(options={}) {
   const {
     seed=1982, limit=256, population={}, patches:initialPatches=[],animals:initial=[],
@@ -89,14 +92,17 @@ export function createWildlife(options={}) {
     return entry
   }
   function setSite(changes) {
-    if(!Object.keys(changes).some(key=>changes[key]!==site[key])) return
+    const changed=Object.keys(changes).filter(key=>changes[key]!==site[key])
+    if(!changed.length) return
     const next={...site,...changes}
+    // A running clock or drying ground only matters once it changes who is up.
+    const gradual=changed.every(key=>slowSite.has(key))
     animalActivity('blackbird',next)
     site=next
     weather=site
     calendar.clear()
     if(site.weather==='rain') lastRain=clock
-    for(const a of actors) {a.nextThink=clock;a.wake=true}
+    for(const a of actors) if(!gradual||status(a).active!==a.active) {a.nextThink=clock;a.wake=true}
   }
   function addPatch(input) {
     if(input.id==null)while(places.has('site-'+(patchID+1)))patchID++
@@ -110,7 +116,10 @@ export function createWildlife(options={}) {
   function updatePatch(id,changes) {
     const patch=places.get(id)
     if(!patch) throw new RangeError('Unknown patch')
-    const record=patchRecord({...patch,...changes,id})
+    const next={...patch,...changes,id}
+    // A smaller capacity keeps only what fits.
+    if(changes.amount===undefined) next.amount=min(patch.amount,next.capacity)
+    const record=patchRecord(next)
     Object.assign(patch,record)
     if('x' in changes||'z' in changes) { land.clear();for(const p of patches) land.insert(p) }
     return patch
@@ -176,7 +185,7 @@ export function createWildlife(options={}) {
       vx:0,vy:0,vz:0,turnRate:0,gx:x,gz:z,gy:y,baseX:x,baseZ:z,baseY:y,returnX:x,returnZ:z,returnY:y,
       state:'idle',since:clock,until:clock,calmAt:0,readyAt:clock,breedAt:0,starving:0,unfit:0,
       target:null,patch:null,carry:null,captor:null,mate:null,alarm:null,attack:null,hop:null,brood:null,hidden:false,
-      climb:null,climbTravel:0,climbYaw:0,climbSpeed:0,launch:null,aloft:false,touch:null,print:null,release:null,
+      climb:null,climbTravel:0,climbYaw:0,climbSpeed:0,settling:null,launch:null,aloft:false,touch:null,print:null,release:null,
       senses:{prey:null,threat:null,same:null,mate:null,player:null},tier:'near',nextThink:clock,lastTick:steps,wake:true,
       moving:0,distance:0,wing:0,bank:0,pitch:0,alert:0,scale:1,rigScale:1,rigLength:1,grewFrom:null,active:true,reason:null,removed:false,checked:clock,consumeAt:0}
     if(input.leader!=null)inherit(a,byId.get(input.leader))
@@ -263,6 +272,8 @@ export function createWildlife(options={}) {
     land.visit(a,max(1.14,p.vision*1.52,p.dash*3), (s,r2)=>{
       const rank=kinds.indexOf(s.kind)
       if(rank<0||purpose==='food'&&s.amount<0.043) return
+      // Nothing outside the bounds can be reached. Cover still reaches in.
+      if(purpose!=='cover'&&(s.x!==safeX(s.x)||s.z!==safeZ(s.z))) return
       if(!p.air&&!p.climb&&s.y>0.13||walkable&&!walkable(s.x,s.z,a)&&s.y<0.016) return
       if(purpose==='nest'&&actors.some(b=>b.brood?.patch===s.id&&b!==a)) return
       const danger=avoid?max(0,p.alarm-distance(avoid,s)):0
@@ -355,6 +366,10 @@ export function createWildlife(options={}) {
     if(places.get(route.patch.id)!==route.patch) {
       if(route.stage==='approach'){a.climb=null;return false}
       route.depart=true
+    }else if(!route.host) {
+      route.base.x=route.end.x=route.patch.x
+      route.base.z=route.end.z=route.patch.z
+      route.end.y=route.patch.y
     }
     if(route.stage==='approach') {
       sampleClimb(route,a.climbTravel/length,clock,contact)
@@ -692,8 +707,16 @@ export function createWildlife(options={}) {
     if(hypot(a.x-x,a.z-z)<.227*gap&&b.moving<adult.speed*.28)stay(a)
     else goal(a,x,z,b.y)
     a.patch=null
+    a.trailSpeed=undefined
     state(a,'group',.71)
     return true
+  }
+  // Hunters that strike from their feet drop to the ground to do it. Prey
+  // resting above their reach would hold them underneath for good.
+  function strikeable(a,b,p) {
+    if(p.attack==='dive'||p.attack==='snatch'||a.key==='otter'&&rules[b.key].submerged) return true
+    const reach=p.attack==='tongue'?0.154:0.074
+    return b.y<reach||Math.abs(a.y-b.y)<reach
   }
   function perceive(a,p) {
     const s=a.senses
@@ -725,6 +748,7 @@ export function createWildlife(options={}) {
       if(a.hunger>=0.35&&a.carry==null&&a.readyAt<=clock&&p.prey.includes(b.key)&&b.active&&
         (!safeStates.has(b.state)||b.state==='sleep')&&b.state!=='leave') {
         if(!p.air&&b.y>max(0.13,p.reach*1.38)&&!p.climb) return
+        if(!strikeable(a,b,p)) return
         if(b.y< -0.01&&!p.water&&!p.submerged&&!(p.attack==='dive'||p.prey.includes('roach'))) return
         const priority=dist*(1+p.prey.indexOf(b.key)*0.032)*(a.target===b.id?0.38:1)
         if(priority<best) {s.prey=b.id;best=priority}
@@ -754,7 +778,8 @@ export function createWildlife(options={}) {
       adult.target=null
       goTo(adult,nest)
       const sign=a===adult?1:-1
-      goal(adult,nest.x+cos(angle)*sign*spacing,nest.z+sin(angle)*sign*spacing,adult.gy)
+      // A climber keeps its route up to the nest.
+      if(!adult.climb) goal(adult,nest.x+cos(angle)*sign*spacing,nest.z+sin(angle)*sign*spacing,adult.gy)
       state(adult,'court',12)
       adult.wake=true
     }
@@ -766,11 +791,14 @@ export function createWildlife(options={}) {
     if(mate&&mate.mate===a.id) {mate.mate=null;mate.readyAt=clock+0.9;mate.nextThink=clock}
     a.mate=null
   }
+  function atNest(a,nest) {
+    if(a.climb)return a.climb.patch===nest&&a.climb.stage==='perch'
+    return distanceToGoal(a)<.112&&Math.abs(a.y-nest.y)<0.195
+  }
   function tend(a) {
     const b=byId.get(a.mate),nest=places.get(a.patch)
     if(!b||!nest||clock>a.until||!b.active||a.hunger>0.72) {separate(a);return false}
-    if(a.sex==='f'&&distanceToGoal(a)<.112&&distanceToGoal(b)<.112&&
-      Math.abs(a.y-nest.y)<0.195&&Math.abs(b.y-nest.y)<0.195) {
+    if(a.sex==='f'&&atNest(a,nest)&&atNest(b,nest)) {
       a.brood={patch:nest.id,mate:b.id,mateIndex:b.index,left:24}
       a.breedAt=b.breedAt=clock+max(8,110/max(0.01,needRate))
       separate(a)
@@ -953,7 +981,7 @@ export function createWildlife(options={}) {
     if(!a.active) {
       if(a.mate!=null) separate(a)
       if(a.nursing)farm.stop(a)
-      a.target=null;a.attack=null
+      a.target=null;a.attack=null;a.alarm=null
       if(entry.reason==='Out of season'||entry.reason==='Different biome') {
         a.unfit+=max(tick,clock-a.checked)
         if(a.unfit>8) {depart(a);return false}
@@ -963,7 +991,7 @@ export function createWildlife(options={}) {
       else if(airborne(p)) goal(a,a.x,a.z,0)
       else stay(a)
       const sleep=p.kind==='bird'||p.kind==='mammal'
-      const home=(!a.climb||a.climb.stage==='perch')&&distanceToGoal(a)<0.069&&Math.abs(a.gy-a.y)<0.024
+      const home=(!a.climb||a.climb.stage==='perch')&&distanceToGoal(a)<0.069+crowding(a,p)&&Math.abs(a.gy-a.y)<0.024
       a.hidden=home&&(!sleep||p.escape==='burrow'||refuge?.kind==='burrow'||refuge?.kind==='cavity'||p.aloft&&!refuge)
       state(a,home?sleep?'sleep':'shelter':'retire')
       return false
@@ -1014,19 +1042,35 @@ export function createWildlife(options={}) {
       const bite=min(patch.amount,0.216)
       a.hunger=clamp(a.hunger-bite*1.74)
       patch.amount-=bite
-      if(flower) {a.x=patch.x;a.z=patch.z;a.y=patch.y;a.onFlower=true}
+      if(flower) {a.x=safeX(patch.x);a.z=safeZ(patch.z);a.y=patch.y;a.onFlower=true}
       stay(a)
       state(a,'feed',1.43)
       report('feed',a,null,{patch:patch.id,food:patch.kind})
     } else state(a,'forage')
     return true
   }
+  // Bodies cannot share one point. Once another animal holds the refuge,
+  // arriving beside it counts, as it already does at a feeding place.
+  const spot={x:0,z:0}
+  let resting,taken
+  function occupy(b) {if(b!==resting)taken=true}
+  function crowding(a,p) {
+    if(!p.clearance||a.climb||p.submerged||a.y>0.05||a.gy>0.05) return 0
+    const reach=(p.kind==='mammal'?max(p.clearance,p.reach*.954):1.42*p.clearance)*a.rigLength
+    // Two bodies side by side keep their centres about two reaches apart.
+    if(distanceToGoal(a)>2*reach) return 0
+    spot.x=a.gx;spot.z=a.gz
+    resting=a;taken=false
+    grid.visit(spot,2*reach,occupy)
+    return taken?2*reach:0
+  }
   function rest(a,p,name) {
     const place=name==='bask'?nearest(a,['stone','wood']):places.get(a.home)??nearest(a,p.refuge)
     a.patch=null
+    a.settling=name
     if(place) {
       goTo(a,place)
-      if(a.climb&&a.climb.stage!=='perch'||distanceToGoal(a)>0.085||Math.abs(a.y-a.gy)>0.087) {state(a,'settle');return}
+      if(a.climb&&a.climb.stage!=='perch'||distanceToGoal(a)>0.085+crowding(a,p)||Math.abs(a.y-a.gy)>0.087) {state(a,'settle');return}
     }
     if(!place&&airborne(p)&&a.y>.05) {
       goal(a,a.x,a.z,0)
@@ -1038,7 +1082,7 @@ export function createWildlife(options={}) {
   }
   function school(a,p) {
     let vx=0,vz=0,x=0,z=0,y=0,separateX=0,separateZ=0,n=0
-    const gap=a.key==='roach'?.184:.071
+    const gap=p.clearance??(a.key==='roach'?.184:.071)
     grid.visit(a,p.social,(b,d2)=>{
       if(bodyCover(b)||!b.active||b.removed||!rules[b.key].submerged)return
       stats.neighbors++
@@ -1113,6 +1157,7 @@ export function createWildlife(options={}) {
       const x=neighbor.x+neighbor.vx*0.38+beside*cos(a.phase)
       const z=neighbor.z+neighbor.vz*0.38+beside*sin(a.phase)
       goal(a,x,z,neighbor.y+0.012*sin(a.phase))
+      a.trailSpeed=undefined
       state(a,'group',0.71)
       return
     }
@@ -1182,6 +1227,8 @@ export function createWildlife(options={}) {
       (high||stab&&a.y<.024&&b.y>=-.288||Math.abs(a.y-b.y)<(snatch?max(0.068,p.hit*2,intercept?d*.91:0):tongue?0.154:0.074))) {
       const advance=tongue||wading?0:clamp(hypot(x-a.x,z-a.z)-contact,mousing?0:moving?-0.038:-0.016,fishing?.188:moving?commit:0.013)
       const reachX=safeX(a.x+advance*cos(angle)),reachZ=safeZ(a.z+advance*sin(angle))
+      // A committed leap may not land where the host forbids walking.
+      if(fly||!walkable||walkable(reachX,reachZ,a)) {
       // Only predict motion observed before launch. The head can reach
       // further than the stance width but the feet cannot slide after it.
       const reach=wading?clamp(hypot(x-a.x,z-a.z),.26*a.rigLength,.593*a.rigLength):contact
@@ -1193,6 +1240,7 @@ export function createWildlife(options={}) {
       state(a,style,duration)
       report('strike',a,b,{style})
       return
+      }
     }
     const gap=fly?0:wading?.378:contact*0.58
     goal(a,wading?b.x-gap*cos(facing):x-gap*cos(angle),wading?b.z-gap*sin(facing):z-gap*sin(angle),y)
@@ -1296,7 +1344,7 @@ export function createWildlife(options={}) {
       if(a.patch!=null&&places.has(a.patch)&&a.state==='feed') {
         const s=places.get(a.patch)
         goTo(a,s)
-        if(a.state==='feed'&&s.kind==='flower') {a.x=s.x;a.z=s.z;a.y=s.y}
+        if(a.state==='feed'&&s.kind==='flower') {a.x=safeX(s.x);a.z=safeZ(s.z);a.y=s.y}
       }
       return
     }
@@ -1307,7 +1355,9 @@ export function createWildlife(options={}) {
     a.target=null
     if(breed(a,byId.get(s.mate),p)) return
     if(a.hunger>=0.389&&forage(a,p)) return
-    if(p.bask&&weather.weather==='sun'&&random()<0.084) {rest(a,p,'bask');return}
+    // Keep walking to the chosen stone. Give up if it cannot be reached.
+    const toStone=a.state==='settle'&&a.settling==='bask'&&clock-a.since<12
+    if(p.bask&&conditions.weather==='sun'&&(toStone||random()<0.084)) {rest(a,p,'bask');return}
     if(a.until>clock&&a.state==='idle') return
     a.patch=null
     wander(a,p)
@@ -1537,9 +1587,22 @@ export function createWildlife(options={}) {
     'bark','nurse','suckle','wallow','roll','ruminate','display','dust-bathe'])
   function remember(a,span) {
     const sample=history.get(a)
-    sample.x=a.x;sample.y=a.y;sample.z=a.z;sample.heading=a.heading
-    sample.distance=a.distance;sample.stridePhase=a.stridePhase;sample.stamp=clock;sample.span=span
-    sample.climb=a.climb;sample.climbTravel=a.climbTravel;sample.climbYaw=a.climbYaw
+    // An early update arrives while the last segment is still on screen.
+    // Start the next one from what is shown, not from where it would end.
+    const k=sample.span>0?clamp((clock-sample.stamp)/sample.span):1
+    if(k<1-1e-6) {
+      sample.x+=(a.x-sample.x)*k;sample.y+=(a.y-sample.y)*k;sample.z+=(a.z-sample.z)*k
+      sample.heading+=wrap(a.heading-sample.heading)*k
+      sample.distance+=(a.distance-sample.distance)*k
+      sample.stridePhase+=(a.stridePhase-sample.stridePhase)*k
+      sample.climbTravel=sample.climb===a.climb?sample.climbTravel+(a.climbTravel-sample.climbTravel)*k:a.climbTravel
+      sample.climbYaw=sample.climb===a.climb?sample.climbYaw+(a.climbYaw-sample.climbYaw)*k:a.climbYaw
+    } else {
+      sample.x=a.x;sample.y=a.y;sample.z=a.z;sample.heading=a.heading
+      sample.distance=a.distance;sample.stridePhase=a.stridePhase
+      sample.climbTravel=a.climbTravel;sample.climbYaw=a.climbYaw
+    }
+    sample.stamp=clock;sample.span=span;sample.climb=a.climb
   }
   // Present the last two authoritative positions one tick apart. A host
   // drawing at 60 Hz (or in slow motion) never has to advance the decisions
@@ -1643,8 +1706,8 @@ export function createWildlife(options={}) {
         const angle=random()*tau
         const border=random()<0.5
         const source=patches.find(p=>p.kind==='source'&&p.species===key)
-        const x=source?source.x:border?(cos(angle)>0?minX:maxX):minX+random()*(maxX-minX)
-        const z=source?source.z:border?minZ+random()*(maxZ-minZ):(sin(angle)>0?minZ:maxZ)
+        const x=source?safeX(source.x):border?(cos(angle)>0?minX:maxX):minX+random()*(maxX-minX)
+        const z=source?safeZ(source.z):border?minZ+random()*(maxZ-minZ):(sin(angle)>0?minZ:maxZ)
         if(!status({x,z,key}).active||walkable&&!walkable(x,z,{key})) continue
         spawn({key,x,z,y:source?.y,heading:angle})
         break
@@ -1716,6 +1779,7 @@ export function createWildlife(options={}) {
     actors,patches,stats,events,profiles:rules,step,spawn,despawn,setSite,addPatch,updatePatch,removePatch,
     herd:herding.herd,releaseHerd:herding.releaseHerd,
     interpolate,sampleClimb,get time(){return clock},get elapsed(){return clock+remainder},get site(){return {...weather}},
+    [liveSite]:()=>weather,
     get:id=>byId.get(id),getPatch:id=>places.get(id),count:key=>residents.get(key)??0,
     drainEvents(){return events.splice(0)}
   }

@@ -163,7 +163,9 @@ function coping(f,pool) {
       const left=(d,h)=>at(lengthwise[i-1]+(first?joint/Math.SQRT2-d:joint/2),d,h)
       const right=(d,h)=>at(lengthwise[i]+(last?d-joint/Math.SQRT2:-joint/2),d,h)
       const part=solid(f,'coping',profile.map(p=>left(...p)),profile.map(p=>right(...p)),stones[pool.stone],'stone')
-      f.surface('coping',[left(wet,0),right(wet,0),right(c-dry,0),left(c-dry,0)]).id=part.id
+      // Walkers cross the open joints: these faces meet on the joint centre lines.
+      const from=d=>at(lengthwise[i-1]-(first?d:0),d,0), to=d=>at(lengthwise[i]+(last?d:0),d,0)
+      f.surface('coping',[from(wet),to(wet),to(c-dry),from(c-dry)]).id=part.id
     }
   }
 }

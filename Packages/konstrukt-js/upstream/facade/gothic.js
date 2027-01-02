@@ -108,7 +108,7 @@ export function balcony(mesh, frame, s0, s1, y, { depth = .9, slab = .18, height
   const c = { width: .2, height: .5, ...size }, inset = .14, reach = depth - inset
   mesh.box(frame, s0, s1, y - slab, y, 0, depth, zone)
   ledge(mesh, frame, s0, s1, y - slab, profiles.string(.06, slab), zone, depth)
-  dentils(mesh, frame, s0, s1, y - slab - c.height, { ...c, depth: depth * .85, pitch: (s1 - s0) / consoles, console: true, zone })
+  if (consoles) dentils(mesh, frame, s0, s1, y - slab - c.height, { ...c, depth: depth * .85, pitch: (s1 - s0) / consoles, console: true, zone })
   const a = s0 + inset, b = s1 - inset, plan = (s, d) => { const p = frame.at(s, 0, d); return [p.x, p.z] }, options = { height, depth: .2, pitch, baluster, zone, detail }
   balustrade(mesh, frame, a + .11, b - .11, y, { ...options, d: reach })
   for (const [p, q] of [[plan(a, 0), plan(a, reach - .11)], [plan(b, reach - .11), plan(b, 0)]]) { const side = new Frame(p, q, frame.y); balustrade(mesh, side, 0, side.length, y, options) }

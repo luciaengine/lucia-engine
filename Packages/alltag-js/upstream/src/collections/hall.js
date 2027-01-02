@@ -255,7 +255,9 @@ function wheelChandelier(w,b,m) {
     const out=[sin(a),0,cos(a)],side=[cos(a),0,-sin(a)],p=at(a,R,0),top=2*g
     // Spokes are bars set on edge with a quarter twist on either side of the middle.
     const k=w.detail(16,4,1);w.skin('spoke.'+i,'steel',c,4,k,(_,v,e,j)=>{
-      const f=mix(.05,R-.004,v),t=PI*2*Math.min(1,Math.max(0,(v-.30)/.4)),q=(e%4+.5)*PI/2,[h,d]=[.0078*Math.SQRT2*Math.sign(cos(q)),.0078*Math.SQRT2*Math.sign(sin(q))].map(v=>v/Math.SQRT2),u=h*cos(t)-d*sin(t),s=h*sin(t)+d*cos(t)
+      // Spread the twist over enough sections to avoid a half-turn in one quad.
+      const span=max(.4,4/k),t=k<4?0:PI*2*Math.min(1,Math.max(0,.5+(v-.5)/span))
+      const f=mix(.05,R-.004,v),q=(e%4+.5)*PI/2,h=.0078*Math.sign(cos(q)),d=.0078*Math.sign(sin(q)),u=h*cos(t)-d*sin(t),s=h*sin(t)+d*cos(t)
       return [out[0]*f+side[0]*u,y+s,out[2]*f+side[2]*u,f/.28,e*.05,1]
     },{seam:false,...o})
     heads.push(...signs.map(s=>[at(a,R+.004,y+s*.018),out]))
@@ -402,7 +404,7 @@ function goodsLift(w,b,m) {
   const hitch=m.floor+m.car+.120,wy=R+.95
   const hang=(rig,z,rest,end)=>{
     w.rig=rig;rope(rig,[[0,axle,z],[0,rest,z]]);w.rig='fixed'
-    b.bindings.set(rig,mesh=>{const g=mesh.geometry,p=g.attributes.position,list=Array.from({length:p.count},(_,i)=>(axle-p.getY(i))/(axle-rest));return ({height})=>{const e=end(height-m.floor);list.forEach((t,i)=>p.setY(i,mix(axle,e,t)));p.needsUpdate=true;g.computeBoundingBox();g.computeBoundingSphere()}})
+    b.bindings.set(rig,mesh=>{const g=mesh.geometry,p=g.attributes.position,list=Array.from({length:p.count},(_,i)=>(axle-p.getY(i))/(axle-rest));let last;return ({height})=>{if (height===last) return;last=height;const e=end(height-m.floor);list.forEach((t,i)=>p.setY(i,mix(axle,e,t)));p.needsUpdate=true;g.computeBoundingBox();g.computeBoundingSphere()}})
   }
   hang('rope',.134,hitch,t=>hitch+t);hang('counter',-.664,wy+.02,t=>wy+.02-t)
   // Guides: T-rails for the platform and two rods for the weight.

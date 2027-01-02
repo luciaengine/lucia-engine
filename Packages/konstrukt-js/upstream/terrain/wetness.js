@@ -68,10 +68,23 @@ function validBounds(bounds) {
   ].every(Number.isFinite)
 }
 
+// The boxes of the drawn geometries, each moved by its batch matrix. A batch has no public list of its live ids.
+function batchBounds(mesh, matrix, bounds) {
+  const box = new Box3(), batch = new Matrix4()
+  for (let id = 0, left = mesh.instanceCount; left > 0 && id < mesh.maxInstanceCount; id++) {
+    let geometry
+    try { geometry = mesh.getGeometryIdAt(id) } catch { continue } // a deleted instance
+    left--
+    mesh.getMatrixAt(id, batch)
+    if (mesh.getBoundingBoxAt(geometry, box)) bounds.union(box.applyMatrix4(batch.premultiply(matrix)))
+  }
+}
+
 function surveyBoundsFor(mesh, localBounds, worldToLocal) {
   const bounds = new Box3().makeEmpty()
   const matrix = worldToLocal ? new Matrix4().multiplyMatrices(worldToLocal, mesh.matrixWorld) : mesh.matrixWorld
-  if (validBounds(localBounds)) {
+  if (mesh.isBatchedMesh) batchBounds(mesh, matrix, bounds)
+  else if (validBounds(localBounds)) {
     if (mesh.isInstancedMesh && mesh.count > 0) {
       const instance = new Matrix4()
       const worldInstance = new Matrix4()
@@ -114,7 +127,12 @@ function gridSize(extent) {
 }
 
 function sampleField(meshState, waterAt, band) {
-  meshState.localBounds ??= localBoundsFor(meshState.mesh.geometry)
+  const { geometry } = meshState.mesh, position = geometry?.getAttribute?.('position'), version = position?.version ?? position?.data?.version
+  if (meshState.boundsOf !== geometry || meshState.boundsVersion !== version) {
+    meshState.localBounds = localBoundsFor(geometry)
+    meshState.boundsOf = geometry
+    meshState.boundsVersion = version
+  }
   const bounds = surveyBoundsFor(meshState.mesh, meshState.localBounds, meshState.worldToLocal)
   let width = gridSize(bounds.max.x - bounds.min.x)
   let height = gridSize(bounds.max.z - bounds.min.z)
@@ -303,9 +321,7 @@ const wetMaterials = new WeakSet()
  */
 export function createWetness(root, waterAt, options = {}) {
   return installWetness(root, waterAt, options, (source, uniforms, _listeners, toLocal) => {
-    if (wetMaterials.has(source)) throw new Error('A mesh of root already has wetness. Update it, or dispose it first.')
     const clone = source.clone()
-    wetMaterials.add(clone)
     // Three.js Material.copy omits function properties.
     clone.onBeforeCompile = source.onBeforeCompile
     clone.customProgramCacheKey = source.customProgramCacheKey
@@ -380,7 +396,10 @@ export function installWetness(root, waterAt, options, decorate) {
       }
       const patchedMaterials = state.sourceMaterials.map(source => {
         if (!source?.isMeshStandardMaterial) return source
+        // Both renderer paths refuse a second set on the same material.
+        if (wetMaterials.has(source)) throw new Error('A mesh of root already has wetness. Update it, or dispose it first.')
         const clone = decorate(source, state.uniforms, state.sync, toLocal)
+        wetMaterials.add(clone)
         state.clones.push(clone)
         return clone
       })

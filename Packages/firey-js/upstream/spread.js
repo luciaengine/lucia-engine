@@ -135,9 +135,9 @@ export function createFireFront({
     for (let column = 0; column < columns; column++) {
       const i = row * columns + column
       const x = (column + .5 - columns / 2) * cellSize
-      const f = fieldValue(fuel, .82, i, x, z, 'fuel', true)
+      const f = fieldValue(fuel, .82, i, x, z, 'fuel', 1)
       const rate = fieldValue(fuelRate, 1, i, x, z, 'fuelRate', 2)
-      const m = fieldValue(moisture, 0, i, x, z, 'moisture', true)
+      const m = fieldValue(moisture, 0, i, x, z, 'moisture', 1)
       const y = fieldValue(elevation, 0, i, x, z, 'elevation', null)
       if (!Number.isFinite(y)) throw new TypeError('elevation must contain finite values')
       if (threshold) threshold[i] = fieldValue(charThreshold, 1, i, x, z, 'charThreshold')

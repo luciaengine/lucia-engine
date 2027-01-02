@@ -48,12 +48,12 @@ test('package metadata pins upstream KonstruktJS commit and license files exist'
   assert.ok(fs.existsSync(path.join(pkgRoot, 'UPSTREAM.md')));
 });
 
-test('catalog matches all 95 upstream KonstruktJS structure kinds verbatim', () => {
+test('catalog matches all 108 upstream KonstruktJS structure kinds verbatim', () => {
   const upstreamKinds = extractUpstreamKinds();
-  assert.equal(upstreamKinds.length, 95);
-  assert.equal(STRUCTURE_CATALOG.length, 95);
+  assert.equal(upstreamKinds.length, 108);
+  assert.equal(STRUCTURE_CATALOG.length, 108);
   assert.deepEqual(STRUCTURE_KINDS, upstreamKinds);
-  assert.equal(new Set(STRUCTURE_KINDS).size, 95);
+  assert.equal(new Set(STRUCTURE_KINDS).size, 108);
 
   for (const entry of STRUCTURE_CATALOG) {
     assert.ok(STRUCTURE_FAMILIES.includes(entry.family), `invalid family for ${entry.kind}`);

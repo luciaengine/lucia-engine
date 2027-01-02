@@ -1,10 +1,11 @@
 import { X, Y, Z } from '../math.js'
+import { tubMeasures, tubPose } from '../cooperage-plans.js'
 
 // Coopered vessels that stand outside a house or an orangery. Fronts face +Z.
 const signs=[-1,1]
 export const specs = {
   // Tub for a small tree, carried by two iron rings on a pair of poles.
-  treeTub: {family:'garden',size:[.776,.64,.728],measures:{height:.64,top:.365,foot:.305,wall:.026,soil:.565,ring:.066,ringY:.46,capacity:185}},
+  treeTub: {family:'garden',size:[.776,.64,.728],measures:{...tubMeasures}},
   // Upright cask without its upper head on two bearers, with a wooden spigot.
   rainBarrel: {family:'garden',size:[.72,1.11,.795],state:{fill:.8},
     measures:{base:.15,height:.96,bilge:.36,head:.305,wall:.024,floor:.04,tap:.13,capacity:285}},
@@ -12,16 +13,7 @@ export const specs = {
 /** Outer radius of the barrel at a height above its foot. */
 export const swell=(m,y)=>m.head+(m.bilge-m.head)*(1-(2*y/m.height-1)**2)
 const poses = {
-  treeTub(m,s,{anchor,contact,surface,box,access,result}) {
-    for (let i=0;i<4;i++) {const a=i*Math.PI/2+Math.PI/4;contact('foot.'+i,[(m.foot-.013)*Math.sin(a),0,(m.foot-.013)*Math.cos(a)],'fixed',.03)}
-    // Root collar of the planted tree.
-    anchor('tree','cargo',[0,m.soil,0],'fixed',Y,Z)
-    for (const x of signs) anchor('ring.'+x,'hand',[x*(m.top+.02),m.ringY-m.ring,0],'fixed',[x,0,0],Y)
-    surface('soil',[0,m.soil,0],[m.top*1.2,m.top*1.2])
-    box('tub',[0,m.height/2,0],[2*m.top,m.height,2*m.top])
-    access(.7,1.2)
-    result.litres=m.capacity
-  },
+  treeTub:tubPose,
   rainBarrel(m,state,{rigs,anchor,contact,surface,box,access,result}) {
     rigs.water=rigs.fixed
     const top=m.base+m.height

@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry } from 'three'
 import { build as wall } from '../stonecraft/index.js'
+import { indexMembers } from '../compact.js'
 import { workshop, stations } from '../workshop/frame.js'
 import { axis, emitGate, measureClearance } from './fence.js'
 import { portalRoof } from './clay-roof.js'
@@ -95,11 +96,8 @@ function attach(shell,gate) {
   const offsets=new Map()
   for(const m of meshes.values()) {
     const g=m.geometry
-    const n=g.attributes.position.count
-    const indices=n>65535?new Uint32Array(n):new Uint16Array(n)
-    for(let i=0;i<n;i++)indices[i]=i
-    g.setIndex(new BufferAttribute(indices,1))
-    offsets.set(m.name,n/3)
+    indexMembers(g,shell.plan.parts.filter(p=>p.material===m.name))
+    offsets.set(m.name,g.index.count/3)
   }
   for(const m of [...gate.group.children]) {
     const target=meshes.get(m.name)
@@ -114,10 +112,10 @@ function attach(shell,gate) {
       g.setAttribute(key,new BufferAttribute(data,attr.itemSize))
     }
     const count=a.attributes.position.count
-    const total=count+b.index.count
+    const total=a.index.count+b.index.count
     const order=count+b.attributes.position.count>65535?new Uint32Array(total):new Uint16Array(total)
     order.set(a.index.array)
-    for(let j=0;j<b.index.count;j++)order[count+j]=count+b.index.getX(j)
+    for(let j=0;j<b.index.count;j++)order[a.index.count+j]=count+b.index.getX(j)
     g.setIndex(new BufferAttribute(order,1))
     g.computeBoundingBox();g.computeBoundingSphere()
     target.geometry=g

@@ -280,7 +280,7 @@ void BuildKonstruktStructureInspector(const InspectorContext& ctx)
     const StructurePreset& activePreset = GetPreset(static_cast<StructureKind>(snapshot.Kind));
     const auto catalog = GetStructureCatalog();
 
-    // Structure preset dropdown (all 95 upstream generators)
+    // Structure preset dropdown (all 108 upstream generators)
     {
         UIElement* row = InspectorUI::AddRow(ctx.Parent);
         InspectorUI::AddLabel(row, "Structure");

@@ -50,7 +50,8 @@ function hedgeMaterial(species,u,height){
   const warm=tex.g.sub(.5)
   const glaze=vec3(warm.mul(.47).add(1),1,tex.b.mul(.32).add(.84)).mul(shade)
   mat.colorNode=centroid(color).mul(mix(glaze,vec3(1),centroid(leaf)))
-  mat.surface(fresh.a,mix(.68,.92,leaf),.16,u.wet)
+  mat.surface(fresh.a.mul(leaf),mix(.68,.92,leaf),.16,u.wet,
+    {u,species,evergreen:species!=='hornbeamHedge'})
   mat.fieldNode=maps(u,tilt,leaf,float(0),u.wet,u.stress,u.ripe)
   return mat
 }
@@ -112,7 +113,8 @@ export function createHedge(options={}){
     const d=view.distanceToPoint(eye)
     clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(group.matrixWorld)
     frustum.setFromProjectionMatrix(clip,camera.coordinateSystem,camera.reversedDepth)
-    const visible=d<distance&&u.growth.value>0&&frustum.intersectsBox(view)
+    // A hedge out of the picture may still throw its shadow into it.
+    const visible=d<distance&&u.growth.value>0&&(castShadow||frustum.intersectsBox(view))
     if(active)active.visible=false
     if(!visible)return
     const range=quality===2?d*.53:d

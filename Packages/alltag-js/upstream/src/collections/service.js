@@ -1,4 +1,5 @@
-import { signs } from '../geometry.js'
+import { Color } from 'three'
+import { signs, circle, slot } from '../geometry.js'
 import { TAU, mix, path, limit, smooth, rnd, curve } from '../skin.js'
 import { tone, sheet, cord } from '../craft.js'
 import { arc, flow, dressed, spun, loft, slab, pad, band, quads, lettering, setText, script, rod, wire, ring, placed } from '../still.js'
@@ -8,8 +9,28 @@ const quiet={wear:0,dirt:0},polished={wear:.10,dirt:.08},glaze={wear:.02,dirt:.0
 /** Side casting between a base line and a crown y(z), from x0 to x1. */
 function casting(w,id,name,color,crown,[x0,x1],base,n,o) {
   const e=.0022,k=[[x0,0],[x0,1],[x0+e,2],[x1-e,2],[x1,1],[x1,0]]
-  w.skin(id,name,color,n,5,(u,_,i,j)=>{const [z,y]=crown(u),[x,q]=k[j];return [x,q===0?base(z):q===1?y-e:y,z,z/.28,y/.28,1]},{reverse:false,...o})
-  for (const s of [0,1]) w.skin(id+'.end.'+s,name,color,1,1,(u,v)=>{const [z,y]=crown(s);return [mix(x0,x1,u),mix(base(z),y-e,v),z,u*.1,v*.3,1]},{reverse:s===0,...o})
+  w.skin(id,name,color,n,5,(u,_,i,j)=>{const [z,y]=crown(u),[x,q]=k[j];return [x,q===0?base(z):q===1?y-e:y,z,z/.28,y/.28,1]},{reverse:true,...o})
+  for (const s of [0,1]) w.skin(id+'.end.'+s,name,color,1,1,(u,v)=>{const [z,y]=crown(s);return [mix(x0,x1,u),mix(base(z),y-e,v),z,u*.1,v*.3,1]},{reverse:s===1,...o})
+}
+
+const ribbonBlack=0x171724,ribbonRed=0x802534
+
+// Both halves leave the rolls at a tangent. The last 12 mm are flat
+// against the paper. Keep the two inks on one continuous cloth strip.
+function inkRibbon(w,s,z,y) {
+  const black=new Color(ribbonBlack),red=new Color(ribbonRed)
+  const section=[[-.0055,1,red],[-.0005,1,red],[-.0005,1,black],[.0055,1,black],
+    [.0055,1,black],[.0055,-1,black],[.0055,-1,black],[-.0005,-1,black],
+    [-.0005,-1,red],[-.0055,-1,red],[-.0055,-1,red],[-.0055,1,red]]
+  const point=(x,d,f)=>{
+    const u=smooth(.012,.0846,x)
+    return [s*x,mix(y,.1435,u)+d,mix(z,-.006,u)+f*.0003]
+  }
+  w.skin('ribbon.'+s,'cloth',black,w.detail(20,10,5),section.length-1,(u,v,i,j)=>{
+    const [d,f,c]=section[j]
+    return [...point(.0846*u,d,f),.302*u,d/.28,1,0,c]
+  },{reverse:s<0,...quiet})
+  if (s>0) quads(w,'ribbon.1.end','cloth',black,[[0,3,5,9].map(j=>point(0,...section[j]))])
 }
 
 const emitters={
@@ -23,50 +44,101 @@ const emitters={
     for (const s of signs) {casting(w,'side.'+s,'lacquer',black,crown,s>0?[.142,.158]:[-.158,-.142],()=>.020,w.detail(34,18,9),lacq);gilt('gilt.'+s,s)}
     loft(w,'front','lacquer',black,[[.024,.146,.004,.001,0,.152],[.040,.146,.004,.001,0,.152]],lacq)
     loft(w,'rear','lacquer',black,[[.024,.146,.006,.001,0,-.142],[.118,.146,.006,.001,0,-.128]],lacq)
-    b.box('works','paint',[0,.045,-.050],[.270,.050,.150],{color:0x101113,radius:.002})
+    b.box('works','paint',[0,.042,-.050],[.270,.044,.150],{color:0x101113,radius:.002})
     // Keyboard: four rows of nickel-ringed glass keys on bare levers.
-    const rows=['1234567890','QWERTYUIOP','ASDFGHJKL.','ZXCVBNM&-/'],marks=[],pitch=.0206
-    for (let j=0;j<4;j++) for (let i=0;i<10;i++) {
-      const r=3-j,x=(i-4.5)*pitch+(j-1.5)*.0055-.0018,z=.1445-r*.0215+0,y=.0590+r*.0125,c=rows[j][i],hot=c==='H'
+    const rows=['1234567890','QWERTYUIOP','ASDFGHJKL;','ZXCVBNM,./'],marks=[],pitch=.0206
+    for (let j=0;j<rows.length;j++) for (let i=0;i<rows[j].length;i++) {
+      const r=3-j,x=(i-4.5)*pitch+(j-1.5)*.0055-.0018,z=.1445-r*.0195,y=.0590+r*.0125,c=rows[j][i],hot=c==='H'
       if (hot) w.rig='key'
-      spun(w,'key.'+c,'paint',0xf0ead8,[[.0070,y+.0012],[0,y+.0014]],{at:[x,0,z],n:w.detail(18,10,6),...quiet})
-      spun(w,'key.rim.'+c,'steel',0xb9bab7,[[0,y-.0016],[.0076,y-.0014],[.0083,y+.0006],[.0078,y+.0022],[.0069,y+.0012]],{at:[x,0,z],n:w.detail(18,10,6),...quiet})
-      if (w.lod!=='far') w.sweep('lever.'+c,'steel',0x55575a,[[x,y-.0012,z],[x,y-.0135,z-.004],[x*.93,.046+r*.0035,z-.030],[x*.80,.044,.018]],[.0010,.0022],{n:4,normal:[1,0,0],...quiet})
+      spun(w,'key.'+c,'lacquer',0xf0ead8,[[.0070,y+.0014],[0,y+.0014]],{at:[x,0,z],n:w.detail(32,14,6),...quiet})
+      spun(w,'key.rim.'+c,'steel',0xb9bab7,[[0,y-.0016],[.0076,y-.0014],[.0083,y+.0006],[.0081,y+.0019],[.0077,y+.0022],[.0070,y+.0022],[.0069,y+.0014]],{at:[x,0,z],n:w.detail(32,14,6),...quiet})
+      // The key arms pass below the basket, clear of the type heads.
+      if (w.lod!=='far') w.sweep('lever.'+c,'steel',0x55575a,[[x,y-.0012,z],[x,y-.012,z],[x,.0385,z-.002],[x*.80,.0385,.022]],[.0010,.0011],{n:4,normal:[1,0,0],...quiet})
+      if (w.lod!=='far') {
+        // The operator sits at +Z. The H slug and its printed key travel together.
+        const glyph=lettering(c,.0076,{at:[x,y+.00146,z+.0038],weight:'.;,'.includes(c)?.21:.14})
+        if (hot) quads(w,'letter.h','paint',ink,glyph)
+        else marks.push(...glyph)
+      }
       w.rig='fixed'
-      if (w.lod==='near'&&!hot) marks.push(...lettering(c,.0062,{at:[x,y+.0019,z+.0031],weight:.17}))
-      if (w.lod==='near'&&hot) {w.rig='key';quads(w,'letter.h','paint',ink,lettering(c,.0062,{at:[x,y+.0019,z+.0031],weight:.17}));w.rig='fixed'}
     }
-    quads(w,'letters','paint',ink,marks)
     slab(w,'space','wood',0x2a211c,[.066,.0062],[.0475,.0545],{r:.006,ease:.002,at:[0,.1660-.006],...lacq})
-    for (const s of signs) {rod(w,'space.arm.'+s,'steel',0x6a6c6e,[s*.052,.048,.160],[s*.052,.036,.120],.0017,{n:w.detail(7,5,4)});spun(w,'shift.'+s,'paint',0xf0ead8,[[0,.0565],[.0090,.0568],[.0094,.0585],[.0085,.0598],[0,.0600]],{at:[s*.126,0,.1445],n:w.detail(20,11,6),...quiet})
-      if (w.lod!=='far') rod(w,'shift.arm.'+s,'steel',0x55575a,[s*.126,.057,.1445],[s*.124,.042,.105],.0016,{n:5})}
+    for (const s of signs) {
+      rod(w,'space.arm.'+s,'steel',0x6a6c6e,[s*.052,.048,.160],[s*.052,.036,.120],.0017)
+      rod(w,'space.post.'+s,'steel',steel,[s*.052,.026,.120],[s*.052,.036,.120],.0025)
+      spun(w,'shift.'+s,'paint',0xf0ead8,[[0,.0565],[.0090,.0568],[.0094,.0585],[.0085,.0598],[0,.0600]],{at:[s*.126,0,.1445],n:w.detail(28,11,6),...quiet})
+      if (w.lod!=='far') {
+        ring(w,'shift.rim.'+s,'steel',silver,[s*.126,.0598,.1445],.0085,.0006,{n:w.detail(32,14,6),sides:6})
+        const p=(u,v)=>[s*.126+u,.06004,.1445-v]
+        quads(w,'shift.arrow.'+s,'paint',ink,[
+          [p(-.0008,-.004),p(.0008,-.004),p(.0008,.0006),p(-.0008,.0006)],
+          [p(-.004,.0006),p(.004,.0006),p(.0002,.0045),p(-.0002,.0045)]
+        ])
+      }
+      rod(w,'shift.arm.'+s,'steel',0x55575a,[s*.126,.057,.1445],[s*.124,.042,.105],.0016)
+      rod(w,'shift.post.'+s,'steel',steel,[s*.124,.026,.105],[s*.124,.042,.105],.0025)
+    }
     // Type bars rest in an open fan; the middle one can strike.
     const [,by,bz]=m.pivot,cy=.117,bars=w.detail(37,19,9),head=.066
+    const paperRadius=.02055,ribbon=pz+paperRadius+.0005
     for (let i=0;i<bars;i++) {
       const a=mix(-1.32,1.32,i/(bars-1)),mid=i===(bars-1)/2
       const p=[.032*sin(a),cy-.032*cos(a),bz],h=[head*sin(a),cy-head*cos(a),bz+.0721]
       if (mid) {
         w.rig='bar'
-        w.sweep('type.bar','steel',0xb4b6b5,[[0,0,0],[0,h[1]-by,h[2]-bz]],[.0009,.0020],{n:4,normal:[1,0,0],...quiet})
-        pad(w,'type.head','steel',0xc3c5c3,[0,h[1]-by+.0025,h[2]-bz],[.0021,.0044,.0030],{edge:.4,n:w.detail(10,7,5),...quiet})
+        // Build the slug in its struck position and undo the hinge rotation.
+        // The printing face stops flush with the front of the ink ribbon.
+        placed(w,[0,0,0],[m.strike,0,0],()=>{
+          const Y=py-by,Z=ribbon+.0003-bz
+          w.sweep('type.bar','steel',0xb4b6b5,[[0,0,0],[0,Y-.001,Z+.0024]],[.0009,.0015],{n:4,normal:[1,0,0],...quiet})
+          slab(w,'type.head','steel',0xc3c5c3,[.00185,.0016],[Y-.003,Y+.003],
+            {at:[0,Z+.0016],r:.0003,ease:.0002,...quiet})
+        })
         w.rig='fixed'
         continue
       }
       w.sweep('type.bar.'+i,'steel',0x9fa1a0,[p,h],[.0009,.0020],{n:4,normal:[cos(a),sin(a),0],...quiet})
       if (w.lod!=='far') placed(w,h,[0,0,a],()=>b_block(w,'type.'+i,0xb5b7b5,[.0020,.0040,.0030]))
     }
-    band(w,'segment','steel',0x6f7173,arc(0,cy,.033,-PI/2-1.42,-PI/2+1.42,w.detail(28,16,9)),.011,[bz-.007,bz+.001],{wear:.1,dirt:.1})
+    for (const s of signs) {
+      const [a,b]=s<0?[-1.42,-.082]:[.082,1.42]
+      band(w,'segment.'+s,'steel',0x6f7173,arc(0,cy,.033,-PI/2+a,-PI/2+b,w.detail(16,9,5)),.011,[bz-.007,bz+.001],{wear:.1,dirt:.1})
+    }
+    rod(w,'segment.pin','steel',steel,[-.004,by,bz],[.004,by,bz],.0014)
     band(w,'basket','lacquer',black,arc(0,cy,.0745,-PI/2-1.30,-PI/2+1.30,w.detail(34,18,10)),.004,[bz+.052,bz+.086],lacq)
-    // Ribbon spools under flat caps, the ribbon crosses before the platen.
+    for (const s of signs) {
+      rod(w,'segment.post.'+s,'steel',steel,[s*.015,.064,bz-.004],[s*.015,.087,bz-.004],.0035)
+      rod(w,'basket.arm.'+s,'steel',steel,[s*.053,.061,.021],[s*.053,.064,.050],.0025)
+    }
+    // Perforated steel reel caps. The inked cloth is visible through the slots.
     for (const s of signs) {
       const at=[s*.108,0,-.004]
-      spun(w,'spool.'+s,'steel',0x8d8f8f,[[.0275,.1360],[.0280,.1365],[.0280,.1378],[.012,.1378],[.012,.1490],[.0280,.1490],[.0280,.1504],[.0225,.1512],[.0065,.1512],[.0060,.1560],[0,.1565]],{at,n:w.detail(36,20,11),...polished})
-      spun(w,'ribbon.roll.'+s,'cloth',0x1a1a1f,[[.012,.1379],[.0235,.1379],[.0235,.1489],[.012,.1489]],{at,n:w.detail(30,16,9),...quiet})
-      wire(w,'ribbon.'+s,'cloth',0x1f1f26,[[s*.108-s*.0235,.1435,-.006],[s*.052,.147,-.024],[s*.014,.1575,-.0365],[0,.1580,-.0372]],[.0003,.0055],{steps:w.detail(12,7,4),n:4,normal:[0,0,1],...quiet})
+      rod(w,'spindle.'+s,'steel',steel,[at[0],.063,at[2]],[at[0],.140,at[2]],.005)
+      spun(w,'spindle.seat.'+s,'brass',brass,[[.012,.064],[.012,.067],[.007,.071],[.005,.071]],{at,n:w.detail(24,12,8),...polished})
+      spun(w,'spool.'+s,'steel',0x8d8f8f,[[0,.1360],[.0275,.1360],[.0280,.1365],[.0280,.1378],[.012,.1378],[.012,.1490],[0,.1490]],{at,n:w.detail(56,20,11),...polished})
+      const slots=w.lod==='far'?[]:Array.from({length:3},(_,i)=>{
+        const a=i*TAU/3+.28*s
+        return slot(.017,.0048,0,.017,w.detail(8,4,2)).map(([x,y])=>[x*cos(a)-y*sin(a),x*sin(a)+y*cos(a)])
+      })
+      b.plate('spool.cap.'+s,'steel',circle(.0278,w.detail(56,26,12)),.002,
+        {at:[at[0],.150,at[2]],rot:[-PI/2,0,0],holes:slots,color:0x848786,bevel:.00018})
+      spun(w,'spool.nut.'+s,'steel',silver,[[.007,.151],[.006,.152],[.0057,.155],[.0051,.1555],[0,.1555]],{at,n:w.detail(32,16,8),...polished})
+      if (w.lod!=='far') b.box('spool.slot.'+s,'steel',[at[0],.15554,at[2]],[.0098,.00008,.00135],{rot:[0,s*.53,0],color:0x272824,radius:0})
+      const roll={at,n:w.detail(60,24,12),...quiet}
+      spun(w,'ribbon.roll.lower.'+s,'cloth',ribbonRed,[[.012,.1379],[.0235,.1379],[.0235,.143]],roll)
+      spun(w,'ribbon.roll.'+s,'cloth',ribbonBlack,[[.0235,.143],[.0235,.14895],[.012,.14895]],roll)
+      inkRibbon(w,s,ribbon,py)
     }
-    for (const s of signs) rod(w,'guide.'+s,'steel',steel,[s*.0085,.100,-.036],[s*.0085,.1655,-.0385],.0013,{n:w.detail(7,5,4)})
-    slab(w,'name.plate','lacquer',black,[.140,.006],[.118,.134],{r:.003,ease:.001,at:[0,.026-.0],...lacq})
-    if (w.lod==='near') {const f=(x,y)=>[x,.1205+y,.0323];quads(w,'name.line','brass',0xc2a052,[[f(-.132,0),f(.132,0),f(.132,.0007),f(-.132,.0007)],[f(-.132,.0100),f(.132,.0100),f(.132,.0107),f(-.132,.0107)]])}
+    for (const s of signs) rod(w,'guide.'+s,'steel',steel,[s*.0085,.063,-.036],[s*.0085,.1655,-.0385],.0013,{n:w.detail(14,8,4)})
+    // Leave a throat through the bridge for the rising type bar.
+    for (const s of signs) {
+      slab(w,'name.plate.'+s,'lacquer',black,[.069,.006],[.118,.134],{r:.002,ease:.001,at:[s*.075,.026],...lacq})
+      if (w.lod==='near') {
+        const x=s*.073,f=(v,y)=>[x+v,.1205+y,.0321]
+        quads(w,'name.line.'+s,'brass',0xc2a052,[0,.010].map(y=>[f(-.060,y),f(.060,y),f(.060,y+.0007),f(-.060,y+.0007)]))
+      }
+    }
+    quads(w,'letters','paint',ink,marks)
     // Carriage on its rail.
     rod(w,'rail','steel',steel,[-.150,.1375,-.094],[.150,.1375,-.094],.0045,{n:w.detail(12,8,5)})
     w.rig='carriage'
@@ -76,47 +148,65 @@ const emitters={
       const o={axis:'x',at:[0,py,pz],n:w.detail(28,16,9),light:u=>.80+.20*cos(u*TAU*24)}
       spun(w,'knob.'+s,'wood',0x1d1917,[[0,.148],[.0135,.1482],[.0150,.150],[.0150,.163],[.0135,.165],[0,.1652]].map(([r,x])=>[r,s*x]).sort((a,c)=>a[1]-c[1]).map((p,i,l)=>p),{...o,...lacq})
       rod(w,'platen.axle.'+s,'steel',steel,[s*W,py,pz],[s*.150,py,pz],.0035,{n:w.detail(10,7,4)})
-      loft(w,'carriage.end.'+s,'lacquer',black,[[.140,.0030,.036,.006,s*(W+.0075),pz-.010],[.150,.0030,.038,.006,s*(W+.0075),pz-.010],[.181,.0030,.024,.006,s*(W+.0075),pz-.006]],lacq)
+      loft(w,'carriage.end.'+s,'lacquer',black,[[.142,.0030,.036,.006,s*(W+.0075),pz-.010],[.150,.0030,.038,.006,s*(W+.0075),pz-.010],[.181,.0030,.024,.006,s*(W+.0075),pz-.006]],lacq)
+      rod(w,'bail.arm.'+s,'steel',steel,[s*(W+.0075),py+.018,pz+.010],[s*(W+.0035),py+.0245,pz+.0135],.0018)
     }
-    loft(w,'carriage.bar','steel',0x8a8c8c,[[.1395,W+.006,.0040,.001,0,-.094],[.1485,W+.006,.0040,.001,0,-.094]],polished)
+    loft(w,'carriage.bar','steel',0x8a8c8c,[[.142,W+.006,.0040,.001,0,-.094],[.1485,W+.006,.0040,.001,0,-.094]],polished)
     // Sloping paper table, bail with rollers and the line lever.
     placed(w,[0,.168,pz-.030],[-.42,0,0],()=>loft(w,'paper.table','lacquer',black,[[0,.112,.0012,.0005],[.050,.112,.0012,.0005],[.056,.106,.0010,.0005]],lacq))
+    for (const s of signs) rod(w,'paper.stay.'+s,'steel',steel,[s*.102,.1485,-.094],[s*.102,.170,pz-.031],.0023)
     rod(w,'bail','steel',steel,[-W-.004,py+.0245,pz+.0135],[W+.004,py+.0245,pz+.0135],.0016,{n:w.detail(8,6,4)})
     for (const s of signs) rod(w,'bail.roll.'+s,'rubber',0x2a2829,[s*.050-.007,py+.0245,pz+.0135],[s*.050+.007,py+.0245,pz+.0135],.0042,{n:w.detail(14,9,6)})
     wire(w,'return','steel',0xb9bab8,[[-W-.010,.181,pz-.004],[-W-.016,.196,pz+.004],[-W-.026,.200,pz+.030],[-W-.034,.196,pz+.050]],t=>[.0016,mix(.0032,.0060,smooth(.6,1,t))],{normal:[0,1,0],steps:w.detail(16,9,5),n:w.detail(9,6,4),...polished})
     // Sheet of letter paper with the lines typed so far.
-    const line=curve([[.1475,pz-.0150,0],[.1425,pz-.002,0],[.1475,pz+.0150,0],[py,pz+.0207,0],[py+.018,pz+.0190,0],[.230,pz-.014,0],[.268,pz-.040,0],[.286,pz-.058,0]],w.detail(34,18,9)).map(([y,z])=>[z,y])
-    band(w,'paper','paper',0xefe7d2,line,.0004,[-.098,.098],{warp:([z,y,x])=>[x,y,z],nz:1,reverse:true,...quiet})
+    // Wrap the stock outside the rubber, leaving along the tangent under the bail.
+    const exit=.61,line=[...arc(pz,py,paperRadius,-2.36,0,w.detail(20,12,8)),
+      ...arc(pz,py,paperRadius,0,exit,w.detail(6,4,3)).slice(1),
+      [pz+(paperRadius-(.286-py)*sin(exit))/cos(exit),.286]]
+    band(w,'paper','paper',0xefe7d2,line,.0004,[-.098,.098],{warp:([z,y,x])=>[x,y,z],nz:1,...quiet})
     if (w.lod!=='far') {
       const run=[0];for (let i=1;i<line.length;i++) run.push(run[i-1]+hypot(line[i][0]-line[i-1][0],line[i][1]-line[i-1][1]))
-      const total=run.at(-1),put=(x,y)=>{const d=limit((total-.012+y)/total)*total;let i=1;while(i<line.length-1&&run[i]<d)i++;const f=(d-run[i-1])/(run[i]-run[i-1]),z=mix(line[i-1][0],line[i][0],f),h=mix(line[i-1][1],line[i][1],f),t=[line[i][0]-line[i-1][0],line[i][1]-line[i-1][1]],L=hypot(...t);return [x-.080,h-t[0]/L*.0009,z+t[1]/L*.0009]}
+      const total=run.at(-1),put=(x,y)=>{const d=limit((total-.012+y)/total)*total;let i=1;while(i<line.length-1&&run[i]<d)i++;const f=(d-run[i-1])/(run[i]-run[i-1]),z=mix(line[i-1][0],line[i][0],f),h=mix(line[i-1][1],line[i][1],f),t=[line[i][0]-line[i-1][0],line[i][1]-line[i-1][1]],L=hypot(...t);return [x-.080,h-t[0]/L*.00031,z+t[1]/L*.00031]}
       quads(w,'typing','paper',0x33333c,setText(w,12,[.160,.100],w.lod==='near'?.0068:.0136,put,{ink:.34,indent:6}))
     }
     w.rig='fixed'
   },
   telegraphKey(w,b,m) {
-    const wood=tone(w,1,[0x6a3f22,0x4d2d1b]),[px,py]=m.pivot,n=w.detail(26,15,8)
+    const wood=tone(w,1,[0x6a3f22,0x4d2d1b]),[px,py]=m.pivot,n=w.detail(52,15,8)
     slab(w,'base','wood',wood,[.078,.045],[.002,.016],{r:.006,ease:.0035,wear:.12,dirt:.08})
     slab(w,'felt','cloth',0x2f4a3a,[.072,.039],[0,.0025],{r:.005,ease:0,...quiet})
     slab(w,'plate','brass',brass,[.046,.0165],[.016,.0190],{r:.004,ease:.0006,at:[.004,0],...polished})
     for (const s of signs) loft(w,'post.'+s,'brass',brass,[[.019,.0070,.0028,.001,px,s*.0140],[.036,.0060,.0028,.001,px,s*.0140],[.041,.0040,.0028,.001,px,s*.0140]],polished)
-    for (const s of signs) spun(w,'trunnion.'+s,'brass',0x9a7a3e,[[0,-.0050],[.0042,-.0048],[.0050,-.0035],[.0050,.0010],[.0020,.0015],[.0008,.0085]].map(([r,z])=>[r,s*-z]).sort((a,c)=>a[1]-c[1]),{axis:'z',at:[px,py,s*.0200],n:w.detail(20,12,7),light:u=>.85+.15*cos(u*TAU*12)})
-    spun(w,'anvil','brass',brass,[[.0062,.019],[.0062,.0255],[.0030,.0270],[.0028,.0296],[0,.0298]],{at:[.030,0,0],n:w.detail(20,12,7),...polished})
-    spun(w,'stop','brass',brass,[[.0055,.019],[.0055,.0255],[0,.0258]],{at:[-.044,0,0],n:w.detail(20,12,7),...polished})
+    for (const s of signs) {
+      spun(w,'trunnion.'+s,'brass',0x9a7a3e,[[0,-.0050],[.0042,-.0050],[.0050,-.0042],[.0050,.0010],[.0020,.0015],[.0008,.0085]].map(([r,z])=>[r,-s*z]).sort((a,c)=>a[1]-c[1]),{axis:'z',at:[px,py,s*.0200],n:w.detail(42,14,7),...polished})
+      if (w.lod==='near') b.box('trunnion.slot.'+s,'steel',[px,py,s*.02503],[.0078,.00091,.00008],
+        {color:0x443423,radius:0,rot:[0,0,s*.72]})
+    }
+    // Both stops meet the actual contact tips at the limits of lever travel.
+    const down=py-.042*sin(m.dip)-.0036*cos(m.dip)
+    spun(w,'anvil','brass',brass,[[.0062,.019],[.0062,.0245],[.0030,.0260],[.0028,down],[0,down]],{at:[.030,0,0],n:w.detail(32,12,7),...polished})
+    spun(w,'stop','brass',brass,[[.0055,.019],[.0055,.0264],[.0051,py-.0072],[0,py-.0072]],{at:[-.044,0,0],n:w.detail(32,12,7),...polished})
     // Closing spring under the lever.
     if (w.lod!=='far') w.sweep('spring','steel',0x9a9c9b,path(w.detail(70,34,8),t=>[.008+.0034*cos(t*TAU*6),mix(.0190,.0300,t),.0034*sin(t*TAU*6)]),.0006,{n:4,...quiet})
     // Four milled terminals with cloth-covered wire.
     for (const i of signs) for (const s of signs) {
       const x=i*.064,z=s*.028,r=[[.0060,.016],[.0060,.0185],[.0030,.0190],[.0030,.0225],[.0062,.0230],[.0066,.0245],[.0066,.0285],[.0055,.0298],[0,.0300]]
-      spun(w,'terminal.'+i+'.'+s,'brass',brass,r,{at:[x,0,z],n:w.detail(24,13,7),light:(u,q,y)=>y>.0235&&y<.0290?.80+.2*cos(u*TAU*18):1,...polished})
+      spun(w,'terminal.'+i+'.'+s,'brass',brass,r,{at:[x,0,z],n:w.detail(64,16,8),light:(u,q,y)=>y>.0235&&y<.0290?.89+.11*cos(u*TAU*24):1,...polished})
     }
     for (const s of signs) wire(w,'lead.'+s,'cloth',s>0?0x7a3028:0x3c4a38,[[-.0605,.0207,s*.0265],[-.074,.0200,s*.030],[-.083,.0100,s*.034],[-.087,.0022,s*.040],[-.080,.0022,s*.050]],.0018,{steps:w.detail(20,11,6),n:w.detail(7,5,4),...quiet})
     w.rig='lever'
     const K=m.knob[0]-px
-    w.sweep('lever','brass',brass,curve([[-.040,.0015,0],[-.015,.0005,0],[.012,.0005,0],[.036,.0030,0],[K+.004,.0060,0]],w.detail(20,11,6)),t=>[.0030,.0062-.0014*sin(PI*t)],{normal:[0,1,0],n:w.detail(12,8,5),...polished})
-    rod(w,'arbor','steel',0x8d8f90,[0,.0004,-.0105],[0,.0004,.0105],.0034,{n:w.detail(12,8,5)})
-    spun(w,'contact','brass',brass,[[0,-.0036],[.0024,-.0034],[.0024,.0015]],{at:[.042,0,0],n:w.detail(12,8,5)})
-    spun(w,'back.stop','brass',0x9a7a3e,[[0,-.0072],[.0021,-.0070],[.0021,.0045],[.0056,.0050],[.0056,.0085],[.0045,.0095],[0,.0096]],{at:[-.032,0,0],n:w.detail(20,12,7),light:u=>.85+.15*cos(u*TAU*14),...polished})
+    // The short follower slides inside the hollow coil as the key dips.
+    if (w.lod!=='far') spun(w,'follower','steel',silver,[[0,-.006],[.0021,-.006],[.0021,0]],{at:[.020,0,0],n:w.detail(18,10,6)})
+    // A flat bar milled from one blank. A separate collar lifts the knob.
+    b.box('lever','brass',[(K+.004-.040)/2,.0008,0],[K+.044,.0048,.0104],
+      {rig:'lever',color:brass,radius:.00032,...polished})
+    spun(w,'knob.seat','brass',brass,[[.0046,.0032],[.0046,.004],[.003,.0046],[.003,.0084],[0,.0084]],{at:[K,0,0],n:w.detail(28,14,8),...polished})
+    rod(w,'arbor','steel',0x8d8f90,[0,0,-.012],[0,0,.012],.0034,{n:w.detail(18,8,5)})
+    spun(w,'contact','brass',silver,[[0,-.0036],[.0024,-.0034],[.0024,.0015]],{at:[.042,0,0],n:w.detail(32,10,5)})
+    spun(w,'back.stop','brass',0x9a7a3e,[[0,-.0072],[.0021,-.0070],[.0021,.0045],[.0056,.0050],[.0056,.0085],[.0045,.0095],[0,.0095]],{at:[-.032,0,0],n:w.detail(64,16,8),light:(u,r,y)=>y>.0049&&y<.009?.89+.11*cos(u*TAU*24):1,...polished})
+    if (w.lod==='near') b.box('adjuster.slot','steel',[-.032,.00954,0],[.0086,.0001,.0011],
+      {rig:'lever',color:0x372b21,radius:0,rot:[0,-.52,0]})
     spun(w,'knob.skirt','rubber',0x1a1817,flow([[.0028,.0075],[.0150,.0088],[.0158,.0102],[.0100,.0118],[.0080,.0140],[.0100,.0178],[.0098,.0208],[.0060,.0228],[0,.0232]],w.detail(26,14,8)),{at:[K,0,0],n,...glaze})
     w.rig='fixed'
   },
@@ -146,39 +236,54 @@ const emitters={
     const [X,Z]=m.half,T=m.top,form=0xeae2c8
     slab(w,'card','paper',0x8a7a5e,[X,Z],[0,.0016],{r:.001,ease:0,...quiet})
     const rows=w.detail(9,4,1),o={r:.0006,ease:0,...quiet}
-    for (let i=0;i<rows;i++) slab(w,'sheets.'+i,'paper',[0xe4dbc0,0xd9d0b4][i%2],[X-.0008+.0006*rnd(w.seed,i),Z-.0008+.0006*rnd(w.seed,i+9)],[mix(.0016,T-.0002,i/rows),mix(.0016,T-.0002,(i+1)/rows)],o)
+    for (let i=0;i<rows;i++) slab(w,'sheets.'+i,'paper',[0xe4dbc0,0xd9d0b4][i%2],[X-.0008+.0006*rnd(w.seed,i),Z-.0008+.0006*rnd(w.seed,i+9)],[mix(.0016,T,i/rows),mix(.0016,T,(i+1)/rows)],o)
     slab(w,'binding','cloth',tone(w,1,[0x7a2c2a,0x2c4660,0x35513f]),[X+.0006,.0075],[.0002,T+.0005],{r:.001,ease:.0004,at:[0,-Z+.0070],...quiet})
     // Uppermost form, its corner lifted by use.
-    const lift=(x,z)=>T+.0002+.011*smooth(.035,.095,(z-.045)+(x+.02)*.55)**1.3
-    w.skin('form','paper',form,w.detail(12,6,3),w.detail(18,9,4),(u,v)=>{const x=mix(-X+.001,X-.001,u),z=mix(-Z+.0145,Z-.0012,v);return [x,lift(x,z),z,u*.5,v*.7,1]},{reverse:true,...quiet})
-    const P=(x,z)=>[x,lift(x,z)+.0004,z],h=w.lod==='near'?.00025:.0006,L=(x0,z0,x1,z1)=>path(w.detail(5,2,0),t=>t).map((t,i,l)=>{const d=1/l.length,a=i*d,c=(i+1)*d,p=[mix(x0,x1,a),mix(z0,z1,a)],q=[mix(x0,x1,c),mix(z0,z1,c)],H=abs(z1-z0)<1e-6;return H?[P(p[0],p[1]+h),P(q[0],q[1]+h),P(q[0],q[1]-h),P(p[0],p[1]-h)]:[P(p[0]-h,q[1]),P(p[0]+h,q[1]),P(p[0]+h,p[1]),P(p[0]-h,p[1])]})
+    const lift=(x,z)=>T+.011*smooth(.122,.159,z+(x+.02)*.55)**1.6
+    w.skin('form','paper',form,w.detail(22,12,8),w.detail(30,18,12),(u,v)=>{const x=mix(-X+.001,X-.001,u),z=mix(-Z+.0145,Z-.0012,v);return [x,lift(x,z),z,u*.5,v*.7,1]},{reverse:true,...quiet})
+    const P=(x,z)=>[x,lift(x,z)+.00009,z],h=w.lod==='near'?.00025:.0006
     const out=[],A=-.062,B=.062
-    for (const z of [-.064,-.050,-.036]) out.push(...L(A,z,B,z))
-    for (const x of [A,-.020,.022,B]) out.push(...L(x,-.064,x,-.036))
-    for (let i=0;i<w.detail(9,6,4);i++) {const z=-.018+i*.0125*9/w.detail(9,6,4);out.push(...L(A,z,B,z))}
+    const rule=(x,X,z)=>out.push([P(x,z+h),P(X,z+h),P(X,z-h),P(x,z-h)])
+    for (const z of [-.064,-.050,-.036]) rule(A,B,z)
+    for (const x of [A,-.020,.022,B]) out.push([P(x-h,-.036),P(x+h,-.036),P(x+h,-.064),P(x-h,-.064)])
+    for (let i=0;i<w.detail(9,6,4);i++) rule(A,i===8?.022:B,-.018+i*.0125*9/w.detail(9,6,4))
     if (w.lod!=='far') out.push(...lettering('MESSAGE FORM',.0085,{map:(x,y)=>P(x,-.0715-y),weight:.15,gap:1.9}))
     if (w.lod==='near') for (const [x,z,t] of [[-.060,-.0605,'OFFICE'],[-.018,-.0605,'WORDS'],[.024,-.0605,'TIME'],[-.060,-.0465,'NO.'],[-.018,-.0465,'CHARGE'],[.024,-.0465,'DATE']]) out.push(...lettering(t,.0024,{map:(px,py)=>P(x+px,z-py),align:0,weight:.16}))
     quads(w,'print','paper',0x4a4f45,out)
-    if (w.lod!=='far') quads(w,'writing','paper',0x33353d,script(w,5,[.118,.0875],.0125,(x,y)=>P(-.060+x,-.0195-y),{pen:w.lod==='near'?.0006:.0009,short:.45}))
+    if (w.lod!=='far') {
+      const ink=[]
+      for (const [i,text] of ['SEND TO STAGE', '2 BRASS LAMPS', '1 VIOLIN CASE', '1 SMALL CLOCK'].entries()) {
+        const x=-.047+.004*rnd(w.seed,i+150)
+        ink.push(...lettering(text,.0067,{align:0,slope:.24,weight:.126,
+          map:(a,b)=>P(x+a,-.020+a*.012+i*.0125-b+.00038*sin(a*248+i))}))
+      }
+      if (w.lod==='near') {
+        for (const [x,z,t] of [[-.055,-.052,'STORE'],[-.007,-.052,'12'],[.032,-.052,'7.45'],[-.051,-.038,'218'],[.032,-.038,'6 JUL']])
+          ink.push(...lettering(t,.0048,{align:0,slope:.22,map:(a,b)=>P(x+a,z-b)}))
+        ink.push(...script(w,5,[.073,.022],.0125,(x,y)=>P(-.054+x,.043-y),{pen:.00054,short:.6}))
+      }
+      quads(w,'writing','paper',0x203458,ink)
+    }
+    // The hexagon and the ferrule both touch the flat part of the sheet.
     const c=tone(w,6,[0x7c2f2c,0x2f4a3c,0x2f3f6a]),y=T+.0040
-    placed(w,[.008,0,.034],[0,.42,0],()=>{
-      w.sweep('pencil','paint',c,[[.028,y,-.070],[.028,y+.0015,.070]],.0037,{n:6,...quiet})
-      w.sweep('pencil.wood','wood',0xd2ad78,[[.028,y,-.070],[.028,y-.0006,-.083]],t=>mix(.0037,.0010,t),{n:w.detail(10,7,6),...quiet})
-      w.sweep('pencil.lead','paint',0x2b2b2e,[[.028,y-.0006,-.083],[.028,y-.0009,-.087]],t=>mix(.0010,.0002,t),{n:6,...quiet})
-      spun(w,'pencil.cap','brass',brass,[[.0038,.068],[.0040,.069],[.0040,.075],[0,.0755]],{axis:'z',at:[.028,y+.0015,0],n:w.detail(12,8,6)})
+    placed(w,[.050,0,.008],[0,-.17,0],()=>{
+      w.sweep('pencil','paint',c,[[0,y,-.070],[0,y,.068]],.0040,{n:6,...quiet})
+      w.sweep('pencil.wood','wood',0xd2ad78,[[0,y,-.070],[0,y,-.083]],t=>mix(.004,.0010,t),{n:6,...quiet})
+      w.sweep('pencil.lead','paint',0x2b2b2e,[[0,y,-.083],[0,y,-.087]],t=>mix(.0010,.0002,t),{n:6,...quiet})
+      spun(w,'pencil.cap','brass',brass,[[.0040,.068],[.0040,.0745],[.0036,.075],[0,.075]],{axis:'z',at:[0,y,0],n:w.detail(20,12,8)})
     })
   },
   deskBell(w,b,m) {
     const metal=tone(w,1,[brass,silver]),n=w.detail(56,30,16),wood=0x3a231a
     spun(w,'base','wood',wood,flow([[0,0],[.0440,0],[.0475,.003],[.0470,.008],[.0420,.0110],[.0400,.0125],[.0100,.0128],[0,.0128]],w.detail(24,13,8)),{n,wear:.1,dirt:.08})
-    spun(w,'stem','brass',metal,[[.0060,.0125],[.0060,.030],[.0035,.032],[.0035,.052]],{n:w.detail(16,10,6),...polished})
+    spun(w,'stem','brass',metal,[[.006,.0125],[.006,.030],[.0038,.032],[.0038,.051],[.0056,.052],[.0056,.0542],[.00272,.0543],[.00272,.026]],{n:w.detail(24,12,8),...polished})
     const dome=flow([[.0405,.0170],[.0415,.0185],[.0385,.0300],[.0300,.0450],[.0170,.0535],[.0060,.0555]],w.detail(26,14,8))
     spun(w,'dome','brass',metal,dome,{n,...polished})
-    spun(w,'dome.in','brass',metal,dome.map(([r,y])=>[Math.max(.004,r-.0016),y-.0014]).reverse(),{n,...polished,light:()=>.45})
+    spun(w,'dome.in','brass',metal,[dome.at(-1),...dome.map(([r,y])=>[Math.max(.004,r-.0016),y-.0014]).reverse(),dome[0]],{n,...polished,light:()=>.45})
     if (w.lod!=='far') for (const y of [.0215]) ring(w,'dome.line','brass',metal,[0,y,0],.0411,.0007,{n,sides:4,...polished})
     spun(w,'nut','brass',metal,[[.0085,.0550],[.0085,.0572],[.0052,.0585],[.0045,.0592]],{n:w.detail(20,12,8),...polished})
     w.rig='button'
-    spun(w,'button','brass',metal,[[.0026,.0555],[.0026,.0610],[.0062,.0620],[.0068,.0635],[.0050,.0655],[0,m.top]],{n:w.detail(24,14,8),...polished})
+    spun(w,'button','brass',metal,[[.0026,.032],[.0026,.0610],[.0062,.0620],[.0068,.0635],[.0050,.0655],[0,m.top]],{n:w.detail(24,14,8),...polished})
     w.rig='fixed'
   },
   roomKey(w,b,m) {
@@ -196,7 +301,12 @@ const emitters={
       spun(w,'tag',plate===brass?'brass':'china',plate,[[0,.0004],[.0200,.0004],[.0212,.0012],[.0212,T-.0010],[.0200,T],[0,T]].map(([r,h])=>[r,h]),{n:w.detail(48,26,14),squash:1.0,...o})
       for (const s of [1]) slab(w,'tag.ear','brass',brass,[.0075,.0055],[.0008,T-.0006],{at:[-.0265,0],r:.005,ease:.0005,...o})
       ring(w,'tag.line','brass',0x5d4a28,[0,T,0],.0180,.0004,{n:w.detail(44,24,13),sides:4,...quiet})
-      quads(w,'number','paint',0x1f1a15,lettering(number,.0155,{at:[0,T+.0004,.0077],weight:.17}))
+      quads(w,'number','paint',0x1f1a15,lettering(number,.0155,{at:[0,T+.0001,.0077],weight:.17}))
+      // Stamped on the reverse too. The tag must read when turned over.
+      if (w.lod!=='far') {
+        ring(w,'tag.line.back','brass',0x5d4a28,[0,.0004,0],.018,.0004,{n:w.detail(44,24,13),sides:4,...quiet})
+        quads(w,'number.back','paint',0x1f1a15,lettering(number,.0155,{at:[0,.0003,-.0077],up:[0,0,1],weight:.17}))
+      }
     })
     ring(w,'tag.ring','brass',brass,[tx-.0305,.0052,tz+.0035],.0050,.0009,{axis:'z',n:w.detail(20,12,8),sides:w.detail(6,5,4),...o})
   },
@@ -304,7 +414,11 @@ const emitters={
   },
   teaService(w,b,m) {
     const china=0xf1ecde,line=tone(w,1,[0x2f4670,0x8a3a3a,0x3c5c48]),gold=0xc7a24e,n=w.detail(48,26,14),fine=k=>w.detail(k,Math.ceil(k*.55),Math.ceil(k*.3))
-    const at=(p,draw)=>placed(w,p,[0,0,0],draw)
+    if (m.tray) {
+      loft(w,'tray','wood',tone(w,12,[0x704327,0x563925]),[[0,.208,.193,.033],[.005,.217,.199,.04],[.028,.217,.199,.04],[.029,.212,.194,.039],[.008,.208,.19,.035]])
+      for (const s of signs) wire(w,'ear.'+s,'brass',gold,[[s*.213,.017,-.064],[s*.246,.036,-.055],[s*.253,.04,0],[s*.246,.036,.055],[s*.213,.017,.064]],.005,polished)
+    }
+    const at=([x,y,z],draw)=>placed(w,[x,y+(m.tray?.008:0),z],[0,0,0],draw)
     const bands=(id,list)=>{for (const [i,[r,y,t,g]] of list.entries()) ring(w,id+'.line.'+i,g?'brass':'paint',g?gold:line,[0,y,0],r,t,{n,sides:4,...quiet})}
     const wreath=(id,r,y,count)=>{if (w.lod==='far') return;for (let i=0;i<count;i++) for (const q of w.lod==='near'?[-1,1]:[1]) {const a=(i+.25*q)/count*TAU;placed(w,[(r)*sin(a),y+.0022*q,r*cos(a)],[0,a,q*.7],()=>pad(w,id+'.leaf.'+i+'.'+q,'paint',line,[0,0,0],[.0040,.0016,.0007],{edge:1,n:w.detail(7,5,4),...quiet}))}}
     at(m.pot,()=>{

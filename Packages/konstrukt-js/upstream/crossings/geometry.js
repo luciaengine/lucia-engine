@@ -195,57 +195,69 @@ export function beam(model, role, material, color, a, b, width, height, options 
 // vertical tangent. Wrapped rope, a straight hanger and a curved cable share
 // one section compiler. A shallow helical relief colours the three lays.
 export function strand(model, role, color, path, diameter, options = {}) {
-  const { material = 'rope', info = {}, sides = model.full ? 9 : 5, stripe = true,
-    startSocket, endSocket } = options
+  const { material = 'rope', info = {} } = options
   const from = path[0], to = path.at(-1)
   let length = 0
   for (let i = 1; i < path.length; i++) length += path[i].distanceTo(path[i - 1])
-  return model.add(role, material, color, { from: xyz(from), to: xyz(to), diameter, length, ...info }, batch => {
-    // A rotating frame can supply its own first radial direction. The
-    // following sections transport it instead of re-seeding from world up.
-    let u = options.radial?.clone(), last, distance = 0
-    const radial = vec(0, 0, 0), vertex = vec(0, 0, 0)
-    for (let i = 0; i < path.length; i++) {
-      const center = path[i]
-      // Span and wrap use exactly the same section at a tie. Avoid extra
-      // internal caps and the visible wedge between two different tangents.
-      const joint = i === 0 ? startSocket : i === path.length - 1 ? endSocket : null
-      const axis = joint ?? along(path[Math.max(0, i - 1)], path[Math.min(path.length - 1, i + 1)])
-      if (i) distance += center.distanceTo(path[i - 1])
-      if (!u || joint || (startSocket && endSocket)) u = Math.abs(axis.y) < .95 ? up.clone() : vec(1, 0, 0)
-      u.projectOnPlane(axis).normalize()
-      if (u.lengthSq() < .9) throw new RangeError('A cable reverses too sharply at a joint.')
-      const v = axis.clone().cross(u)
-      const ring = [], cap = []
-      for (let k = 0; k <= sides; k++) {
-        const angle = k % sides * tau / sides
-        radial.copy(u).multiplyScalar(Math.cos(angle)).addScaledVector(v, Math.sin(angle))
-        const lay = stripe && model.full && !joint ? Math.cos(3 * angle - distance * tau / (diameter * 4)) : 0
-        vertex.copy(center).addScaledVector(radial, diameter * (.5 + .018 * lay))
-        if (k < sides && !joint && (!i || i === path.length - 1)) cap.push(vertex.clone())
-        ring.push(batch.vertex(vertex, radial, distance, k * Math.PI * diameter / sides, .94 + .10 * lay))
-      }
-      if (last) for (let k = 0; k < sides; k++) batch.quad(last[k], last[k + 1], ring[k + 1], ring[k])
-      if (cap.length && i && info.boreDiameter) {
-        const {lip, back, depth} = outletSection(cap, center, axis, diameter / 2,
-          info.boreDiameter, center.distanceTo(path[i - 1]))
-        for (let k = 0; k < sides; k++) {
-          const j = (k + 1) % sides, step = cap[k].distanceTo(cap[j])
-          const first = batch.vertex(cap[k], axis, 0, 0, .88)
-          batch.vertex(cap[j], axis, step, 0, .88)
-          batch.vertex(lip[j], axis, step, (diameter - info.boreDiameter) / 2, .88)
-          batch.vertex(lip[k], axis, 0, (diameter - info.boreDiameter) / 2, .88)
-          batch.quad(first, first + 1, first + 2, first + 3)
-          const a = along(lip[k], center), b = along(lip[j], center)
-          const inner = batch.vertex(lip[k], a, 0, 0, .14)
-          batch.vertex(lip[j], b, step, 0, .14)
-          batch.vertex(back[j], b, step, depth, .14)
-          batch.vertex(back[k], a, 0, depth, .14)
-          batch.quad(inner, inner + 1, inner + 2, inner + 3)
-        }
-        batch.cap(back, center.clone().addScaledVector(axis, -depth), axis, false, .017)
-      } else if (cap.length) batch.cap(cap, center, axis, !i, .88)
-      last = ring
+  return model.add(role, material, color, { from: xyz(from), to: xyz(to), diameter, length, ...info }, batch =>
+    layStrand(batch, path, diameter, options, model.full))
+}
+
+// A changing line can write the same vertex stream to an owned section
+// of a motion rig. Its index buffer and the original batches stay fixed.
+export function layStrand(batch, path, diameter, options, full) {
+  const { info = {}, sides = full ? 9 : 5, stripe = true, startSocket, endSocket, heightScale = 1 } = options
+  // A rotating frame can supply its own first radial direction. The
+  // following sections transport it instead of re-seeding from world up.
+  let u = options.radial?.clone(), last, distance = 0
+  const radial = vec(0, 0, 0), vertex = vec(0, 0, 0)
+  for (let i = 0; i < path.length; i++) {
+    const center = path[i]
+    // Span and wrap use exactly the same section at a tie. Avoid extra
+    // internal caps and the visible wedge between two different tangents.
+    const joint = i === 0 ? startSocket : i === path.length - 1 ? endSocket : null
+    const axis = joint ?? along(path[Math.max(0, i - 1)], path[Math.min(path.length - 1, i + 1)])
+    if (i) distance += center.distanceTo(path[i - 1])
+    // Transport around a non-planar loop accumulates a small roll. Close
+    // the final socket with the first section's exact radial orientation.
+    if (i === path.length - 1 && options.closed && options.radial && endSocket && startSocket?.equals(endSocket) &&
+        center.distanceToSquared(path[0]) < 1e-14) u.copy(options.radial)
+    if (!u || heightScale !== 1 || (!options.closed && (joint || (startSocket && endSocket)))) u = Math.abs(axis.y) < .95 ? up.clone() : vec(1, 0, 0)
+    u.projectOnPlane(axis).normalize()
+    if (u.lengthSq() < .9) throw new RangeError('A cable reverses too sharply at a joint.')
+    const v = axis.clone().cross(u)
+    const ring = [], cap = []
+    const width = diameter * (options.taper?.(i / (path.length - 1)) ?? 1)
+    for (let k = 0; k <= sides; k++) {
+      const angle = k % sides * tau / sides
+      const x = Math.cos(angle), y = Math.sin(angle)
+      radial.copy(u).multiplyScalar(x * heightScale).addScaledVector(v, y)
+      const lay = stripe && full && !joint ? Math.cos(3 * angle - distance * tau / (diameter * 4)) : 0
+      vertex.copy(center).addScaledVector(radial, width * (.5 + .018 * lay))
+      if (heightScale !== 1) radial.copy(u).multiplyScalar(x / heightScale).addScaledVector(v, y).normalize()
+      if (k < sides && !joint && (!i || i === path.length - 1)) cap.push(vertex.clone())
+      ring.push(batch.vertex(vertex, radial, distance, k * Math.PI * diameter / sides, .94 + .10 * lay))
     }
-  })
+    if (last) for (let k = 0; k < sides; k++) batch.quad(last[k], last[k + 1], ring[k + 1], ring[k])
+    if (cap.length && i && info.boreDiameter) {
+      const {lip, back, depth} = outletSection(cap, center, axis, diameter / 2,
+        info.boreDiameter, center.distanceTo(path[i - 1]))
+      for (let k = 0; k < sides; k++) {
+        const j = (k + 1) % sides, step = cap[k].distanceTo(cap[j])
+        const first = batch.vertex(cap[k], axis, 0, 0, .88)
+        batch.vertex(cap[j], axis, step, 0, .88)
+        batch.vertex(lip[j], axis, step, (diameter - info.boreDiameter) / 2, .88)
+        batch.vertex(lip[k], axis, 0, (diameter - info.boreDiameter) / 2, .88)
+        batch.quad(first, first + 1, first + 2, first + 3)
+        const a = along(lip[k], center), b = along(lip[j], center)
+        const inner = batch.vertex(lip[k], a, 0, 0, .14)
+        batch.vertex(lip[j], b, step, 0, .14)
+        batch.vertex(back[j], b, step, depth, .14)
+        batch.vertex(back[k], a, 0, depth, .14)
+        batch.quad(inner, inner + 1, inner + 2, inner + 3)
+      }
+      batch.cap(back, center.clone().addScaledVector(axis, -depth), axis, false, .017)
+    } else if (cap.length) batch.cap(cap, center, axis, !i, .88)
+    last = ring
+  }
 }

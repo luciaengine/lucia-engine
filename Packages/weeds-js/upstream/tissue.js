@@ -82,6 +82,7 @@ export function climberTint(detail,palmate){
 export function attachClimberDetail(material,organ,palmate){
   const detail=surfaceMap(material,organ,climbers)
   const mask=centroid(organ.x.equal(1).select(1,0))
+  material.veinNode=(palmate?detail.r:detail.g).mul(mask)
   material.colorNode=material.colorNode.mul(climberTint(detail,palmate).mul(mask).add(1))
 }
 
@@ -116,6 +117,7 @@ export function attachProduce(material,organ,name){
   const coord=centroid(vec4(organ.z.mul(.5).add(.5),organ.y,
     organ.x.equal(1).select(1,0),organ.x.equal(4).select(1,0)))
   const result=produceFinish(name,detail,coord.xy,coord.z,coord.w)
+  material.veinNode=detail.r.mul(coord.z)
   material.colorNode=material.colorNode.mul(result.color)
   return result
 }
@@ -137,11 +139,13 @@ export function attachGardenLeaf(material,organ,name){
   const detail=surfaceMap(material,organ,gardenLeaf)
   const blade=organ.x.equal(1).or(organ.x.equal(9))
   const covered=centroid((name==='cabbage'?blade.or(organ.x.equal(2)):blade).select(1,0))
+  material.veinNode=detail.r.add(detail.b.mul(.785)).mul(covered)
   material.colorNode=material.colorNode.mul(gardenLeafTint(name,detail).mul(covered).add(1))
 }
 
 export function attachStrapDetail(material,organ){
   const detail=surfaceMap(material,organ,straps)
+  material.veinNode=detail.r
   const relief=detail.g.sub(.5).mul(1.34)
   const stripes=frontFacing.select(0,detail.b)
   const color=vec3(.39,-.67,-.62).mul(stripes)
@@ -151,6 +155,7 @@ export function attachStrapDetail(material,organ){
 export function attachPalmateDetail(material,organ){
   const detail=surfaceMap(material,organ,parasols)
   const leaf=centroid(organ.x.equal(1).select(1,0))
+  material.veinNode=detail.r.mul(leaf)
   const relief=detail.g.sub(.5).mul(1.37).add(detail.b.sub(.5).mul(.229))
   const edge=detail.a.mul(.24).add(detail.r.mul(.19))
   material.colorNode=material.colorNode.mul(vec3(.92,.56,-.1).mul(edge).add(relief).mul(leaf).add(1))
@@ -159,6 +164,7 @@ export function attachPalmateDetail(material,organ){
 export function attachPadDetail(material,organ){
   const detail=surfaceMap(material,organ,pads)
   const weights=centroid(vec2(organ.x.equal(1).select(1,0),organ.x.equal(3).select(.8,0)))
+  material.veinNode=detail.g.sub(.5).mul(6).mul(weights.x)
   const relief=dot(detail.gb.mul(2).sub(1),weights)
   const bronze=detail.r.mul(.43).add(detail.a.mul(.75)).mul(weights.x)
   material.colorNode=material.colorNode.mul(vec3(.29,-.51,-.42).mul(bronze).add(relief).add(1))
@@ -169,6 +175,7 @@ export function attachPadDetail(material,organ){
 export function attachLeafDetail(material,organ){
   const detail=surfaceMap(material,organ)
   const weights=centroid(vec2(organ.x.equal(1).select(1.38,0),organ.x.equal(3).select(.87,0)))
+  material.veinNode=detail.g.sub(.52).mul(3).mul(weights.x)
   material.colorNode=material.colorNode.mul(dot(detail.gb.mul(2).sub(1),weights).add(1))
 }
 
@@ -181,6 +188,7 @@ export function attachSunflowerDetail(material,organ,age,stage=1){
   const bloom=open.mul(2).sub(1).mul(smoothstep(.08,.31,age.oneMinus()))
   const mask=centroid(vec4(disc,kind.equal(1).select(1,0),kind.equal(3).select(1,0),disc.mul(bloom)))
   const detail=surfaceMap(material,organ)
+  material.veinNode=detail.g.sub(.52).mul(4).mul(mask.y)
   const shade=dot(detail.rgb.mul(2).sub(1),mask.xyz).add(1)
   const pollen=vec3(2.6,6.6,2.1).mul(detail.a).mul(mask.w.saturate())
   const bud=vec3(-.28,5.68,2.72).mul(mask.w.negate().saturate())
