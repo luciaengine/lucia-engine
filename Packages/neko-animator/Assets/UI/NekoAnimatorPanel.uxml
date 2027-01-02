@@ -8,6 +8,18 @@
   </UIElement>
   <CollapsibleInfoCard id="NekoInfoCard" text="Pose timeline, analytical 2-bone limb IK, world-space spatial pins, per-bone joint limits, hand shapes, secondary-motion springs, helper twist bones, and 10 clip range action tools." />
   <Label id="NekoStatusLabel" class="neko-status" text="Spawn a rig or select an entity with NekoAnimator to edit poses, pins, springs, and clips." />
+  <UIElement class="neko-viewport-bar">
+    <Button id="NekoCamFrontButton" class="small secondary neko-action-btn" text="Front" tooltip="Frame the rig from the front" />
+    <Button id="NekoCamSideButton" class="small secondary neko-action-btn" text="Side" tooltip="Frame the rig from the side" />
+    <Button id="NekoCamBackButton" class="small secondary neko-action-btn" text="Back" tooltip="Frame the rig from the back" />
+    <Button id="NekoCamTopButton" class="small secondary neko-action-btn" text="Top" tooltip="Frame the rig from above" />
+    <Button id="NekoCamFitButton" class="small secondary neko-action-btn" text="Fit" tooltip="Frame the full rig in Scene View" />
+    <Button id="NekoDispBonesButton" class="small secondary neko-action-btn neko-btn-active" text="Bones" tooltip="Toggle bone joint markers" />
+    <Button id="NekoDispBodyButton" class="small secondary neko-action-btn neko-btn-active" text="Body" tooltip="Toggle rig body overlay visibility" />
+    <Button id="NekoDispGhostsButton" class="small secondary neko-action-btn" text="Ghosts" tooltip="Toggle onion-skin ghost silhouettes" />
+    <Button id="NekoDispTrailButton" class="small secondary neko-action-btn" text="Trail" tooltip="Toggle 3D limb motion trails" />
+    <Button id="NekoDispSkeletonButton" class="small secondary neko-action-btn neko-btn-active" text="Skeleton" tooltip="Toggle 3D skeleton stick rig overlay" />
+  </UIElement>
   <UIElement class="neko-transport-row">
     <Button id="NekoFirstFrameButton" class="small secondary neko-action-btn" text="First" tooltip="Jump to first frame" />
     <Button id="NekoPrevKeyButton" class="small secondary neko-action-btn" text="Prev Key" tooltip="Jump to previous keyframe" />
@@ -19,6 +31,7 @@
     <Button id="NekoAddKeyButton" class="small secondary neko-action-btn" text="Add Key" tooltip="Insert or overwrite a pose keyframe at the current frame" />
     <Button id="NekoDeleteKeyButton" class="small secondary neko-action-btn" text="Delete Key" tooltip="Remove the keyframe nearest the current frame" />
   </UIElement>
+  <UIElement id="NekoTimelineHost" class="neko-timeline-host" tooltip="Click or drag to scrub timeline; double-click to add a keyframe" />
   <UIElement class="neko-scroll-host">
     <ScrollView id="NekoScroll" class="inspector-scrollview">
       <UIElement id="NekoControlsHost" class="neko-controls-host inspector-panel" />

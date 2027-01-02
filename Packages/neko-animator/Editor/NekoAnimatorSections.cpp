@@ -67,6 +67,15 @@ Foldout* AddNekoSection(UIElement* parent,
     raw->SetTitle(std::string(title));
     raw->AddClass("rp-foldout");
     raw->AddClass("inspector-component-section");
+    if (key == "character") raw->SetIconClass("neko-sec-icon-character");
+    else if (key == "hands_and_feet") raw->SetIconClass("neko-sec-icon-hands");
+    else if (key == "bones") raw->SetIconClass("neko-sec-icon-bones");
+    else if (key == "selected_joint") raw->SetIconClass("neko-sec-icon-joint");
+    else if (key == "hand_shapes") raw->SetIconClass("neko-sec-icon-hands");
+    else if (key == "springs_helpers") raw->SetIconClass("neko-sec-icon-springs");
+    else if (key == "action_tools") raw->SetIconClass("neko-sec-icon-action");
+    else if (key == "weights_reference") raw->SetIconClass("neko-sec-icon-weights");
+    else if (key == "clip_timeline") raw->SetIconClass("neko-sec-icon-clip");
     if (UIElement* titleEl = InspectorDrag::FindChildByClass(raw->GetHeader(), "foldout-title"))
         titleEl->AddClass("inspector-component-section-title");
     raw->SetExpanded(expanded);
@@ -642,6 +651,76 @@ void BuildNekoAnimatorSections(UIElement* parent, const NekoSectionHost& host)
             {"Right Foot", NekoLimbId::RightLeg, 20u, comp.IkRightFoot, comp.PinRightFoot, comp.PinLockRotRightFoot, comp.PinEaseFramesRightFoot},
         }};
 
+        // Upstream-style compact IK & Pin quick cards with colored left accents.
+        auto quickList = std::make_unique<UIElement>();
+        quickList->AddClass("neko-limb-quick-list");
+        for (std::size_t li = 0; li < limbs.size(); ++li)
+        {
+            const LimbSpec& spec = limbs[li];
+            auto qrow = std::make_unique<UIElement>();
+            qrow->AddClass("neko-limb-quick-row");
+            qrow->AddClass((li == 0u || li == 2u) ? "neko-limb-accent-left" : "neko-limb-accent-right");
+
+            auto qlbl = std::make_unique<Label>();
+            qlbl->SetText(spec.Title);
+            qlbl->AddClass("neko-limb-quick-label");
+            qrow->AddChild(std::move(qlbl));
+
+            auto ikBtn = std::make_unique<Button>();
+            Button* ikRaw = ikBtn.get();
+            ikBtn->AddClass("small");
+            ikBtn->AddClass("secondary");
+            ikBtn->AddClass("neko-action-btn");
+            if (spec.IkInit) ikBtn->AddClass("neko-btn-active");
+            ikBtn->SetText("IK");
+            ikBtn->SetTooltip(std::string("Toggle analytical IK for ") + spec.Title);
+            ikBtn->SetOnClick([st, li, ikRaw](UIEvent&) {
+                bool nextVal = true;
+                st->Host.ApplyEdit("Toggle Limb IK", [li, &nextVal](Comp& c) {
+                    if (li == 0u) nextVal = (c.IkLeftHand = !c.IkLeftHand);
+                    else if (li == 1u) nextVal = (c.IkRightHand = !c.IkRightHand);
+                    else if (li == 2u) nextVal = (c.IkLeftFoot = !c.IkLeftFoot);
+                    else nextVal = (c.IkRightFoot = !c.IkRightFoot);
+                }, true);
+                if (ikRaw)
+                {
+                    if (nextVal) ikRaw->AddClass("neko-btn-active");
+                    else ikRaw->RemoveClass("neko-btn-active");
+                }
+                RefreshLiveReadouts(*st);
+            });
+            qrow->AddChild(std::move(ikBtn));
+
+            auto pinBtn = std::make_unique<Button>();
+            Button* pinRaw = pinBtn.get();
+            pinBtn->AddClass("small");
+            pinBtn->AddClass("secondary");
+            pinBtn->AddClass("neko-action-btn");
+            if (spec.PinInit) pinBtn->AddClass("neko-btn-active");
+            pinBtn->SetText(spec.PinInit ? "Pinned" : "Pin");
+            pinBtn->SetTooltip(std::string("Pin or unpin ") + spec.Title + " in world space");
+            pinBtn->SetOnClick([st, li, pinRaw](UIEvent&) {
+                bool nextVal = false;
+                st->Host.ApplyEdit("Toggle Limb Pin", [li, &nextVal](Comp& c) {
+                    if (li == 0u) nextVal = (c.PinLeftHand = !c.PinLeftHand);
+                    else if (li == 1u) nextVal = (c.PinRightHand = !c.PinRightHand);
+                    else if (li == 2u) nextVal = (c.PinLeftFoot = !c.PinLeftFoot);
+                    else nextVal = (c.PinRightFoot = !c.PinRightFoot);
+                }, true);
+                if (pinRaw)
+                {
+                    pinRaw->SetText(nextVal ? "Pinned" : "Pin");
+                    if (nextVal) pinRaw->AddClass("neko-btn-active");
+                    else pinRaw->RemoveClass("neko-btn-active");
+                }
+                RefreshLiveReadouts(*st);
+            });
+            qrow->AddChild(std::move(pinBtn));
+
+            quickList->AddChild(std::move(qrow));
+        }
+        body->AddChild(std::move(quickList));
+
         for (std::size_t li = 0; li < limbs.size(); ++li)
         {
             const LimbSpec& spec = limbs[li];
@@ -754,7 +833,6 @@ void BuildNekoAnimatorSections(UIElement* parent, const NekoSectionHost& host)
 
         auto searchOwned = std::make_unique<SearchFieldWithFilter>();
         SearchFieldWithFilter* search = searchOwned.get();
-        search->AddClass("panel-search-bar");
         search->AddClass("neko-search-bar");
         search->SetPlaceholder("Find a bone...");
         search->SetOnQueryChanging([st](const std::string& q) { FilterBoneRows(*st, q); });
@@ -776,6 +854,10 @@ void BuildNekoAnimatorSections(UIElement* parent, const NekoSectionHost& host)
             row->AddClass("neko-bone-depth-" + std::to_string(depthClamped));
             if (static_cast<int>(comp.SelectedBoneIndex) == static_cast<int>(i))
                 row->AddClass("neko-bone-row-selected");
+
+            auto boneIcon = std::make_unique<UIElement>();
+            boneIcon->AddClass("neko-bone-icon");
+            row->AddChild(std::move(boneIcon));
 
             auto btnOwned = std::make_unique<Button>();
             Button* btn = btnOwned.get();

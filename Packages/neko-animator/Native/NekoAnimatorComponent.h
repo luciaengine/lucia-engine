@@ -74,6 +74,15 @@ enum class NekoBodyPart : std::uint8_t
     Legs = 6,
 };
 
+/// Display bitflags for Neko Animator Scene View overlays and viewport toggles.
+inline constexpr std::uint8_t kNekoDisplayBones    = 1u << 0;
+inline constexpr std::uint8_t kNekoDisplayBody     = 1u << 1;
+inline constexpr std::uint8_t kNekoDisplayGhosts   = 1u << 2;
+inline constexpr std::uint8_t kNekoDisplayTrail    = 1u << 3;
+inline constexpr std::uint8_t kNekoDisplaySkeleton = 1u << 4;
+inline constexpr std::uint8_t kNekoDisplayDefault  =
+    kNekoDisplayBones | kNekoDisplayBody | kNekoDisplaySkeleton;
+
 struct NekoAnimator
 {
     // 1-byte flags and enums (32 bytes contiguous for compact ECS chunks).
@@ -114,6 +123,7 @@ struct NekoAnimator
 
     std::uint8_t PinEaseFramesRightFoot = 6u;
     bool KeepHardPartsRigid = true;
+    std::uint8_t DisplayFlags = kNekoDisplayDefault;
     NekoBodyPart ActionBodyPart = NekoBodyPart::WholeBody;
     NekoActionTool ActiveActionTool = NekoActionTool::SpinOrFlip;
 

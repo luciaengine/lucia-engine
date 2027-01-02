@@ -152,7 +152,13 @@ void DrawNekoAnimatorGizmo(GizmoRenderContext& context,
     if (snap.BoneCount == 0u)
         return;
 
+    const bool showSkeleton = (comp->DisplayFlags & Components::kNekoDisplaySkeleton) != 0u;
+    const bool showBones = (comp->DisplayFlags & Components::kNekoDisplayBones) != 0u;
+    const bool showGhosts = (comp->DisplayFlags & Components::kNekoDisplayGhosts) != 0u;
+    const bool showTrail = (comp->DisplayFlags & Components::kNekoDisplayTrail) != 0u;
+
     // 1. Live 3D skeleton bone hierarchy lines.
+    if (showSkeleton)
     {
         const Color kBoneColor(0.32f, 0.84f, 0.96f, 0.90f);
         GizmoLineBatch batch(context, kBoneColor, kSkeletonLineThickness);
@@ -167,8 +173,73 @@ void DrawNekoAnimatorGizmo(GizmoRenderContext& context,
         }
     }
 
+    // 1b. Ghost silhouettes (onion-skin offsets along entity travel/heading) when enabled.
+    if (showGhosts)
+    {
+        const std::array<std::pair<Vector3, Color>, 2> ghosts = {{
+            {Vector3(-0.22f, 0.0f, -0.18f), Color(0.95f, 0.50f, 0.72f, 0.34f)},
+            {Vector3( 0.22f, 0.0f,  0.18f), Color(0.45f, 0.80f, 0.98f, 0.34f)},
+        }};
+        for (const auto& [offset, color] : ghosts)
+        {
+            GizmoLineBatch ghostBatch(context, color, 1.1f);
+            for (std::uint32_t i = 0; i < snap.BoneCount; ++i)
+            {
+                const std::int32_t p = snap.BoneParent[i];
+                if (p >= 0 && static_cast<std::uint32_t>(p) < snap.BoneCount)
+                {
+                    ghostBatch.AddLine(ToPoint(context, snap.BoneWorldPos[static_cast<std::uint32_t>(p)] + offset),
+                                       ToPoint(context, snap.BoneWorldPos[i] + offset));
+                }
+            }
+        }
+    }
+
+    // 1c. Limb motion trail arcs (compact per-entity ring history sampled during draw).
+    if (showTrail)
+    {
+        constexpr std::size_t kTrailSamples = 18u;
+        struct TrailHistory
+        {
+            std::array<std::array<Vector3, kTrailSamples>, 4> Points{};
+            std::size_t Count = 0u;
+            std::size_t Head = 0u;
+        };
+        static TrailHistory s_Trail;
+        const bool moved = (s_Trail.Count == 0u) ||
+            ((snap.LimbEndWorldPos[0] - s_Trail.Points[0][(s_Trail.Head + kTrailSamples - 1u) % kTrailSamples]).LengthSquared() > 1e-5f) ||
+            ((snap.LimbEndWorldPos[1] - s_Trail.Points[1][(s_Trail.Head + kTrailSamples - 1u) % kTrailSamples]).LengthSquared() > 1e-5f);
+        if (moved)
+        {
+            for (std::size_t li = 0; li < 4u; ++li)
+                s_Trail.Points[li][s_Trail.Head] = snap.LimbEndWorldPos[li];
+            s_Trail.Head = (s_Trail.Head + 1u) % kTrailSamples;
+            s_Trail.Count = std::min(s_Trail.Count + 1u, kTrailSamples);
+        }
+        const std::array<Color, 4> trailColors = {{
+            Color(0.28f, 0.85f, 0.98f, 0.70f),
+            Color(0.98f, 0.72f, 0.28f, 0.70f),
+            Color(0.28f, 0.85f, 0.98f, 0.55f),
+            Color(0.98f, 0.72f, 0.28f, 0.55f),
+        }};
+        if (s_Trail.Count >= 2u)
+        {
+            for (std::size_t li = 0; li < 4u; ++li)
+            {
+                GizmoLineBatch tb(context, trailColors[li], 1.4f);
+                const std::size_t start = (s_Trail.Head + kTrailSamples - s_Trail.Count) % kTrailSamples;
+                for (std::size_t k = 1u; k < s_Trail.Count; ++k)
+                {
+                    const std::size_t a = (start + k - 1u) % kTrailSamples;
+                    const std::size_t b = (start + k) % kTrailSamples;
+                    tb.AddLine(ToPoint(context, s_Trail.Points[li][a]), ToPoint(context, s_Trail.Points[li][b]));
+                }
+            }
+        }
+    }
+
     // 2. Highlighted selected bone wire sphere and local XYZ axes.
-    if (snap.HasSelectedWorldPos)
+    if (showBones && snap.HasSelectedWorldPos)
     {
         const GizmoPoint selCenter = ToPoint(context, snap.SelectedBoneWorldPos);
         const Color kSelectedColor(1.0f, 0.82f, 0.22f, 0.98f);

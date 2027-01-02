@@ -23,6 +23,15 @@ class NekoAnimatorPanel final : public Editor::AssetBoundDockPanel, public Edito
     static constexpr const char* kChromeStyleAssetPath = "UI/NekoAnimatorChrome.css";
     static constexpr const char* kTabIconClass = "neko-animator-tab-icon";
 
+    enum class CameraPreset : std::uint8_t
+    {
+        Front = 0,
+        Side = 1,
+        Back = 2,
+        Top = 3,
+        Fit = 4,
+    };
+
     NekoAnimatorPanel();
     ~NekoAnimatorPanel() override;
 
@@ -44,6 +53,9 @@ class NekoAnimatorPanel final : public Editor::AssetBoundDockPanel, public Edito
     void JumpNextKey();
     void AddKeyframe();
     void DeleteKeyframe();
+    void FocusCameraPreset(CameraPreset preset);
+    void ToggleDisplayFlag(std::uint8_t flag, const char* label);
+    void RefreshDisplayButtons();
     void SetStatus(const std::string& message);
     void RebuildControls();
     ECS::EntityHandle ResolveTargetEntity(ECS::World* world);
@@ -57,6 +69,12 @@ class NekoAnimatorPanel final : public Editor::AssetBoundDockPanel, public Edito
     ECS::EntityHandle m_SpawnedRoot{};
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
+    UIElement* m_TimelineHost = nullptr;
+    std::uint64_t m_TimelineRefreshToken = 0u;
 };
+
+void FocusNekoRigInSceneView(const ECS::World& world,
+                             ECS::EntityHandle entity,
+                             NekoAnimatorPanel::CameraPreset preset);
 
 } // namespace GameEngine::NekoAnimator
