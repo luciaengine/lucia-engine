@@ -304,6 +304,32 @@ void AssetViewPanel::EnsureUi()
         .Set(Style::Width, StyleLength::Percent(100.0f))
         .Set(Style::Height, StyleLength::Percent(100.0f));
 
+    root->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e)
+    {
+        if (e.Button != 0) return;
+        constexpr float kDoubleClickTolerancePx = 8.0f;
+        const auto now = std::chrono::steady_clock::now();
+        const bool isDoubleClick =
+            m_LastPreviewClickTime != std::chrono::steady_clock::time_point{} &&
+            (now - m_LastPreviewClickTime) < GameEngine::Platform::GetDoubleClickInterval() &&
+            std::fabs(e.X - m_LastPreviewClickX) <= kDoubleClickTolerancePx &&
+            std::fabs(e.Y - m_LastPreviewClickY) <= kDoubleClickTolerancePx;
+        if (isDoubleClick)
+        {
+            m_LastPreviewClickTime = {};
+            m_LastClickToggledFilter = false;
+            if (m_UIManager)
+                m_UIManager->ReleaseMouseCapture();
+            (void)ToggleMaximizeInDockspace();
+            e.Stop();
+            return;
+        }
+        m_LastPreviewClickTime = now;
+        m_LastPreviewClickX = e.X;
+        m_LastPreviewClickY = e.Y;
+        m_LastClickToggledFilter = false;
+    });
+
     auto image = std::make_unique<UIElement>();
     image->SetId("asset-view-preview-image");
     image->AddClass("asset-view-image");
@@ -325,6 +351,8 @@ void AssetViewPanel::EnsureUi()
         if (e.Button != 0) return;
         m_IsDragging = true;
         m_DidDrag = false;
+        m_DragStartX = e.X;
+        m_DragStartY = e.Y;
         m_LastDragX = e.X;
         m_LastDragY = e.Y;
         m_LastDragDeltaX = 0.0f;
@@ -349,8 +377,13 @@ void AssetViewPanel::EnsureUi()
         m_LastDragX      = e.X;
         m_LastDragY      = e.Y;
         m_LastDragDeltaX = dx;
-        if (std::fabs(dx) > 1e-3f || std::fabs(dy) > 1e-3f)
-            m_DidDrag = true;
+        constexpr float kClickSlopPx = 4.0f;
+        if (!m_DidDrag && std::hypot(e.X - m_DragStartX, e.Y - m_DragStartY) <= kClickSlopPx)
+        {
+            e.Stop();
+            return;
+        }
+        m_DidDrag = true;
 
         if (m_IsVideoPreview)
         {
@@ -409,6 +442,8 @@ void AssetViewPanel::EnsureUi()
                     m_LastClickToggledFilter = false;
                 }
                 m_IsDragging = false;
+                if (m_UIManager)
+                    m_UIManager->ReleaseMouseCapture();
                 (void)ToggleMaximizeInDockspace();
                 e.Stop();
                 return;

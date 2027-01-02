@@ -3416,6 +3416,137 @@ TEST(LucAiCanvasTests, FastPanningQueriesPreviewProviderOnlyForVisibleCulledNode
     canvas->SetFastPanning(false);
 }
 
+TEST(LucAiCanvasTests, MinimapSelectedDotTracksNodeSelectionChanges)
+{
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("lucai-minimap-sel"));
+    std::filesystem::create_directories(workspace.Path() / "Assets");
+    std::filesystem::create_directories(workspace.Path() / ".Editor");
+
+    Graph::Model graph;
+    graph.KindId = kGraphKind;
+    auto a = Node("p-0", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    a.PositionX = 0.0f;
+    a.PositionY = 0.0f;
+    graph.Nodes.push_back(std::move(a));
+    auto b = Node("p-1", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    b.PositionX = 10000.0f;
+    b.PositionY = 6000.0f;
+    graph.Nodes.push_back(std::move(b));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workspace.Path() / ".Editor/LucAiCanvas.graph", Graph::ToJson(graph)));
+
+    UIRegistration::RegisterBuiltInControls();
+    EngineCore& engine = EngineCore::GetInstance();
+    const bool initializedHere = !engine.IsInitialized();
+    if (initializedHere)
+    {
+        ApplicationConfig config{};
+        config.AssetDirectory = (workspace.Path() / "Assets").string();
+        config.WorkspaceDirectory = workspace.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+    const auto editorRoot = GetCurrentEditorProjectPaths().projectEditorRoot;
+    std::filesystem::create_directories(editorRoot);
+    const auto workflowPath = editorRoot / "LucAiCanvas.graph";
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workflowPath, Graph::ToJson(graph)));
+    struct WorkflowCleanup
+    {
+        std::filesystem::path Path;
+        bool Active;
+        ~WorkflowCleanup()
+        {
+            if (Active)
+            {
+                std::error_code ec;
+                std::filesystem::remove(Path, ec);
+            }
+        }
+    } cleanup{workflowPath, !initializedHere};
+
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no headless graphics device";
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    assets.RegisterSource(editorSource);
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{device, &assets};
+    auto ownedPanel = std::make_unique<LucAiCanvasPanel>();
+    auto* panel = ownedPanel.get();
+    manager.SetRoot(std::move(ownedPanel));
+    manager.SetLayoutSizeOverride(1280, 720);
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    panel->OnPostLayout();
+    for (int i = 0; i < 200 && !panel->FindById("LucAiMinimapHost"_sid); ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    for (int i = 0; i < 8; ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    }
+
+    GraphCanvas* canvas = nullptr;
+    if (auto* host = panel->FindById("LucAiGraphHost"_sid))
+        for (const auto& child : host->GetChildren())
+            if ((canvas = dynamic_cast<GraphCanvas*>(child.get())))
+                break;
+    ASSERT_NE(canvas, nullptr);
+    UIElement* mapHost = panel->FindById("LucAiMinimapHost"_sid);
+    ASSERT_NE(mapHost, nullptr);
+    ASSERT_FALSE(mapHost->GetChildren().empty());
+    UIElement* minimap = mapHost->GetChildren().front().get();
+    ASSERT_NE(minimap, nullptr);
+
+    auto findSelectedDot = [&]() -> std::optional<Mathematics::Vector2> {
+        std::vector<UI::UIPrimitive> prims;
+        UI::PrimitiveEmitContext ctx{prims, 0u, 1.0f, nullptr, &manager};
+        ResolvedStyle style;
+        minimap->OnGeneratePrimitives(ctx, style, 0.0f, 0.0f, 204.0f, 132.0f);
+        for (const auto& p : prims)
+        {
+            if (std::fabs(p.W - 6.0f) < 0.25f && std::fabs(p.H - 6.0f) < 0.25f && p.Radii[0] > 2.5f)
+                return Mathematics::Vector2{p.X, p.Y};
+        }
+        return std::nullopt;
+    };
+
+    canvas->SetSelectedNodeId("p-0");
+    for (int i = 0; i < 4; ++i)
+    {
+        panel->Update();
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    }
+    const auto dotA = findSelectedDot();
+    ASSERT_TRUE(dotA.has_value());
+
+    canvas->SetSelectedNodeId("p-1");
+    for (int i = 0; i < 4; ++i)
+    {
+        panel->Update();
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    }
+    const auto dotB = findSelectedDot();
+    ASSERT_TRUE(dotB.has_value());
+    EXPECT_GT(dotB->x, dotA->x + 40.0f);
+    EXPECT_GT(dotB->y, dotA->y + 20.0f);
+
+    canvas->SetSelectedNodeId("");
+    for (int i = 0; i < 4; ++i)
+    {
+        panel->Update();
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    }
+    EXPECT_FALSE(findSelectedDot().has_value());
+}
+
 } // namespace GameEngine::Editor::LucAi
 
 namespace GameEngine::Editor

@@ -123,6 +123,8 @@ private:
     UIElement* m_ShapeRow = nullptr;
 
     bool m_IsDragging = false;
+    float m_DragStartX = 0.0f;
+    float m_DragStartY = 0.0f;
     float m_LastDragX = 0.0f;
     float m_LastDragY = 0.0f;
     float m_LastDragDeltaX = 0.0f;

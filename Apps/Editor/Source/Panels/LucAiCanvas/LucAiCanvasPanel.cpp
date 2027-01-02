@@ -360,6 +360,27 @@ public:
         MarkDirty(VisualDirty);
     }
 
+    void UpdateSelection(const Graph::Node* selected)
+    {
+        bool found = false;
+        Mathematics::Vector2 norm{};
+        if (selected && m_HasBounds)
+        {
+            const float invW = 1.f / (m_MaxX - m_MinX);
+            const float invH = 1.f / (m_MaxY - m_MinY);
+            const float nx = (selected->PositionX + GraphCanvas::GetNodeWidth(*selected) * 0.5f - m_MinX) * invW;
+            const float ny = (selected->PositionY + 120.f - m_MinY) * invH;
+            norm = {Math::Clamp01(nx), Math::Clamp01(ny)};
+            found = true;
+        }
+        if (found != m_SelectedFound || (found && (norm.x != m_SelectedNorm.x || norm.y != m_SelectedNorm.y)))
+        {
+            m_SelectedFound = found;
+            m_SelectedNorm = norm;
+            MarkDirty(VisualDirty);
+        }
+    }
+
     void OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx, const ResolvedStyle& style,
                               float x, float y, float w, float h) override
     {
@@ -3683,6 +3704,8 @@ void LucAiCanvasPanel::RefreshSelection()
             canvas->SetWheelScrollsVertically(mode == "Vertical Strip");
     }
     const auto* node = SelectedNode();
+    if (auto* map = dynamic_cast<MinimapOverlay*>(m_Minimap.Get()))
+        map->UpdateSelection(node);
     const bool prompt = node && (node->TypeId == kPrompt || node->TypeId == kNote);
     const bool reference = node && node->TypeId == kReference;
     const bool asset = node && node->TypeId == kAsset;
@@ -4752,6 +4775,7 @@ void LucAiCanvasPanel::Update()
             map->EndDrag();
         else
             map->StepSmoothPan();
+        map->UpdateSelection(SelectedNode());
     }
     if (m_Canvas.Get())
         m_Canvas.Get()->FlushDeferredModelMutation();
