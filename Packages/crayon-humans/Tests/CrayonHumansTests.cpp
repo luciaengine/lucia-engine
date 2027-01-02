@@ -1,7 +1,10 @@
 #include <gtest/gtest.h>
 
+#include "Animation/Facial/FacialChannel.h"
+#include "Animation/Facial/FacialPose.h"
 #include "Animation/HumanBone.h"
 #include "Components/Animation/SkeletonRef.h"
+#include "Components/Rendering/MorphTargetWeights.h"
 #include "Components/Transform.h"
 #include "CrayonCharacterComponent.h"
 #include "CrayonCharacterPreset.h"
@@ -11,10 +14,15 @@
 #include "ECS/World.h"
 #include "ECSModules/Rendering/SkeletonStore.h"
 #include "Scene/SceneSchemaRegistry.h"
+#include "Types/StringUtils.h"
+
+#include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
 #include <limits>
+#include <string>
 #include <type_traits>
+#include <vector>
 
 using namespace GameEngine;
 using namespace GameEngine::CrayonHumans;
@@ -22,22 +30,28 @@ using namespace GameEngine::CrayonHumans;
 TEST(CrayonHumansTests, BuiltInPresetsValidateAndScaleSafely)
 {
     const auto presets = GetBuiltInCrayonPresets();
-    ASSERT_EQ(presets.size(), 5u);
+    ASSERT_EQ(presets.size(), 8u);
     for (const CrayonCharacterPreset& preset : presets)
     {
         EXPECT_TRUE(preset.IsValid());
         EXPECT_TRUE(preset.RequiresAttribution);
         EXPECT_EQ(preset.AttributionLicense, "CC BY 4.0");
+        EXPECT_FALSE(preset.PersonaName.empty());
     }
 
+    EXPECT_NE(FindCrayonPreset("athlete"), nullptr);
     const CrayonCharacterPreset* adult = FindCrayonPreset("stylized_adult");
     ASSERT_NE(adult, nullptr);
     EXPECT_NEAR(adult->ComputeUniformScale(1.68f), 1.0f, 1e-5f);
     EXPECT_NEAR(adult->ComputeUniformScale(0.84f), 2.0f, 1e-5f);
     EXPECT_NEAR(adult->ComputeUniformScale(0.0f), 1.0f, 1e-5f);
     EXPECT_NEAR(adult->ComputeUniformScale(std::numeric_limits<float>::quiet_NaN()), 1.0f, 1e-5f);
-    EXPECT_NE(FindCrayonPreset("stylized_chibi"), nullptr);
+    EXPECT_NE(FindCrayonPreset("stylized_compact"), nullptr);
+    EXPECT_NE(FindCrayonPreset("stylized_tall"), nullptr);
     EXPECT_NE(FindCrayonPreset("stylized_heroic"), nullptr);
+    EXPECT_NE(FindCrayonPreset("stylized_chibi"), nullptr);
+    EXPECT_NE(FindCrayonPreset("stylized_slender"), nullptr);
+    EXPECT_NE(FindCrayonPreset("stylized_heavy"), nullptr);
     EXPECT_EQ(FindCrayonPreset("nonexistent"), nullptr);
 
     CrayonCharacterPreset invalid;
@@ -73,6 +87,126 @@ TEST(CrayonHumansTests, RestPoseDeltaAndPreviewPosesAndStyles)
     sculpt.ArmLength = 1.2f;
     EXPECT_NEAR(sculpt.ComputeBoneScale(Animation::HumanBone::Head).x, 1.6f, 1e-5f);
     EXPECT_NEAR(sculpt.ComputeBoneScale(Animation::HumanBone::LeftUpperArm).x, 1.2f, 1e-5f);
+
+    // Base build, muscle, and weight modifiers must differentiate body proportions.
+    CrayonBodySculptParams fem = sculpt;
+    fem.BaseBuild = CrayonBaseBuild::Feminine;
+    CrayonBodySculptParams masc = sculpt;
+    masc.BaseBuild = CrayonBaseBuild::Masculine;
+    EXPECT_GT(masc.ComputeBoneScale(Animation::HumanBone::Chest).x,
+              fem.ComputeBoneScale(Animation::HumanBone::Chest).x);
+    EXPECT_GT(fem.ComputeBoneScale(Animation::HumanBone::Hips).x,
+              masc.ComputeBoneScale(Animation::HumanBone::Hips).x);
+}
+
+TEST(CrayonHumansTests, MotionCatalogCoversAllCategoriesSearchAndMirror)
+{
+    const auto clips = GetBuiltInCrayonMotionClips();
+    ASSERT_GE(clips.size(), 28u);
+
+    // Every one of the 14 upstream motion categories must have at least one clip.
+    for (std::size_t cat = 0; cat < kCrayonMotionCategoryCount; ++cat)
+    {
+        const auto inCat = SearchCrayonMotionClips("", static_cast<int>(cat));
+        EXPECT_FALSE(inCat.empty()) << "Missing clips in category " << cat;
+    }
+
+    // Case-insensitive search matches clip display names and category names.
+    const auto sprintHits = SearchCrayonMotionClips("SPRINT", -1);
+    ASSERT_FALSE(sprintHits.empty());
+    EXPECT_STREQ(sprintHits.front()->Id, "sprint_cycle");
+
+    const auto parkourHits = SearchCrayonMotionClips("parkour", -1);
+    EXPECT_GE(parkourHits.size(), 2u);
+
+    // Synthesize every clip and verify finite unit quaternions.
+    for (const CrayonMotionClipInfo& clip : clips)
+    {
+        Animation::CanonicalHumanoidPose pose;
+        BuildCrayonMotionPose(clip.Index, 0.35f, false, pose);
+        EXPECT_EQ(pose.HasRotation[static_cast<std::size_t>(Animation::HumanBone::Spine)], 1u);
+        const glm::quat q = pose.GetRotation(Animation::HumanBone::LeftUpperArm).GetGLM();
+        EXPECT_NEAR(glm::length(q), 1.0f, 1e-4f);
+    }
+
+    // Mirroring Casual Wave transfers the raised waving arm from RightUpperArm to LeftUpperArm.
+    Animation::CanonicalHumanoidPose unmirrored;
+    Animation::CanonicalHumanoidPose mirrored;
+    BuildCrayonMotionPose(static_cast<std::uint8_t>(CrayonPreviewPose::CasualWave), 0.25f, false, unmirrored);
+    BuildCrayonMotionPose(static_cast<std::uint8_t>(CrayonPreviewPose::CasualWave), 0.25f, true, mirrored);
+
+    const glm::quat origRight = unmirrored.GetRotation(Animation::HumanBone::RightUpperArm).GetGLM();
+    const glm::quat mirLeft = mirrored.GetRotation(Animation::HumanBone::LeftUpperArm).GetGLM();
+    EXPECT_NEAR(origRight.w, mirLeft.w, 1e-4f);
+    EXPECT_NEAR(origRight.z, -mirLeft.z, 1e-4f);
+}
+
+TEST(CrayonHumansTests, FacialExpressionsAndRegionsDriveMorphTargetWeights)
+{
+    Components::CrayonCharacter comp{};
+    comp.ExpressionPreset = static_cast<std::uint8_t>(CrayonExpressionPreset::Laugh);
+    comp.ExpressionStrength = 1.0f;
+    comp.BrowHeight = 0.6f;
+    comp.TongueOut = 0.5f;
+
+    Animation::FacialPose facial;
+    EvaluateCrayonFacialPose(ExtractCrayonFaceParams(comp), 0.0f, facial);
+    EXPECT_GT(facial.GetWeight(Animation::FacialChannel::MouthSmileLeft), 0.8f);
+    EXPECT_GT(facial.GetWeight(Animation::FacialChannel::JawOpen), 0.5f);
+    EXPECT_GT(facial.GetWeight(Animation::FacialChannel::BrowInnerUp), 0.5f);
+    EXPECT_NEAR(facial.GetWeight(Animation::FacialChannel::TongueOut), 0.5f, 1e-4f);
+
+    // Live ECS system writes value-gated MorphTargetWeights and bumps version.
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    world.AddComponentImmediate(entity, Components::Transform{});
+    Components::MorphTargetWeights morph{};
+    morph.weightCount = static_cast<uint32>(Animation::FacialPose::kChannelCount);
+    const uint32 initialVersion = morph.version;
+    world.AddComponentImmediate(entity, morph);
+    world.AddComponentImmediate(entity, comp);
+
+    CrayonCharacterSystem system;
+    system.Update(world, 0.016f);
+
+    const auto* updatedMorph = world.GetComponent<Components::MorphTargetWeights>(entity);
+    ASSERT_NE(updatedMorph, nullptr);
+    EXPECT_GT(updatedMorph->version, initialVersion);
+    EXPECT_GT(updatedMorph->weights[static_cast<std::size_t>(Animation::FacialChannel::MouthSmileLeft)], 0.8f);
+    EXPECT_NEAR(updatedMorph->weights[static_cast<std::size_t>(Animation::FacialChannel::TongueOut)], 0.5f, 1e-4f);
+
+    CrayonCharacterSystem::ReleaseEntity(world.GetWorldId(), entity);
+}
+
+TEST(CrayonHumansTests, WardrobeLooksFabricPhysicsAndBvhExport)
+{
+    EXPECT_EQ(GetBuiltInCrayonSkinTones().size(), 8u);
+    EXPECT_EQ(GetBuiltInCrayonOutfitLooks().size(), 9u);
+    EXPECT_EQ(GetBuiltInCrayonFabricPhysics().size(), 6u);
+
+    Components::CrayonCharacter comp{};
+    EXPECT_EQ(comp.TargetRestPose, 1u); // TPose default preserved
+
+    ApplyCrayonOutfitLookToComponent(comp, CrayonOutfitLook::Workwear);
+    EXPECT_EQ(comp.TopGarment, static_cast<std::uint8_t>(CrayonTopGarment::Jacket));
+    EXPECT_EQ(comp.BottomGarment, static_cast<std::uint8_t>(CrayonBottomGarment::Cargos));
+    EXPECT_EQ(comp.FabricType, static_cast<std::uint8_t>(CrayonFabricType::Denim));
+    EXPECT_GT(comp.ClothStiffness, 0.7f);
+
+    ApplyCrayonFabricPhysicsToComponent(comp, CrayonFabricType::Silk);
+    EXPECT_LT(comp.ClothStiffness, 0.25f);
+    EXPECT_GT(comp.ClothDrape, 0.85f);
+
+    comp.PreviewPose = static_cast<std::uint8_t>(CrayonPreviewPose::WalkPreview);
+    const std::string bvh = BuildCrayonBvhExport(comp, 30u);
+    EXPECT_NE(bvh.find("HIERARCHY"), std::string::npos);
+    EXPECT_NE(bvh.find("ROOT Hips"), std::string::npos);
+    EXPECT_NE(bvh.find("MOTION"), std::string::npos);
+
+    CrayonAttributionInfo attr;
+    const std::string manifest = BuildCrayonExportManifest(comp, attr);
+    EXPECT_NE(manifest.find("lucia.crayon.export"), std::string::npos);
+    EXPECT_NE(manifest.find("Made with Crayon Humans"), std::string::npos);
 }
 
 TEST(CrayonHumansTests, AttributionSidecarRoundTrips)
@@ -82,7 +216,9 @@ TEST(CrayonHumansTests, AttributionSidecarRoundTrips)
     info.Author = "Lucia Studio";
     info.License = "CC BY 4.0";
     info.SourceUrl = "https://example.org/stylized";
-    info.Notes = "Proportion modified";
+    info.Notes = "Made with Crayon Humans.";
+    info.ExportFormat = "VRM";
+    info.LodQuality = "LOD 0";
     info.Modified = true;
 
     const std::string json = WriteAttributionSidecar(info);
@@ -92,8 +228,93 @@ TEST(CrayonHumansTests, AttributionSidecarRoundTrips)
     EXPECT_EQ(parsed.Title, info.Title);
     EXPECT_EQ(parsed.Author, info.Author);
     EXPECT_EQ(parsed.License, "CC BY 4.0");
+    EXPECT_EQ(parsed.ExportFormat, "VRM");
+    EXPECT_EQ(parsed.LodQuality, "LOD 0");
     EXPECT_TRUE(parsed.Modified);
     EXPECT_NE(FormatAttributionNotice(parsed).find("CC BY 4.0"), std::string::npos);
+}
+
+TEST(CrayonHumansTests, SceneSchemaSerializesAndParsesAllFields)
+{
+    RegisterCrayonHumansSceneSchemas();
+    const Scene::ISceneComponentSchema* schema = Scene::SceneSchemaRegistry::Find("CrayonCharacter");
+    ASSERT_NE(schema, nullptr);
+
+    ECS::World srcWorld;
+    const ECS::EntityHandle srcEntity = srcWorld.CreateEntity();
+    Components::CrayonCharacter src{};
+    src.AnimatePreview = false;
+    src.LoopAnimation = false;
+    src.MirrorPose = true;
+    src.ShowSkeleton = true;
+    src.MovingHair = false;
+    src.MovingCloth = true;
+    src.ArchetypeIndex = 4u;
+    src.BaseBuild = 2u;
+    src.DisplayMode = 1u;
+    src.SkinTonePreset = 5u;
+    src.LodQuality = 0u;
+    src.ExpressionPreset = 4u;
+    src.HairStyle = 6u;
+    src.OutfitLook = 7u;
+    src.TopGarment = 6u;
+    src.BottomGarment = 1u;
+    src.Footwear = 3u;
+    src.FabricType = 3u;
+    src.PreviewPose = 16u;
+    src.ExportFormat = 4u;
+    src.CameraFocus = 1u;
+    src.ScrubTime = 0.65f;
+    src.Age = 0.55f;
+    src.Weight = 0.72f;
+    src.Muscle = 0.85f;
+    src.BrowHeight = 0.4f;
+    src.MouthSmile = -0.3f;
+    src.TongueOut = 0.25f;
+    src.HairLength = 0.8f;
+    src.GarmentFit = 0.35f;
+    src.ClothWindStrength = 1.25f;
+    src.ClothWindDirectionDeg = -60.0f;
+    srcWorld.AddComponentImmediate(srcEntity, src);
+
+    std::vector<std::string> lines;
+    const Scene::SceneWriteContext writeCtx = Scene::SceneWriteContext::WithoutWorld();
+    schema->Serialize(srcWorld, srcEntity, writeCtx, lines);
+    ASSERT_GE(lines.size(), 50u);
+
+    ECS::World dstWorld;
+    const ECS::EntityHandle dstEntity = dstWorld.CreateEntity();
+    Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t dot = line.find('.');
+        const std::size_t eq = line.find('=');
+        ASSERT_NE(dot, std::string::npos);
+        ASSERT_NE(eq, std::string::npos);
+        const std::string_view prop = TrimWhitespaceView(std::string_view(line).substr(dot + 1u, eq - dot - 1u));
+        const std::string_view val = TrimWhitespaceView(std::string_view(line).substr(eq + 1u));
+        std::string err;
+        ASSERT_TRUE(schema->ApplyProperty(dstWorld, dstEntity, readCtx, prop, val, &err))
+            << "Failed on " << prop << "=" << val << ": " << err;
+    }
+
+    const auto* dst = dstWorld.GetComponent<Components::CrayonCharacter>(dstEntity);
+    ASSERT_NE(dst, nullptr);
+    EXPECT_EQ(dst->MirrorPose, src.MirrorPose);
+    EXPECT_EQ(dst->ShowSkeleton, src.ShowSkeleton);
+    EXPECT_EQ(dst->ArchetypeIndex, src.ArchetypeIndex);
+    EXPECT_EQ(dst->BaseBuild, src.BaseBuild);
+    EXPECT_EQ(dst->DisplayMode, src.DisplayMode);
+    EXPECT_EQ(dst->ExpressionPreset, src.ExpressionPreset);
+    EXPECT_EQ(dst->HairStyle, src.HairStyle);
+    EXPECT_EQ(dst->OutfitLook, src.OutfitLook);
+    EXPECT_EQ(dst->PreviewPose, src.PreviewPose);
+    EXPECT_EQ(dst->ExportFormat, src.ExportFormat);
+    EXPECT_NEAR(dst->ScrubTime, src.ScrubTime, 1e-3f);
+    EXPECT_NEAR(dst->Muscle, src.Muscle, 1e-3f);
+    EXPECT_NEAR(dst->TongueOut, src.TongueOut, 1e-3f);
+    EXPECT_NEAR(dst->ClothWindStrength, src.ClothWindStrength, 1e-3f);
+    EXPECT_NEAR(dst->ClothWindDirectionDeg, src.ClothWindDirectionDeg, 1e-3f);
 }
 
 TEST(CrayonHumansTests, ComponentSchemaAndSystemDriveSkeletonStoreAndTransform)

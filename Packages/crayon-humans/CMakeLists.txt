@@ -1,5 +1,6 @@
-# Crayon Humans package: clean-room stylized humanoid sculptor, proportion presets,
-# A/T rest-pose normalizer, and CC BY 4.0 attribution sidecar.
+# Crayon Humans package: clean-room stylized humanoid character creator,
+# proportion/face sculpting, wardrobe/cloth physics, 33-clip procedural motion library,
+# Scene View gizmos, and CC BY 4.0 export sidecars.
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     if(NOT TARGET GePkgModule_CrayonHumans)
         ge_add_engine_package_module(GePkgModule_CrayonHumans

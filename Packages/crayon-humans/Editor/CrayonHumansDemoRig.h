@@ -2,7 +2,9 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h"
+#include "Components/Hierarchy.h"
 #include "Components/Name.h"
+#include "Components/Rendering/MorphTargetWeights.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
 #include "CrayonCharacterComponent.h"
@@ -259,12 +261,17 @@ class MinimalGlbBuilder
     std::vector<std::array<float, 16>> m_InverseBind;
 };
 
-inline std::vector<std::uint8_t> BuildCrayonHumanoidGlb(std::uint8_t styleIndex,
+inline std::vector<std::uint8_t> BuildCrayonHumanoidGlb(const Components::CrayonCharacter& comp,
                                                         std::uint32_t& outBones,
                                                         std::uint32_t& outParts)
 {
     const auto styles = GetBuiltInCrayonStylePresets();
-    const auto& style = styles[std::min<std::size_t>(styleIndex, styles.size() - 1u)];
+    const auto& style = styles[std::min<std::size_t>(comp.ShadingStyle, styles.size() - 1u)];
+    const auto skinTones = GetBuiltInCrayonSkinTones();
+    const auto& skin = skinTones[std::min<std::size_t>(comp.SkinTonePreset, skinTones.size() - 1u)];
+    const auto looks = GetBuiltInCrayonOutfitLooks();
+    const auto& look = looks[std::min<std::size_t>(comp.OutfitLook, looks.size() - 1u)];
+    const bool clayMode = (comp.DisplayMode == static_cast<std::uint8_t>(CrayonDisplayMode::BodyClay));
 
     MinimalGlbBuilder b;
     const int hips = b.AddJoint("Hips", -1, 0.0f, 0.96f, 0.0f);
@@ -294,46 +301,98 @@ inline std::vector<std::uint8_t> BuildCrayonHumanoidGlb(std::uint8_t styleIndex,
     const int rFoot = b.AddJoint("RightFoot", rLowerLeg, -0.10f, 0.06f, 0.0f);
     const int rToes = b.AddJoint("RightToes", rFoot, -0.10f, 0.02f, 0.11f);
 
-    const int matSkin = b.AddMaterial("CrayonSkin", style.BaseColor[0], style.BaseColor[1], style.BaseColor[2], style.Roughness, 0.02f);
-    const int matOutfit = b.AddMaterial("CrayonOutfit", style.AccentColor[0], style.AccentColor[1], style.AccentColor[2], style.Roughness, 0.05f);
+    const int matSkin = clayMode
+        ? b.AddMaterial("CrayonClay", 0.78f, 0.75f, 0.72f, 0.85f, 0.02f)
+        : b.AddMaterial("CrayonSkin", skin.Color[0], skin.Color[1], skin.Color[2], style.Roughness, 0.02f);
+    const int matTop = clayMode
+        ? matSkin
+        : b.AddMaterial("CrayonTop", look.TopColor[0], look.TopColor[1], look.TopColor[2], style.Roughness, 0.05f);
+    const int matBottom = clayMode
+        ? matSkin
+        : b.AddMaterial("CrayonBottom", look.BottomColor[0], look.BottomColor[1], look.BottomColor[2], style.Roughness, 0.04f);
+    const int matShoes = clayMode
+        ? matSkin
+        : b.AddMaterial("CrayonShoes", look.ShoeColor[0], look.ShoeColor[1], look.ShoeColor[2], 0.62f, 0.06f);
+    const int matHair = clayMode
+        ? matSkin
+        : b.AddMaterial("CrayonHair", 0.18f, 0.15f, 0.13f, 0.68f, 0.04f);
     const int matEyes = b.AddMaterial("CrayonEyes", 0.12f, 0.12f, 0.15f, 0.25f, 0.08f);
 
-    b.AddEllipsoidPart("PelvisMesh", hips, matOutfit, 0.0f, 0.95f, 0.0f, 0.165f, 0.10f, 0.118f);
-    b.AddEllipsoidPart("SpineMesh", spine, matOutfit, 0.0f, 1.12f, 0.0f, 0.142f, 0.125f, 0.108f);
-    b.AddEllipsoidPart("ChestMesh", chest, matOutfit, 0.0f, 1.32f, 0.0f, 0.178f, 0.155f, 0.125f);
+    const bool barefoot = (comp.Footwear == static_cast<std::uint8_t>(CrayonFootwear::Barefoot));
+    const int footMat = barefoot ? matSkin : matShoes;
+
+    b.AddEllipsoidPart("PelvisMesh", hips, matBottom, 0.0f, 0.95f, 0.0f, 0.165f, 0.10f, 0.118f);
+    b.AddEllipsoidPart("SpineMesh", spine, matTop, 0.0f, 1.12f, 0.0f, 0.142f, 0.125f, 0.108f);
+    b.AddEllipsoidPart("ChestMesh", chest, matTop, 0.0f, 1.32f, 0.0f, 0.178f, 0.155f, 0.125f);
     b.AddEllipsoidPart("NeckMesh", neck, matSkin, 0.0f, 1.53f, 0.0f, 0.062f, 0.072f, 0.062f);
     b.AddEllipsoidPart("HeadMesh", head, matSkin, 0.0f, 1.69f, 0.0f, 0.132f, 0.148f, 0.132f);
     b.AddEllipsoidPart("LeftEyeMesh", head, matEyes, 0.048f, 1.70f, 0.118f, 0.018f, 0.022f, 0.014f);
     b.AddEllipsoidPart("RightEyeMesh", head, matEyes, -0.048f, 1.70f, 0.118f, 0.018f, 0.022f, 0.014f);
 
-    b.AddEllipsoidPart("LeftUpperArmMesh", lUpperArm, matOutfit, 0.32f, 1.46f, 0.0f, 0.148f, 0.062f, 0.062f);
+    const auto hairStyle = static_cast<CrayonHairStyle>(
+        std::clamp<int>(comp.HairStyle, 0, static_cast<int>(kCrayonHairStyleCount) - 1));
+    if (hairStyle != CrayonHairStyle::Shaved)
+    {
+        const float vol = 0.85f + 0.35f * std::clamp(comp.HairVolume, 0.0f, 1.0f);
+        b.AddEllipsoidPart("HairCrownMesh", head, matHair, 0.0f, 1.76f, -0.012f,
+                           0.138f * vol, 0.095f * vol, 0.140f * vol);
+        if (hairStyle == CrayonHairStyle::HalfUpBun)
+            b.AddEllipsoidPart("HairBunMesh", head, matHair, 0.0f, 1.85f, -0.095f, 0.055f, 0.052f, 0.055f);
+        else if (hairStyle == CrayonHairStyle::Ponytail)
+            b.AddEllipsoidPart("HairPonytailMesh", head, matHair, 0.0f, 1.68f, -0.155f, 0.048f, 0.115f, 0.052f);
+        else if (hairStyle == CrayonHairStyle::Long || hairStyle == CrayonHairStyle::Bob)
+        {
+            const float drop = (hairStyle == CrayonHairStyle::Long) ? 0.14f : 0.07f;
+            b.AddEllipsoidPart("HairBackMesh", head, matHair, 0.0f, 1.66f - drop * 0.45f, -0.085f,
+                               0.135f * vol, 0.125f + drop * 0.55f, 0.085f * vol);
+        }
+    }
+
+    b.AddEllipsoidPart("LeftUpperArmMesh", lUpperArm, matTop, 0.32f, 1.46f, 0.0f, 0.148f, 0.062f, 0.062f);
     b.AddEllipsoidPart("LeftLowerArmMesh", lLowerArm, matSkin, 0.595f, 1.46f, 0.0f, 0.138f, 0.052f, 0.052f);
     b.AddEllipsoidPart("LeftHandMesh", lHand, matSkin, 0.78f, 1.46f, 0.0f, 0.065f, 0.040f, 0.050f);
 
-    b.AddEllipsoidPart("RightUpperArmMesh", rUpperArm, matOutfit, -0.32f, 1.46f, 0.0f, 0.148f, 0.062f, 0.062f);
+    b.AddEllipsoidPart("RightUpperArmMesh", rUpperArm, matTop, -0.32f, 1.46f, 0.0f, 0.148f, 0.062f, 0.062f);
     b.AddEllipsoidPart("RightLowerArmMesh", rLowerArm, matSkin, -0.595f, 1.46f, 0.0f, 0.138f, 0.052f, 0.052f);
     b.AddEllipsoidPart("RightHandMesh", rHand, matSkin, -0.78f, 1.46f, 0.0f, 0.065f, 0.040f, 0.050f);
 
-    b.AddEllipsoidPart("LeftUpperLegMesh", lUpperLeg, matOutfit, 0.10f, 0.735f, 0.0f, 0.082f, 0.24f, 0.086f);
-    b.AddEllipsoidPart("LeftLowerLegMesh", lLowerLeg, matSkin, 0.10f, 0.285f, 0.0f, 0.068f, 0.23f, 0.072f);
-    b.AddEllipsoidPart("LeftFootMesh", lFoot, matOutfit, 0.10f, 0.055f, 0.05f, 0.068f, 0.052f, 0.118f);
-    b.AddEllipsoidPart("LeftToesMesh", lToes, matOutfit, 0.10f, 0.030f, 0.135f, 0.056f, 0.028f, 0.052f);
+    b.AddEllipsoidPart("LeftUpperLegMesh", lUpperLeg, matBottom, 0.10f, 0.735f, 0.0f, 0.082f, 0.24f, 0.086f);
+    b.AddEllipsoidPart("LeftLowerLegMesh", lLowerLeg, matBottom, 0.10f, 0.285f, 0.0f, 0.068f, 0.23f, 0.072f);
+    b.AddEllipsoidPart("LeftFootMesh", lFoot, footMat, 0.10f, 0.055f, 0.05f, 0.068f, 0.052f, 0.118f);
+    b.AddEllipsoidPart("LeftToesMesh", lToes, footMat, 0.10f, 0.030f, 0.135f, 0.056f, 0.028f, 0.052f);
 
-    b.AddEllipsoidPart("RightUpperLegMesh", rUpperLeg, matOutfit, -0.10f, 0.735f, 0.0f, 0.082f, 0.24f, 0.086f);
-    b.AddEllipsoidPart("RightLowerLegMesh", rLowerLeg, matSkin, -0.10f, 0.285f, 0.0f, 0.068f, 0.23f, 0.072f);
-    b.AddEllipsoidPart("RightFootMesh", rFoot, matOutfit, -0.10f, 0.055f, 0.05f, 0.068f, 0.052f, 0.118f);
-    b.AddEllipsoidPart("RightToesMesh", rToes, matOutfit, -0.10f, 0.030f, 0.135f, 0.056f, 0.028f, 0.052f);
+    b.AddEllipsoidPart("RightUpperLegMesh", rUpperLeg, matBottom, -0.10f, 0.735f, 0.0f, 0.082f, 0.24f, 0.086f);
+    b.AddEllipsoidPart("RightLowerLegMesh", rLowerLeg, matBottom, -0.10f, 0.285f, 0.0f, 0.068f, 0.23f, 0.072f);
+    b.AddEllipsoidPart("RightFootMesh", rFoot, footMat, -0.10f, 0.055f, 0.05f, 0.068f, 0.052f, 0.118f);
+    b.AddEllipsoidPart("RightToesMesh", rToes, footMat, -0.10f, 0.030f, 0.135f, 0.056f, 0.028f, 0.052f);
 
     outBones = b.JointCount();
     outParts = b.MeshCount();
     return b.FinishGlb();
 }
 
+inline std::vector<std::uint8_t> BuildCrayonHumanoidGlb(std::uint8_t styleIndex,
+                                                        std::uint32_t& outBones,
+                                                        std::uint32_t& outParts)
+{
+    Components::CrayonCharacter comp{};
+    comp.ShadingStyle = styleIndex;
+    return BuildCrayonHumanoidGlb(comp, outBones, outParts);
+}
+
 } // namespace Detail
+
+inline std::vector<std::uint8_t> BuildCrayonCharacterGlbBytes(const Components::CrayonCharacter& comp)
+{
+    std::uint32_t bones = 0u;
+    std::uint32_t parts = 0u;
+    return Detail::BuildCrayonHumanoidGlb(comp, bones, parts);
+}
 
 inline CrayonDemoSpawnReport SpawnCrayonDemoEntity(ECS::World& world,
                                                    const Components::Transform& rootTransform = {},
-                                                   const Components::CrayonCharacter& initialComp = {})
+                                                   const Components::CrayonCharacter& initialComp = {},
+                                                   ECS::EntityHandle parentEntity = {})
 {
     CrayonDemoSpawnReport report;
     auto* rs = EngineCore::GetInstance().GetRenderServices();
@@ -344,7 +403,7 @@ inline CrayonDemoSpawnReport SpawnCrayonDemoEntity(ECS::World& world,
     }
 
     const std::vector<std::uint8_t> glbBytes =
-        Detail::BuildCrayonHumanoidGlb(initialComp.ShadingStyle, report.BoneCount, report.PartCount);
+        Detail::BuildCrayonHumanoidGlb(initialComp, report.BoneCount, report.PartCount);
     auto& am = EngineCore::GetInstance().GetAssetManager();
     const std::filesystem::path glbPath =
         am.GetAssetRoot() / "AnimationDemos" / "CrayonHumans" / "crayon_stylized_character.glb";
@@ -383,6 +442,12 @@ inline CrayonDemoSpawnReport SpawnCrayonDemoEntity(ECS::World& world,
 
     world.AddComponentImmediate(spawned.rootEntity, Components::MakeName("Crayon Character"));
     world.AddComponentImmediate(spawned.rootEntity, rootTransform);
+    if (parentEntity.IsValid() && world.IsValid(parentEntity))
+        world.AddComponentImmediate(spawned.rootEntity, Components::Parent{parentEntity});
+
+    Components::MorphTargetWeights morph{};
+    morph.weightCount = static_cast<uint32>(Animation::FacialPose::kChannelCount);
+    world.AddComponentImmediate(spawned.rootEntity, morph);
     world.AddComponentImmediate(spawned.rootEntity, initialComp);
 
     Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(&world);

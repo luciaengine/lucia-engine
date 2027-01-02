@@ -1,5 +1,7 @@
 #include "CrayonCharacterSystem.h"
 
+#include "Animation/Facial/FacialChannel.h"
+#include "Animation/Facial/FacialPose.h"
 #include "Animation/HumanBone.h"
 #include "Animation/Humanoid/CanonicalHumanoidPose.h"
 #include "Animation/Humanoid/HumanoidImport.h"
@@ -8,6 +10,7 @@
 #include "Animation/Skeleton/SkeletonData.h"
 #include "Animation/Skeleton/SkeletonProfile.h"
 #include "Components/Animation/SkeletonRef.h"
+#include "Components/Rendering/MorphTargetWeights.h"
 #include "Components/Transform.h"
 #include "CrayonCharacterComponent.h"
 #include "CrayonCharacterPreset.h"
@@ -16,6 +19,7 @@
 #include "ECS/WorldTemplateImplementations.inl"
 #include "ECSModules/Rendering/SkeletonStore.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Mathematics/Angle.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
 #include "Types/Fnv1a.h"
@@ -68,6 +72,8 @@ struct CachedBinding
 struct RuntimeState
 {
     float PreviewClockSeconds = 0.0f;
+    std::uint8_t LastClipIndex = 0u;
+    Animation::FacialPose LastFacialPose;
     bool SeenThisFrame = false;
 };
 
@@ -179,22 +185,37 @@ void InitPoseFromRest(const Animation::SkeletonData& skel, Animation::AnimationP
     }
 }
 
-CrayonBodySculptParams ExtractSculpt(const Components::CrayonCharacter& c)
+void WriteMorphTargetsValueGated(ECS::World& world,
+                                 ECS::EntityHandle entity,
+                                 const Animation::FacialPose& pose)
 {
-    CrayonBodySculptParams p;
-    p.HeightMeters = c.HeightMeters;
-    p.HeadScale = c.HeadScale;
-    p.NeckLength = c.NeckLength;
-    p.ShoulderWidth = c.ShoulderWidth;
-    p.ChestDepth = c.ChestDepth;
-    p.WaistWidth = c.WaistWidth;
-    p.HipWidth = c.HipWidth;
-    p.ArmLength = c.ArmLength;
-    p.LegLength = c.LegLength;
-    p.LimbBulk = c.LimbBulk;
-    p.HandFootScale = c.HandFootScale;
-    p.Sanitize();
-    return p;
+    const auto* existing = world.GetComponent<Components::MorphTargetWeights>(entity);
+    if (!existing)
+        return;
+
+    bool changed = existing->weightCount < Animation::FacialPose::kChannelCount;
+    if (!changed)
+    {
+        for (std::size_t i = 0u; i < Animation::FacialPose::kChannelCount; ++i)
+        {
+            if (std::fabs(existing->weights[i] - pose.Weights[i]) > 1.0e-4f)
+            {
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (!changed)
+        return;
+
+    auto* writable = world.GetComponentForWrite<Components::MorphTargetWeights>(entity);
+    if (!writable)
+        return;
+    writable->weightCount =
+        std::max(writable->weightCount, static_cast<uint32>(Animation::FacialPose::kChannelCount));
+    for (std::size_t i = 0u; i < Animation::FacialPose::kChannelCount; ++i)
+        writable->weights[i] = pose.Weights[i];
+    ++writable->version;
 }
 
 void CollectSubtree(ECS::World& world,
@@ -235,6 +256,7 @@ void CrayonCharacterSystem::Update(ECS::World& world, float32 deltaTime)
     const std::uint64_t worldId = world.GetWorldId();
     const float dt = std::isfinite(deltaTime) ? std::clamp(deltaTime, 0.0f, kMaxStepDt) : 0.0f;
     auto& skStore = Engine::Renderer::SkeletonStore::Instance();
+    const auto clips = GetBuiltInCrayonMotionClips();
     std::unordered_set<std::uint32_t> writtenRuntimes;
     bool anyPaletteUpdated = false;
 
@@ -254,15 +276,47 @@ void CrayonCharacterSystem::Update(ECS::World& world, float32 deltaTime)
             RuntimeState& state = g_States[EntityKey{worldId, rootEntity.Bits()}];
             state.SeenThisFrame = true;
 
-            if (comp.AnimatePreview && dt > 0.0f)
+            const std::uint8_t clipIndex =
+                static_cast<std::uint8_t>(std::min<std::size_t>(comp.PreviewPose, clips.size() - 1u));
+            const float clipDuration = std::max(0.25f, clips[clipIndex].DurationSeconds);
+
+            if (state.LastClipIndex != clipIndex)
             {
-                const float speed = std::isfinite(comp.PreviewSpeed) ? std::clamp(comp.PreviewSpeed, 0.0f, 4.0f) : 1.0f;
-                state.PreviewClockSeconds += dt * speed;
+                state.LastClipIndex = clipIndex;
+                state.PreviewClockSeconds = 0.0f;
             }
 
-            const CrayonBodySculptParams sculpt = ExtractSculpt(comp);
-            const auto previewPose = static_cast<CrayonPreviewPose>(
-                std::clamp(static_cast<int>(comp.PreviewPose), 0, static_cast<int>(CrayonPreviewPose::Victory)));
+            float evalTimeSeconds = 0.0f;
+            if (comp.AnimatePreview)
+            {
+                if (dt > 0.0f)
+                {
+                    const float speed =
+                        std::isfinite(comp.PreviewSpeed) ? std::clamp(comp.PreviewSpeed, 0.0f, 4.0f) : 1.0f;
+                    state.PreviewClockSeconds += dt * speed;
+                }
+                if (comp.LoopAnimation)
+                {
+                    if (state.PreviewClockSeconds >= 10000.0f)
+                        state.PreviewClockSeconds = std::fmod(state.PreviewClockSeconds, clipDuration);
+                    evalTimeSeconds = state.PreviewClockSeconds;
+                }
+                else
+                {
+                    state.PreviewClockSeconds = std::min(state.PreviewClockSeconds, clipDuration);
+                    evalTimeSeconds = state.PreviewClockSeconds;
+                }
+            }
+            else
+            {
+                const float scrub =
+                    std::isfinite(comp.ScrubTime) ? std::clamp(comp.ScrubTime, 0.0f, 1.0f) : 0.0f;
+                evalTimeSeconds = scrub * clipDuration;
+                state.PreviewClockSeconds = evalTimeSeconds;
+            }
+
+            const CrayonBodySculptParams sculpt = ExtractCrayonSculptParams(comp);
+            const CrayonFaceParams face = ExtractCrayonFaceParams(comp);
             const auto srcRest = static_cast<CrayonRestPose>(std::clamp(static_cast<int>(comp.SourceRestPose), 0, 1));
             const auto dstRest = static_cast<CrayonRestPose>(std::clamp(static_cast<int>(comp.TargetRestPose), 0, 1));
 
@@ -281,8 +335,12 @@ void CrayonCharacterSystem::Update(ECS::World& world, float32 deltaTime)
                 }
             }
 
+            // Evaluate 52-channel facial blendshape weights from expression preset + face region sliders.
+            EvaluateCrayonFacialPose(face, comp.AnimatePreview ? evalTimeSeconds : 0.0f, state.LastFacialPose);
+
             Animation::CanonicalHumanoidPose canonicalPose;
-            BuildCrayonPreviewPose(previewPose, state.PreviewClockSeconds, canonicalPose);
+            BuildCrayonMotionPose(clipIndex, evalTimeSeconds, comp.MirrorPose, canonicalPose);
+
             // Apply A-pose / T-pose rest-pose normalizer delta on shoulder/upper-arm slots.
             for (HumanBone b : {HumanBone::LeftUpperArm, HumanBone::RightUpperArm})
             {
@@ -290,9 +348,20 @@ void CrayonCharacterSystem::Update(ECS::World& world, float32 deltaTime)
                 canonicalPose.SetRotation(b, (canonicalPose.GetRotation(b) * delta).Normalized());
             }
 
+            // Drive Jaw bone softly when an expression opens the mouth.
+            const float jawOpen = state.LastFacialPose.GetWeight(Animation::FacialChannel::JawOpen);
+            if (jawOpen > 1e-4f)
+            {
+                canonicalPose.SetRotation(
+                    HumanBone::Jaw,
+                    Quaternion::FromAxisAngle(Vector3(1.0f, 0.0f, 0.0f), Mathematics::ToRadians(22.0f * jawOpen)));
+            }
+
             CollectSubtree(world, rootEntity, m_ParentIndex, m_Subtree);
             for (ECS::EntityHandle entity : m_Subtree)
             {
+                WriteMorphTargetsValueGated(world, entity, state.LastFacialPose);
+
                 const auto* sref = world.GetComponent<Components::SkeletonRef>(entity);
                 if (!sref || sref->skeletonId == 0u || sref->runtimeId == 0u)
                     continue;

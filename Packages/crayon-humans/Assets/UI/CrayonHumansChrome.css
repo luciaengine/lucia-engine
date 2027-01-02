@@ -2,6 +2,7 @@
     background-image: url("crayon-humans:Editor/Icons/crayon-humans.svg");
     background-image-tint: var(--menu-icon-gold);
 }
+
 .crayon-humans-tab-icon {
     background-image: url("crayon-humans:Editor/Icons/crayon-humans.svg");
     background-size: 16px 16px;

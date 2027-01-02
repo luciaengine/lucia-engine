@@ -2,19 +2,38 @@
   <UIElement class="crayon-header">
     <Label id="CrayonTitle" class="crayon-title" text="Crayon Humans" />
     <UIElement class="crayon-header-actions">
-      <Button id="CrayonSpawnButton" class="small primary crayon-action-btn" text="Spawn Stylized Character" tooltip="Spawn a live stylized character with sculptable proportions" />
-      <Button id="CrayonClearButton" class="small secondary crayon-action-btn" text="Clear" tooltip="Remove the last spawned stylized character" />
+      <Button id="CrayonSpawnButton" class="small secondary crayon-action-btn" text="Spawn Character" tooltip="Spawn a live stylized character with sculptable proportions, wardrobe, and 52 morph channels" />
+      <Button id="CrayonClearButton" class="small secondary crayon-action-btn" text="Clear" tooltip="Remove the active stylized character from the scene" />
     </UIElement>
   </UIElement>
-  <Label id="CrayonSubtitle" class="crayon-subtitle" text="Stylized body sculpting, A/T rest-pose normalization, shading/cloth presets, and CC BY 4.0 attribution sidecar." />
-  <Label id="CrayonStatusLabel" class="crayon-status" text="Spawn a stylized character or select an entity with CrayonCharacter to sculpt live proportions." />
-  <UIElement class="crayon-toolbar-row">
-    <Button id="CrayonToggleRestPoseButton" class="small secondary crayon-action-btn" text="Toggle A/T Rest Pose" tooltip="Switch target rest pose between A-pose and T-pose" />
-    <Button id="CrayonExportAttributionButton" class="small secondary crayon-action-btn" text="Export CC BY 4.0 Sidecar" tooltip="Write attribution JSON sidecar to Exports/CrayonHumans" />
+
+  <CollapsibleInfoCard id="CrayonInfoCard" text="Stylized humanoid character studio with 8 archetypes, body and face sculpting, wardrobe, cloth physics, 33 procedural motions, and CC BY 4.0 attribution sidecars (&quot;Made with Crayon Humans&quot;)." />
+
+  <UIElement class="crayon-framing-bar">
+    <Button id="CrayonFrameFullButton" class="small secondary crayon-action-btn crayon-btn-active" text="Full" tooltip="Frame the full character in Scene View" />
+    <Button id="CrayonFrameFaceButton" class="small secondary crayon-action-btn" text="Face" tooltip="Frame the character head and face in Scene View" />
+    <Button id="CrayonFrameHandsButton" class="small secondary crayon-action-btn" text="Hands" tooltip="Frame the character hands and arms in Scene View" />
+    <Button id="CrayonFrameFeetButton" class="small secondary crayon-action-btn" text="Feet" tooltip="Frame the character feet and footwear in Scene View" />
+    <Button id="CrayonToggleLookButton" class="small secondary crayon-action-btn" text="Textured" tooltip="Toggle between Dressed / Textured and Body / Clay surface preview" />
+    <Button id="CrayonToggleSkeletonButton" class="small secondary crayon-action-btn" text="Skeleton" tooltip="Toggle the 3D Scene View skeleton gizmo overlay" />
   </UIElement>
-  <UIElement class="crayon-attribution-card">
-    <Label id="CrayonAttributionPreview" class="crayon-attribution-text" text="Attribution: Stylized Character by Lucia Studio (CC BY 4.0)" />
+
+  <UIElement class="crayon-tab-rail">
+    <Button id="CrayonTabBody" class="small secondary crayon-action-btn crayon-tab-btn crayon-tab-btn-active" text="Body" tooltip="Archetype templates, build blend, body sculpting, and A/T rest pose" />
+    <Button id="CrayonTabFace" class="small secondary crayon-action-btn crayon-tab-btn" text="Face" tooltip="Face region sculpting and expression presets driving MorphTargetWeights" />
+    <Button id="CrayonTabSkin" class="small secondary crayon-action-btn crayon-tab-btn" text="Skin" tooltip="Display mode, shading style, skin tones, skeleton overlay, and LOD quality" />
+    <Button id="CrayonTabHair" class="small secondary crayon-action-btn crayon-tab-btn" text="Hair" tooltip="Hairstyle presets, strand length, volume, curl, and moving hair dynamics" />
+    <Button id="CrayonTabClothes" class="small secondary crayon-action-btn crayon-tab-btn" text="Clothes" tooltip="Outfit looks, wardrobe garments, fabrics, tailoring ease, and cloth physics" />
+    <Button id="CrayonTabAnimate" class="small secondary crayon-action-btn crayon-tab-btn" text="Animate" tooltip="Searchable procedural motion library, playback transport, scrub, and mirror" />
+    <Button id="CrayonTabExport" class="small secondary crayon-action-btn crayon-tab-btn" text="Export" tooltip="Target format selector, LOD summary, and editable CC BY 4.0 attribution sidecar" />
   </UIElement>
+
+  <UIElement class="crayon-search-row">
+    <SearchFieldWithFilter id="CrayonSearchBar" class="panel-search-bar crayon-search-bar" fieldid="CrayonSearchInput" placeholder="Search motions or presets" />
+  </UIElement>
+
+  <Label id="CrayonStatusLabel" class="crayon-status" text="Spawn a stylized character or select an entity with CrayonCharacter to sculpt live." />
+
   <UIElement class="crayon-scroll-host">
     <ScrollView id="CrayonScroll" class="inspector-scrollview">
       <UIElement id="CrayonControlsHost" class="crayon-controls-host inspector-panel" />
