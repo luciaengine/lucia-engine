@@ -179,9 +179,14 @@ struct BoardAudioWaveformCache::Impl
         AudioWaveformData Data;
     };
 
-    std::mutex Mutex;
-    FlatMap<std::string, Entry> Entries;
-    std::unique_ptr<JobSystem::JobChannel> Channel;
+    struct SharedEntries
+    {
+        std::mutex Mutex;
+        FlatMap<std::string, Entry> Entries;
+    };
+
+    std::shared_ptr<SharedEntries> Shared = std::make_shared<SharedEntries>();
+    std::shared_ptr<JobSystem::JobChannel> Channel;
 };
 
 BoardAudioWaveformCache& BoardAudioWaveformCache::Get()
@@ -195,7 +200,26 @@ BoardAudioWaveformCache::BoardAudioWaveformCache()
 {
 }
 
-BoardAudioWaveformCache::~BoardAudioWaveformCache() = default;
+BoardAudioWaveformCache::~BoardAudioWaveformCache()
+{
+    if (!m_Impl || !m_Impl->Channel)
+        return;
+    // EngineCore tears down the JobSystem before static destructors run during exit().
+    if (EngineCore::GetInstance().IsInitialized())
+        Shutdown();
+    else
+        (void)m_Impl.release();
+}
+
+void BoardAudioWaveformCache::Shutdown()
+{
+    std::shared_ptr<JobSystem::JobChannel> channel;
+    {
+        std::lock_guard<std::mutex> lock(m_Impl->Shared->Mutex);
+        channel = std::move(m_Impl->Channel);
+    }
+    channel.reset();
+}
 
 bool BoardAudioWaveformCache::ExtractPeaksSync(const std::filesystem::path& path, int buckets,
                                                std::vector<float>& outPeaks, float& outDurationSeconds)
@@ -221,28 +245,33 @@ AudioWaveformData BoardAudioWaveformCache::QueryOrRequest(const std::filesystem:
     if (key.empty())
         return {.Ready = true, .Failed = true, .HasAudio = false};
 
+    if (!EngineCore::GetInstance().IsInitialized())
+        return {};
+
+    auto shared = m_Impl->Shared;
+    std::shared_ptr<JobSystem::JobChannel> channel;
     {
-        std::lock_guard<std::mutex> lock(m_Impl->Mutex);
-        if (const auto* entry = m_Impl->Entries.Find(key);
+        std::lock_guard<std::mutex> lock(shared->Mutex);
+        if (const auto* entry = shared->Entries.Find(key);
             entry && entry->Size == size && entry->Ticks == ticks)
         {
             if (entry->Pending)
                 return {};
             return entry->Data;
         }
-        if (m_Impl->Entries.Size() > 2048)
-            m_Impl->Entries.Clear();
-        m_Impl->Entries.InsertOrAssign(key, Impl::Entry{.Size = size, .Ticks = ticks, .Pending = true});
+        if (shared->Entries.Size() > 2048)
+            shared->Entries.Clear();
+        shared->Entries.InsertOrAssign(key, Impl::Entry{.Size = size, .Ticks = ticks, .Pending = true});
         if (!m_Impl->Channel)
         {
-            m_Impl->Channel = std::make_unique<JobSystem::JobChannel>(
+            m_Impl->Channel = std::make_shared<JobSystem::JobChannel>(
                 EngineCore::GetInstance().GetJobSystem(),
                 JobSystem::JobChannelDesc{.Name = "AI Board audio waveforms", .MaxRunning = 2});
         }
+        channel = m_Impl->Channel;
     }
 
-    auto* impl = m_Impl.get();
-    m_Impl->Channel->Submit([impl, path, key, size, ticks, buckets] {
+    channel->Submit([shared, path, key, size, ticks, buckets] {
         AudioWaveformData data;
         data.Ready = true;
         std::vector<float> peaks;
@@ -258,8 +287,8 @@ AudioWaveformData BoardAudioWaveformCache::QueryOrRequest(const std::filesystem:
             data.Failed = true;
             data.HasAudio = false;
         }
-        std::lock_guard<std::mutex> lock(impl->Mutex);
-        if (auto* entry = impl->Entries.Find(key); entry && entry->Size == size && entry->Ticks == ticks)
+        std::lock_guard<std::mutex> lock(shared->Mutex);
+        if (auto* entry = shared->Entries.Find(key); entry && entry->Size == size && entry->Ticks == ticks)
         {
             entry->Pending = false;
             entry->Data = std::move(data);

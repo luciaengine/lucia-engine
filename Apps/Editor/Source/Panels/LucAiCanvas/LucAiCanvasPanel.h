@@ -209,14 +209,24 @@ private:
     FlatMap<std::string, FrameBounds> m_FrameBounds;
     FlatMap<std::string, UIElement*> m_FrameWidgets;
     FlatMap<std::string, UIElement*> m_FrameOutlines;
+    struct PendingContextMedia
+    {
+        std::string NodeId;
+        std::filesystem::path File;
+        float X = 0.0f;
+        float Y = 0.0f;
+    };
+    PendingContextMedia m_PendingContextMedia;
     std::string m_HighlightedSelectionId;
     std::vector<MovingNode> m_MovingNodes;
     struct FrameMove
     {
         std::string Id;
-        float X;
-        float Y;
+        float StartX;
+        float StartY;
         float Zoom;
+        float AppliedDx = 0.0f;
+        float AppliedDy = 0.0f;
     };
     std::optional<FrameMove> m_FrameMove;
     struct FrameResize

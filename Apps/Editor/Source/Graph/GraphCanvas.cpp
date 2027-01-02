@@ -2136,7 +2136,7 @@ void GraphCanvas::ResolveNodeOverlaps(const std::vector<std::string>& nodeIds)
         return;
     const auto getWidth = [](const Graph::Node& n) { return GetNodeWidth(n); };
     const auto getHeight = [this](const Graph::Node& n) { return GetNodeRectHeight(n); };
-    GraphNodeOverlap::ResolveNodeOverlaps(*m_Model, nodeIds, getWidth, getHeight);
+    GraphNodeOverlap::ResolveNodeOverlaps(*m_Model, nodeIds, getWidth, getHeight, m_SnapToGrid);
 }
 
 
@@ -4172,16 +4172,19 @@ void GraphCanvas::RegisterEventHandlers()
             }
             if (self->m_DraggingNode)
             {
-                /* Snap to grid on release even when the grid is hidden. */
+                /* Snap to grid on release when grid snap is enabled. */
                 if (self->m_Model)
                 {
-                    for (auto& kv : self->m_DragNodeStarts)
+                    if (self->m_SnapToGrid)
                     {
-                        Graph::Node* n = self->m_Model->FindNode(kv.first);
-                        if (n)
+                        for (auto& kv : self->m_DragNodeStarts)
                         {
-                            SnapGraphPosition(n->PositionX, n->PositionY);
-                            kv.second = Mathematics::Vector2(n->PositionX, n->PositionY);
+                            Graph::Node* n = self->m_Model->FindNode(kv.first);
+                            if (n)
+                            {
+                                SnapGraphPosition(n->PositionX, n->PositionY);
+                                kv.second = Mathematics::Vector2(n->PositionX, n->PositionY);
+                            }
                         }
                     }
                     /* The release point is the starting point; a drop on top
@@ -4500,8 +4503,12 @@ void GraphCanvas::RegisterEventHandlers()
                 Graph::Node* n = self->m_Model->FindNode(kv.first);
                 if (!n)
                     continue;
-                n->PositionX = kv.second.x + dx;
-                n->PositionY = kv.second.y + dy;
+                float nx = kv.second.x + dx;
+                float ny = kv.second.y + dy;
+                if (self->m_SnapToGrid)
+                    SnapGraphPosition(nx, ny);
+                n->PositionX = nx;
+                n->PositionY = ny;
             }
             if (self->m_NodePool)
             {

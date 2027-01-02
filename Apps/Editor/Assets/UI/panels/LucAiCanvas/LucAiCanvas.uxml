@@ -48,6 +48,7 @@
       <Button id="LucAiGrid" class="small secondary icon-button lucai-toolbar-button" tooltip="Show or hide the canvas grid">
         <UIElement class="lucai-icon lucai-icon-grid" />
       </Button>
+      <Button id="LucAiSnap" class="small secondary lucai-toolbar-button lucai-view-active" text="Snap" tooltip="Snap nodes and groups to the grid while dragging" />
       <Button id="LucAiFit" class="small secondary icon-button lucai-toolbar-button" tooltip="Frame all nodes">
         <UIElement class="lucai-icon lucai-icon-frame" />
       </Button>
@@ -75,9 +76,14 @@
   </UIElement>
   <UIElement class="lucai-body">
     <UIElement id="LucAiListHost" class="lucai-list-pane">
-      <UIElement class="lucai-pane-header">
-        <UIElement class="lucai-icon lucai-icon-list" />
-        <Label id="LucAiListHeading" class="lucai-heading" text="All tasks" />
+      <UIElement class="lucai-pane-header lucai-list-header">
+        <UIElement class="lucai-pane-header-row">
+          <UIElement class="lucai-icon lucai-icon-list" />
+          <Label id="LucAiListHeading" class="lucai-heading" text="All tasks" />
+          <UIElement class="lucai-toolbar-spacer" />
+          <Label id="LucAiListCount" class="lucai-heading-count" text="" />
+        </UIElement>
+        <Label id="LucAiListSubtitle" class="lucai-heading-subtitle hidden" text="" />
       </UIElement>
       <ScrollView id="LucAiTasks" class="lucai-task-list" />
     </UIElement>

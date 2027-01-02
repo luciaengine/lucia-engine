@@ -911,13 +911,11 @@ void AssetViewPanel::StartVideoPreview(const std::filesystem::path& path)
     UpdateHdriExposureBadge(false);
     m_VideoPreviewPath = path;
     m_VideoPlayer.SetLoop(true);
-    m_VideoPlayer.SetMuted(true);
+    m_VideoPlayer.SetMuted(false);
     if (m_VideoPlayer.Load(path.string()))
     {
         if (m_Image)
-            m_Image->SetTooltip(m_VideoPlayer.HasAudio()
-                ? "Click to play with sound or pause. Drag to scrub."
-                : "Click to play or pause. Drag to scrub.");
+            m_Image->SetTooltip("Click to play or pause. Drag to scrub.");
         m_VideoPlayer.Play();
         m_VideoPlayer.WaitForFrame(kVideoFirstFrameTimeoutSeconds);
         if (UploadVideoFrameIfReady())

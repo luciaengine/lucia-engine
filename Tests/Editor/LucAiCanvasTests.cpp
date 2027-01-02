@@ -989,7 +989,8 @@ TEST(LucAiCanvasTests, FrameHeaderDragStopsWhenMouseCaptureIsLost)
 
     UIRegistration::RegisterBuiltInControls();
     EngineCore& engine = EngineCore::GetInstance();
-    if (!engine.IsInitialized())
+    const bool initializedHere = !engine.IsInitialized();
+    if (initializedHere)
     {
         ApplicationConfig config{};
         config.AssetDirectory = (workspace.Path() / "Assets").string();
@@ -997,6 +998,27 @@ TEST(LucAiCanvasTests, FrameHeaderDragStopsWhenMouseCaptureIsLost)
         config.EnableEditor = true;
         ASSERT_TRUE(engine.Initialize(config));
     }
+    const auto editorRoot = GetCurrentEditorProjectPaths().projectEditorRoot;
+    std::filesystem::create_directories(editorRoot);
+    const auto workflowPath = editorRoot / "LucAiCanvas.graph";
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workflowPath, Graph::ToJson(graph)));
+    struct WorkflowCleanup
+    {
+        std::filesystem::path Path;
+        bool Active;
+        ~WorkflowCleanup()
+        {
+            if (Active)
+            {
+                std::error_code ec;
+                std::filesystem::remove(Path, ec);
+            }
+        }
+    } cleanup{workflowPath, !initializedHere};
+
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no headless graphics device";
     AssetManager& assets = engine.GetAssetManager();
     AssetSourceDesc editorSource;
     editorSource.Alias = "editor";
@@ -1004,10 +1026,11 @@ TEST(LucAiCanvasTests, FrameHeaderDragStopsWhenMouseCaptureIsLost)
     assets.RegisterSource(editorSource);
     assets.WaitForStartupScan("editor");
 
-    UIManager manager{nullptr, &assets};
+    UIManager manager{device, &assets};
     auto ownedPanel = std::make_unique<LucAiCanvasPanel>();
     auto* panel = ownedPanel.get();
     manager.SetRoot(std::move(ownedPanel));
+    manager.SetLayoutSizeOverride(1280, 720);
     UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 1280.0f, 720.0f);
     panel->OnPostLayout();
     for (int i = 0; i < 200 && !panel->FindById("LucAiDragFrame:frame-1"_sid); ++i)
@@ -1016,6 +1039,12 @@ TEST(LucAiCanvasTests, FrameHeaderDragStopsWhenMouseCaptureIsLost)
         manager.DrainDeferredActionsOnce();
         if (!panel->FindById("LucAiDragFrame:frame-1"_sid))
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    for (int i = 0; i < 6; ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
     }
 
     UIElement* dragHandle = panel->FindById("LucAiDragFrame:frame-1"_sid);
@@ -2723,6 +2752,8 @@ TEST(LucAiCanvasTests, AudioWaveformExtractionReadsPcmWavPeaks)
     EXPECT_NEAR(duration, 0.5f, 0.05f);
     EXPECT_LT(peaks[2], 0.05f);
     EXPECT_GT(peaks[24], 0.8f);
+    BoardAudioWaveformCache::Get().Shutdown();
+    BoardAudioWaveformCache::Get().Shutdown();
 }
 
 TEST(LucAiCanvasTests, VerticalStripArrangesPromptsLeftAssetsMiddleAndVideosRight)
@@ -2736,6 +2767,10 @@ TEST(LucAiCanvasTests, VerticalStripArrangesPromptsLeftAssetsMiddleAndVideosRigh
     p1.PositionY = 0.0f;
     p2.PositionY = 50.0f;
     graph.Nodes = {p1, i1, v1, p2};
+    graph.Links = {
+        {"l1", "p1", kPromptPort, "i1", kPromptPort, {}},
+        {"l2", "i1", kImagePort, "v1", kReferencePort, {}}
+    };
 
     ArrangeBoard(graph, "Vertical Strip", [](const Graph::Node&) {
         return Mathematics::Vector2{240.0f, 160.0f};
@@ -2751,8 +2786,160 @@ TEST(LucAiCanvasTests, VerticalStripArrangesPromptsLeftAssetsMiddleAndVideosRigh
     ASSERT_NE(rp2, nullptr);
     EXPECT_LT(rp1->PositionX, ri1->PositionX);
     EXPECT_LT(ri1->PositionX, rv1->PositionX);
+    EXPECT_FLOAT_EQ(rp1->PositionY, ri1->PositionY);
+    EXPECT_FLOAT_EQ(ri1->PositionY, rv1->PositionY);
     EXPECT_FLOAT_EQ(rp1->PositionX, rp2->PositionX);
     EXPECT_GT(rp2->PositionY, rp1->PositionY);
+}
+
+TEST(LucAiCanvasTests, FrameDragSnapsToGridAndListHeaderSeparatesLargeBoardCount)
+{
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("lucai-ux3-snap-header"));
+    std::filesystem::create_directories(workspace.Path() / "Assets");
+    std::filesystem::create_directories(workspace.Path() / ".Editor");
+
+    Graph::Model graph;
+    graph.KindId = kGraphKind;
+    for (int i = 0; i < 205; ++i)
+    {
+        const std::string nodeId = "p-" + std::to_string(i);
+        auto n = Node(nodeId.c_str(), kPrompt,
+                      {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+        n.PositionX = 100.0f + static_cast<float>((i % 15) * 320);
+        n.PositionY = 100.0f + static_cast<float>((i / 15) * 260);
+        if (i == 0)
+        {
+            n.Parameters[kFrame] = "frame-1";
+            graph.Extensions[kFrames].AsObject()["frame-1"] = "Shot 1";
+        }
+        graph.Nodes.push_back(std::move(n));
+    }
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workspace.Path() / ".Editor/LucAiCanvas.graph", Graph::ToJson(graph)));
+
+    UIRegistration::RegisterBuiltInControls();
+    EngineCore& engine = EngineCore::GetInstance();
+    const bool initializedHere = !engine.IsInitialized();
+    if (initializedHere)
+    {
+        ApplicationConfig config{};
+        config.AssetDirectory = (workspace.Path() / "Assets").string();
+        config.WorkspaceDirectory = workspace.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+    const auto editorRoot = GetCurrentEditorProjectPaths().projectEditorRoot;
+    std::filesystem::create_directories(editorRoot);
+    const auto workflowPath = editorRoot / "LucAiCanvas.graph";
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workflowPath, Graph::ToJson(graph)));
+    struct WorkflowCleanup
+    {
+        std::filesystem::path Path;
+        bool Active;
+        ~WorkflowCleanup()
+        {
+            if (Active)
+            {
+                std::error_code ec;
+                std::filesystem::remove(Path, ec);
+            }
+        }
+    } cleanup{workflowPath, !initializedHere};
+
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no headless graphics device";
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    assets.RegisterSource(editorSource);
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{device, &assets};
+    auto ownedPanel = std::make_unique<LucAiCanvasPanel>();
+    auto* panel = ownedPanel.get();
+    manager.SetRoot(std::move(ownedPanel));
+    manager.SetLayoutSizeOverride(1280, 720);
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    panel->OnPostLayout();
+    for (int i = 0; i < 200 && !panel->FindById("LucAiDragFrame:frame-1"_sid); ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        if (!panel->FindById("LucAiDragFrame:frame-1"_sid))
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    for (int i = 0; i < 6; ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    }
+
+    auto* heading = panel->FindById<Label>("LucAiListHeading"_sid).Get();
+    auto* count = panel->FindById<Label>("LucAiListCount"_sid).Get();
+    auto* subtitle = panel->FindById<Label>("LucAiListSubtitle"_sid).Get();
+    ASSERT_NE(heading, nullptr);
+    ASSERT_NE(count, nullptr);
+    ASSERT_NE(subtitle, nullptr);
+    EXPECT_EQ(heading->GetText(), "All tasks");
+    EXPECT_EQ(count->GetText(), "205");
+    EXPECT_EQ(subtitle->GetText(), "Showing 200 of 205");
+    EXPECT_FALSE(subtitle->HasClass("hidden"));
+
+    UIElement* splitter = panel->FindById("LucAiListResize"_sid);
+    ASSERT_NE(splitter, nullptr);
+    EXPECT_EQ(splitter->GetResolvedStyle().Visual.Cursor, CursorStyle::ColResize);
+
+    UIElement* dragHandle = panel->FindById("LucAiDragFrame:frame-1"_sid);
+    ASSERT_NE(dragHandle, nullptr);
+    GraphCanvas* canvas = nullptr;
+    for (UIElement* ancestor = dragHandle->GetParent(); ancestor && !canvas; ancestor = ancestor->GetParent())
+        canvas = dynamic_cast<GraphCanvas*>(ancestor);
+    ASSERT_NE(canvas, nullptr);
+    EXPECT_TRUE(canvas->GetSnapToGrid());
+    const Graph::Node* modelNode = canvas->GetModel()->FindNode("p-0");
+    ASSERT_NE(modelNode, nullptr);
+    const float startX = modelNode->PositionX;
+    const float startY = modelNode->PositionY;
+
+    UIEvent down{};
+    down.Id = kEventMouseDown;
+    down.Button = 0;
+    down.X = 10.0f;
+    down.Y = 10.0f;
+    down.Target = dragHandle;
+    dragHandle->DispatchEvent(down);
+
+    UIEvent move{};
+    move.Id = kEventMouseMove;
+    move.X = 37.0f; // +27px -> snaps to +20px (or +40px depending on zoom, check grid multiple!)
+    move.Y = 23.0f;
+    move.Target = dragHandle;
+    dragHandle->DispatchEvent(move);
+
+    float panX = 0.0f, panY = 0.0f, zoom = 1.0f;
+    canvas->GetPanZoom(panX, panY, zoom);
+    EXPECT_FLOAT_EQ(modelNode->PositionX, startX + GraphCanvas::SnapGraphCoordinate(27.0f / zoom));
+    EXPECT_FLOAT_EQ(modelNode->PositionY, startY + GraphCanvas::SnapGraphCoordinate(13.0f / zoom));
+
+    UIEvent up{};
+    up.Id = kEventMouseUp;
+    up.Button = 0;
+    up.X = move.X;
+    up.Y = move.Y;
+    up.Target = dragHandle;
+    dragHandle->DispatchEvent(up);
+}
+
+TEST(LucAiCanvasTests, SidebarSplitterHasNoBlueAccentHoverRule)
+{
+    const auto cssPath = ApplicationPaths::GetInstallAssetsRoot() / "UI/panels/LucAiCanvas/LucAiCanvas.css";
+    std::string css;
+    ASSERT_TRUE(ReadFileTextShared(cssPath, css));
+    EXPECT_EQ(css.find(".lucai-sidebar-splitter:hover"), std::string::npos);
+    EXPECT_NE(css.find("cursor: col-resize;"), std::string::npos);
+    EXPECT_NE(css.find("background-color: var(--ui_color_bg_tabbar);"), std::string::npos);
 }
 
 } // namespace GameEngine::Editor::LucAi

@@ -57,6 +57,10 @@ public:
                    NodeAction generateTake, NodeAction chooseReference, TextResize resizeText, OpenFullscreen openFullscreen = {},
                    QueryRunState queryRunState = {}, RunControl pauseRun = {}, RunControl stopRun = {}, PlayInlineVideo playInlineVideo = {},
                    MediaContextMenu mediaContextMenu = {}, NodeEdit setSubtitleLang = {});
+    void SetOnMediaRightPress(std::function<void(const std::string& id, const std::filesystem::path& file, float x, float y)> cb)
+    {
+        m_OnMediaRightPress = std::move(cb);
+    }
     void Reset() override;
     bool DrawsInlinePortEditors(const Graph::Node& node) const override;
     float ReservedBlockHeight(const Graph::Node& node, bool expandedView) const override;
@@ -79,6 +83,7 @@ private:
     OpenFullscreen m_OpenFullscreen;
     PlayInlineVideo m_PlayInlineVideo;
     MediaContextMenu m_MediaContextMenu;
+    std::function<void(const std::string& id, const std::filesystem::path& file, float x, float y)> m_OnMediaRightPress;
     NodeEdit m_SetSubtitleLang;
     QueryRunState m_QueryRunState;
     RunControl m_PauseRun;

@@ -261,7 +261,20 @@ void VideoPlayerModal::ReleasePreview()
     }
     m_PreviousPreviewBg.reset();
     if (auto* play = m_PreviewPlay.Get())
-        play->SetText("Play");
+    {
+        if (play->HasClass("icon-button"))
+        {
+            if (auto* icon = play->GetChildren().empty() ? nullptr : play->GetChildren().front().get())
+            {
+                icon->RemoveClass("lucai-icon-pause");
+                icon->AddClass("lucai-icon-play");
+            }
+        }
+        else
+        {
+            play->SetText("Play");
+        }
+    }
     if (auto* sub = m_PreviewSubtitle.Get())
     {
         sub->SetText({});
@@ -493,12 +506,76 @@ void VideoPlayerModal::Close()
         m_OnClose();
 }
 
+void VideoPlayerModal::ScrubPreview(const std::string& path, UIElement* image, Button* play, float ratio,
+                                    Label* inlineSubtitle, const std::string& subtitleLang)
+{
+    if (!m_Inline || m_PreviewImage.Get() != image || path != m_VideoPath)
+    {
+        if (m_Open)
+            Close();
+        m_OnClose = {};
+        ResetFrameTextureBinding();
+        m_VideoPath = path;
+        m_Player.Load(path);
+        if (!m_Player.IsLoaded())
+        {
+            m_VideoPath.clear();
+            return;
+        }
+        m_Player.SetLoop(false);
+        m_Player.Pause();
+        m_Open = m_Inline = true;
+        m_PreviewImage = MakeWeakRef(image);
+        m_PreviewPlay = MakeWeakRef(play);
+        m_PreviewSubtitle = MakeWeakRef(inlineSubtitle);
+        m_PreviousPreviewBg = image ? image->Style().Get(Style::BackgroundImage) : std::nullopt;
+        if (image)
+            image->Style().Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName));
+        LoadSubtitles(path, subtitleLang);
+    }
+    else
+    {
+        if (inlineSubtitle)
+            m_PreviewSubtitle = MakeWeakRef(inlineSubtitle);
+        if (play)
+            m_PreviewPlay = MakeWeakRef(play);
+        if (!subtitleLang.empty() && subtitleLang != m_SubtitleLanguage)
+            SetSubtitleLanguage(subtitleLang);
+    }
+    const float targetTime = Math::Clamp01(ratio) * std::max(0.0f, m_Player.GetDuration());
+    m_Player.Seek(targetTime);
+    UpdateSubtitleText(targetTime);
+    UpdateControlState();
+}
+
 void VideoPlayerModal::Update()
 {
     if (m_Inline && !m_PreviewImage.Get())
         Close();
     if (auto* play = m_PreviewPlay.Get())
-        play->SetText(m_Player.IsPlaying() ? "Pause" : "Play");
+    {
+        const bool playing = m_Player.IsPlaying();
+        if (play->HasClass("icon-button"))
+        {
+            if (auto* icon = play->GetChildren().empty() ? nullptr : play->GetChildren().front().get())
+            {
+                if (playing)
+                {
+                    icon->RemoveClass("lucai-icon-play");
+                    icon->AddClass("lucai-icon-pause");
+                }
+                else
+                {
+                    icon->RemoveClass("lucai-icon-pause");
+                    icon->AddClass("lucai-icon-play");
+                }
+            }
+        }
+        else
+        {
+            play->SetText(playing ? "Pause" : "Play");
+        }
+    }
     DrainRetiredTextures();
     m_PendingUploadSlot = kNoPendingUpload;
 

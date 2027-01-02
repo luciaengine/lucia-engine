@@ -215,6 +215,7 @@
 #include "Editor/PanelColorPicker.h"
 #include "Panels/Script/ScriptEditorPanel.h"
 #include "Panels/GraphPanel.h"
+#include "Panels/LucAiCanvas/BoardAudioMedia.h"
 #include "Panels/LucAiCanvas/LucAiCanvasPanel.h"
 #include "Graph/GraphKindChrome.h"
 #include "Graph/GraphPanelFactory.h"
@@ -9595,6 +9596,8 @@ void EditorApplication::OnShutdown()
         Editor::SetEditorDebugPort(0);
     }
     Editor::EditorPluginRegistry::Get().Shutdown();
+    Editor::LucAi::BoardAudioWaveformCache::Get().Shutdown();
+    Editor::LucAi::BoardAudioPreviewPlayer::Get().Stop();
 
     // Resolve the open scene's autosave backups and cancel any in-flight scene build while the engine is
     // alive, so build-pump asset references drop before AssetManager and EngineCore shut down.

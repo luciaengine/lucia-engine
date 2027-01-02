@@ -197,7 +197,7 @@
 }
 
 .lucai-list-pane {
-    width: 188px;
+    width: 260px;
     flex-shrink: 0;
     min-height: 0;
     background-color: var(--lucai-side);
@@ -206,15 +206,13 @@
 }
 
 .lucai-sidebar-splitter {
-    width: 5px;
+    width: 4px;
     flex-shrink: 0;
-    background-color: transparent;
+    cursor: col-resize;
+    background-color: var(--ui_color_bg_tabbar);
+    position: relative;
     pointer-events: auto;
     z-index: 20;
-}
-
-.lucai-sidebar-splitter:hover {
-    background-color: var(--lucai-accent);
 }
 
 .lucai-list-expanded {
@@ -234,10 +232,52 @@
     border-color: var(--lucai-divider);
 }
 
+.lucai-list-header {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 2px;
+}
+
+.lucai-pane-header-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+}
+
 .lucai-heading {
     font-size: 14px;
     color: var(--lucai-ink);
     font-weight: bold;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.lucai-pane-header .lucai-heading {
+    font-size: 12px;
+    min-width: 0;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.lucai-heading-count {
+    font-size: 11px;
+    color: var(--lucai-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.lucai-heading-subtitle {
+    font-size: 11px;
+    color: var(--lucai-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-left: 20px;
 }
 
 .lucai-task-list {
@@ -308,7 +348,7 @@
 }
 
 .lucai-task-cancel:hover .lucai-icon {
-    background-image-tint: var(--ui_icon_tint_hover);
+    background-image-tint: var(--ui_color_error_text);
 }
 
 .lucai-task-cancel:disabled .lucai-icon {
@@ -316,7 +356,7 @@
 }
 
 .lucai-details {
-    width: 250px;
+    width: 260px;
     flex-shrink: 0;
     min-height: 0;
     overflow: hidden;
@@ -555,41 +595,59 @@
 }
 
 .lucai-node-main-picture {
-    position: relative;
+    display: flex;
+    flex-direction: column;
     flex-grow: 120;
     flex-basis: 0;
     min-height: 0;
     pointer-events: auto;
 }
 
+.lucai-node-picture-wrap {
+    position: relative;
+    flex-grow: 1;
+    flex-basis: 0;
+    min-height: 0;
+    width: 100%;
+    pointer-events: auto;
+}
+
+.lucai-video-controls {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: calc(6px * var(--adaptive-scale, 1));
+    margin-top: 6px;
+    padding: 2px 0;
+    flex-shrink: 0;
+    width: 100%;
+    min-width: 0;
+    pointer-events: auto;
+}
+
 .lucai-node-play {
-    position: absolute;
-    left: calc(8px * var(--adaptive-scale, 1));
-    bottom: calc(8px * var(--adaptive-scale, 1));
-    width: calc(28px * var(--adaptive-scale, 1));
-    min-width: calc(28px * var(--adaptive-scale, 1));
-    height: calc(28px * var(--adaptive-scale, 1));
-    min-height: calc(28px * var(--adaptive-scale, 1));
+    flex-shrink: 0;
+    width: calc(24px * var(--adaptive-scale, 1));
+    min-width: calc(24px * var(--adaptive-scale, 1));
+    height: calc(24px * var(--adaptive-scale, 1));
+    min-height: calc(24px * var(--adaptive-scale, 1));
     padding: 0;
-    border-radius: calc(14px * var(--adaptive-scale, 1));
+    border-radius: calc(12px * var(--adaptive-scale, 1));
     border-width: 1px;
     border-color: var(--lucai-divider);
     background-color: var(--ui_color_bg_panel);
-    opacity: 0.92;
     pointer-events: auto;
-    z-index: 4;
 }
 
 .lucai-node-play:hover {
     background-color: var(--lucai-highlight);
-    opacity: 1;
 }
 
 .lucai-node-subtitle {
     position: absolute;
     left: 8px;
     right: 8px;
-    bottom: calc(40px * var(--adaptive-scale, 1));
+    bottom: 8px;
     padding: 3px 6px;
     border-radius: 4px;
     background-color: rgba(0, 0, 0, 0.76);
@@ -602,22 +660,20 @@
 }
 
 .lucai-node-subtitle-lang {
-    position: absolute;
-    right: calc(8px * var(--adaptive-scale, 1));
-    bottom: calc(8px * var(--adaptive-scale, 1));
-    width: calc(78px * var(--adaptive-scale, 1));
+    flex-shrink: 0;
+    width: calc(74px * var(--adaptive-scale, 1));
     min-height: calc(22px * var(--adaptive-scale, 1));
     font-size: calc(11px * var(--adaptive-scale, 1));
     pointer-events: auto;
-    z-index: 4;
 }
 
 .lucai-video-audio-bar {
-    width: 100%;
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
     height: calc(24px * var(--adaptive-scale, 1));
     min-height: 20px;
-    flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: 0;
     pointer-events: auto;
 }
 
@@ -1182,6 +1238,7 @@
 
 .lucai-render-end-icon {
     order: 1;
+    margin-left: calc(6px * var(--adaptive-scale, 1));
 }
 
 .lucai-graph-stage {

@@ -33,6 +33,7 @@ namespace
 constexpr float kPreviewAspect = 16.0f / 9.0f;
 constexpr float kResizeFooterHeight = 16.0f;
 constexpr float kResolutionLabelHeight = 18.0f;
+constexpr float kVideoControlBarHeight = 32.0f;
 constexpr float kReferenceDropZoneHeight = 120.0f;
 constexpr float kTakeRowHeight = 42.0f;
 constexpr size_t kTakesPerRow = 4;
@@ -107,7 +108,9 @@ float LucAiGraphNode::ReservedBlockHeight(const Graph::Node& node, bool) const
     {
         previewHeight = (GraphNodeMetrics::GetNodeWidth(node) - 2.0f * inset) /
                         (node.TypeId == kGenerateVideo ? VideoPreviewAspect(node) : kPreviewAspect);
-        if (node.TypeId != kGenerateVideo && node.TypeId != kGenerate3D)
+        if (node.TypeId == kGenerateVideo)
+            previewHeight += kVideoControlBarHeight;
+        else if (node.TypeId != kGenerate3D)
             previewHeight += kResolutionLabelHeight;
     }
     float takeHeight = 0.0f;
@@ -422,16 +425,39 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     m_AudioTimeLabel = {};
     slot.RemoveAllChildren();
     auto attachMediaContextMenu = [this, nodeId = node.Id](UIElement& el, const std::filesystem::path& file) {
-        if (!m_MediaContextMenu || file.empty())
+        if ((!m_OnMediaRightPress && !m_MediaContextMenu) || file.empty())
             return;
-        el.RegisterEventHandler(kEventMouseDown, [](UIEvent& event) {
-            if (event.Button == Input::kMouseButton_Right)
-                event.Stop();
-        });
-        el.RegisterEventHandler(kEventMouseUp, [this, nodeId, file](UIEvent& event) {
+        struct RightPress
+        {
+            bool Down = false;
+            float X = 0.0f;
+            float Y = 0.0f;
+        };
+        auto press = std::make_shared<RightPress>();
+        el.RegisterEventHandler(kEventMouseDown, [this, nodeId, file, press](UIEvent& event) {
             if (event.Button != Input::kMouseButton_Right)
                 return;
-            m_MediaContextMenu(event.WindowX, event.WindowY, nodeId, file);
+            // Let GraphCanvas own right-drag panning, Alt+RMB zoom, and the 4 px click threshold.
+            if (m_OnMediaRightPress)
+            {
+                m_OnMediaRightPress(nodeId, file, event.X, event.Y);
+                return;
+            }
+            press->Down = true;
+            press->X = event.X;
+            press->Y = event.Y;
+            event.Stop();
+        });
+        el.RegisterEventHandler(kEventMouseUp, [this, nodeId, file, press](UIEvent& event) {
+            if (event.Button != Input::kMouseButton_Right || !press->Down)
+                return;
+            press->Down = false;
+            const float dx = event.X - press->X;
+            const float dy = event.Y - press->Y;
+            if (dx * dx + dy * dy >= 16.0f)
+                return;
+            if (m_MediaContextMenu)
+                m_MediaContextMenu(event.WindowX, event.WindowY, nodeId, file);
             event.Stop();
         });
     };
@@ -534,13 +560,21 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         const auto resolved = primaryMediaIndex < m_MediaFiles.size()
             ? m_MediaFiles[primaryMediaIndex].Path
             : ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter));
-        auto* pictureEl = preview->GetChildren().front().get();
+        auto* pictureEl = preview->FindById("Picture"_sid);
+        if (pictureEl)
+            pictureEl->SetId({});
+        else
+            pictureEl = preview->GetChildren().front().get();
         LoadThumbnailOnAttach(*pictureEl, resolved, 256);
+        auto* controlsRow = preview->FindById("VideoControls"_sid);
+        if (controlsRow)
+            controlsRow->SetId({});
         auto* subtitleLabel = preview->FindById<Label>("Subtitle"_sid).Get();
         if (subtitleLabel)
             subtitleLabel->SetId({});
         auto* subtitleLangDrop = preview->FindById<Dropdown>("SubtitleLang"_sid).Get();
         const bool isVideo = LowerCaseExtension(resolved) == ".mp4";
+        bool hasSubtitles = false;
         if (subtitleLangDrop)
         {
             subtitleLangDrop->SetId({});
@@ -549,6 +583,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
                 const auto tracks = LoadSubtitlesForMedia(resolved, /*includeEmbedded=*/false);
                 if (!tracks.Empty())
                 {
+                    hasSubtitles = true;
                     std::vector<Dropdown::Option> opts;
                     opts.push_back({.value = "off", .label = "CC Off"});
                     int sel = 0;
@@ -574,9 +609,11 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
             else
                 subtitleLangDrop->AddClass("hidden");
         }
-        if (auto* playBtn = preview->FindById<Button>("PlayVideo"_sid).Get())
+        Button* playBtn = preview->FindById<Button>("PlayVideo"_sid).Get();
+        const bool showPlayBtn = isVideo && static_cast<bool>(m_PlayInlineVideo);
+        if (playBtn)
         {
-            if (isVideo && static_cast<bool>(m_PlayInlineVideo))
+            if (showPlayBtn)
             {
                 playBtn->SetId("LucAiNodePlay:" + node.Id);
                 playBtn->RemoveClass("hidden");
@@ -590,6 +627,13 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
             else
                 playBtn->AddClass("hidden");
         }
+        if (controlsRow)
+        {
+            if (isVideo && (showPlayBtn || hasSubtitles))
+                controlsRow->RemoveClass("hidden");
+            else
+                controlsRow->AddClass("hidden");
+        }
         if (auto* videoAudioHost = preview->FindById("VideoAudioHost"_sid))
         {
             videoAudioHost->SetId({});
@@ -598,13 +642,26 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
                 m_AudioPath = resolved;
                 m_AudioIsVideo = true;
                 m_AudioBarHost = MakeWeakRef(videoAudioHost);
-                auto wave = std::make_unique<AudioWaveformBar>([this, id = node.Id, resolved](float ratio) {
-                    auto* manager = GetOwnerManager();
-                    auto* root = manager ? manager->GetRootElement() : nullptr;
-                    auto* modal = root ? dynamic_cast<VideoPlayerModal*>(root->FindById("EditorVideoPlayer"_sid)) : nullptr;
-                    if (modal && modal->IsLoadedPath(PathToUtf8(resolved)))
-                        modal->Seek(ratio * modal->GetDuration());
-                });
+                auto wave = std::make_unique<AudioWaveformBar>(
+                    [this, resolved, pictureRef = MakeWeakRef(pictureEl), playRef = MakeWeakRef(playBtn),
+                     subRef = MakeWeakRef(subtitleLabel), controlsRef = MakeWeakRef(controlsRow)](float ratio) {
+                        if (auto* bar = m_AudioWaveform.Get())
+                            bar->SetProgress(ratio);
+                        auto* manager = GetOwnerManager();
+                        auto* root = manager ? manager->GetRootElement() : nullptr;
+                        auto* modal = root ? dynamic_cast<VideoPlayerModal*>(root->FindById("EditorVideoPlayer"_sid)) : nullptr;
+                        if (modal)
+                        {
+                            if (auto* target = pictureRef.Get())
+                                modal->ScrubPreview(PathToUtf8(resolved), target, playRef.Get(), ratio, subRef.Get(), m_SubtitleLang);
+                            else if (modal->IsLoadedPath(PathToUtf8(resolved)))
+                                modal->Seek(ratio * modal->GetDuration());
+                            if (BoardAudioPreviewPlayer::Get().IsPlaying(resolved) && modal->GetDuration() > 0.0f)
+                                BoardAudioPreviewPlayer::Get().Seek(ratio * modal->GetDuration());
+                        }
+                        if (auto* row = controlsRef.Get())
+                            row->RemoveClass("hidden");
+                    });
                 wave->Style().Set(Style::Width, StyleLength::Percent(100.0f));
                 wave->Style().Set(Style::Height, StyleLength::Percent(100.0f));
                 m_AudioWaveform = MakeWeakRef(wave.get());
@@ -616,6 +673,8 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
                     if (auto* bar = m_AudioWaveform.Get())
                         bar->SetPeaks(cached.Peaks);
                     videoAudioHost->RemoveClass("hidden");
+                    if (controlsRow)
+                        controlsRow->RemoveClass("hidden");
                 }
                 else
                     videoAudioHost->AddClass("hidden");

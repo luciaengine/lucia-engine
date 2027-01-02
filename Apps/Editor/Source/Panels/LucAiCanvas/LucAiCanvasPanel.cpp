@@ -69,6 +69,7 @@ constexpr auto kHideWires = "hideWires";
 constexpr auto kStraightWires = "straightWires";
 constexpr auto kWireStyle = "wireStyle";
 constexpr auto kShowGrid = "showGrid";
+constexpr auto kSnapToGrid = "snapToGrid";
 constexpr auto kShowMinimap = "showMinimap";
 constexpr auto kFrameColorPrefix = "frameColor:";
 constexpr size_t kMaxHistorySnapshots = 30;
@@ -608,11 +609,14 @@ void LucAiCanvasPanel::ApplyBoardModel(Graph::Model model)
     if (auto* canvas = m_Canvas.Get())
     {
         const bool grid = m_Graph.Extensions.GetBool(kShowGrid);
+        const bool snap = m_Graph.Extensions.GetBool(kSnapToGrid, true);
         canvas->SetShowGrid(grid);
+        canvas->SetSnapToGrid(snap);
         canvas->SetWheelScrollsVertically(m_Graph.Extensions.GetString(kBoardLayout, "Custom") == "Vertical Strip");
         RefreshWireSettings();
         RefreshMinimapVisibility();
         SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", grid);
+        SetClass(FindById("LucAiSnap"_sid), "lucai-view-active", snap);
         canvas->ReconcileStateWithModel();
     }
     OnGraphChanged();
@@ -639,6 +643,8 @@ bool LucAiCanvasPanel::ApplySharedBoard(Graph::Model model, bool conflict)
         canvas->GetPanZoom(model.Viewport.PanX, model.Viewport.PanY, model.Viewport.Zoom);
     if (const auto grid = m_Graph.Extensions.find(kShowGrid); grid != m_Graph.Extensions.end())
         model.Extensions[kShowGrid] = grid->second;
+    if (const auto snap = m_Graph.Extensions.find(kSnapToGrid); snap != m_Graph.Extensions.end())
+        model.Extensions[kSnapToGrid] = snap->second;
     if (!FileSystem::ReplaceFileContents(m_WorkflowPath, Graph::ToJson(model)))
         return false;
     m_Graph.Viewport = model.Viewport;
@@ -890,12 +896,16 @@ void LucAiCanvasPanel::BindLayout()
                         }
                     });
                 });
+            node->SetOnMediaRightPress([this](const std::string& id, const std::filesystem::path& file, float x, float y) {
+                m_PendingContextMedia = {id, file, x, y};
+            });
             m_MountedNodeWidgets.push_back(MakeWeakRef(node.get()));
             return node;
         });
         canvas->SetModel(&m_Graph);
         canvas->SetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
         canvas->SetShowGrid(m_Graph.Extensions.GetBool(kShowGrid));
+        canvas->SetSnapToGrid(m_Graph.Extensions.GetBool(kSnapToGrid, true));
         canvas->SetWheelScrollsVertically(m_Graph.Extensions.GetString(kBoardLayout, "Custom") == "Vertical Strip");
         canvas->SetFocusable(true);
         canvas->SetOnRequestContextMenu([this](float x, float y, bool, const std::string& id) {
@@ -1035,6 +1045,12 @@ void LucAiCanvasPanel::BindLayout()
                 });
                 canvas->SetWheelScrollsVertically(value == "Vertical Strip");
                 canvas->ReconcileStateWithModel();
+                if (value == "Vertical Strip")
+                {
+                    float panX = 0.0f, panY = 0.0f, zoom = 1.0f;
+                    canvas->GetPanZoom(panX, panY, zoom);
+                    canvas->SetPanZoom(32.0f, 24.0f, std::max(0.5f, zoom));
+                }
                 OnGraphChanged();
             });
         });
@@ -1042,6 +1058,7 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiGroup"_sid, [this] { GroupSelection(); });
     bind("LucAiAddNote"_sid, [this] { SelectView(false); AddNode(kNote); });
     SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", m_Graph.Extensions.GetBool(kShowGrid));
+    SetClass(FindById("LucAiSnap"_sid), "lucai-view-active", m_Graph.Extensions.GetBool(kSnapToGrid, true));
     if (auto* style = FindById<Dropdown>("LucAiWireStyle"_sid).Get())
     {
         std::vector<Dropdown::Option> options;
@@ -1076,6 +1093,18 @@ void LucAiCanvasPanel::BindLayout()
                 canvas->SetShowGrid(show);
                 m_Graph.Extensions[kShowGrid] = show;
                 SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", show);
+                OnGraphChanged();
+            });
+        }
+    });
+    bind("LucAiSnap"_sid, [this] {
+        if (auto* canvas = m_Canvas.Get())
+        {
+            Edit("Toggle AI Board grid snap", [this, canvas] {
+                const bool snap = !canvas->GetSnapToGrid();
+                canvas->SetSnapToGrid(snap);
+                m_Graph.Extensions[kSnapToGrid] = snap;
+                SetClass(FindById("LucAiSnap"_sid), "lucai-view-active", snap);
                 OnGraphChanged();
             });
         }
@@ -1337,6 +1366,7 @@ void LucAiCanvasPanel::SwitchBoard(std::string room)
         canvas->ReconcileStateWithModel();
         canvas->SetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
         canvas->SetShowGrid(m_Graph.Extensions.GetBool(kShowGrid));
+        canvas->SetSnapToGrid(m_Graph.Extensions.GetBool(kSnapToGrid, true));
         canvas->SetWheelScrollsVertically(m_Graph.Extensions.GetString(kBoardLayout, "Custom") == "Vertical Strip");
         RefreshWireSettings();
         RefreshMinimapVisibility();
@@ -1953,7 +1983,7 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
             SelectFrame(id);
             float x, y, zoom;
             canvas->GetPanZoom(x, y, zoom);
-            m_FrameMove = FrameMove{id, e.X, e.Y, zoom};
+            m_FrameMove = FrameMove{id, e.X, e.Y, zoom, 0.0f, 0.0f};
             if (m_Undo)
                 m_MoveEdit = m_Undo->BeginInteractiveEdit("Move AI Board group", MakeHistoryTarget());
             e.Capture(e.Target);
@@ -1964,30 +1994,39 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
             if (!canvas || !m_FrameMove || m_FrameMove->Id != id)
                 return;
             auto& move = *m_FrameMove;
-            const float dx = (e.X - move.X) / move.Zoom;
-            const float dy = (e.Y - move.Y) / move.Zoom;
+            const float rawDx = (e.X - move.StartX) / move.Zoom;
+            const float rawDy = (e.Y - move.StartY) / move.Zoom;
+            const float targetDx = canvas->GetSnapToGrid() ? GraphCanvas::SnapGraphCoordinate(rawDx) : rawDx;
+            const float targetDy = canvas->GetSnapToGrid() ? GraphCanvas::SnapGraphCoordinate(rawDy) : rawDy;
+            const float stepX = targetDx - move.AppliedDx;
+            const float stepY = targetDy - move.AppliedDy;
+            if (stepX == 0.0f && stepY == 0.0f)
+            {
+                e.Stop();
+                return;
+            }
             auto origin = m_Graph.Extensions.find("frameOrigin:" + id);
             if (origin != m_Graph.Extensions.end())
             {
                 auto& position = origin->second.AsObject();
-                position["x"] = position.GetFloat("x") + dx;
-                position["y"] = position.GetFloat("y") + dy;
+                position["x"] = position.GetFloat("x") + stepX;
+                position["y"] = position.GetFloat("y") + stepY;
             }
             for (auto& node : m_Graph.Nodes)
             {
                 if (Parameter(node, kFrame) == id)
                 {
-                    node.PositionX += dx;
-                    node.PositionY += dy;
+                    node.PositionX += stepX;
+                    node.PositionY += stepY;
                 }
             }
             if (auto* bounds = m_FrameBounds.Find(id))
             {
-                bounds->Area.X += dx;
-                bounds->Area.Y += dy;
+                bounds->Area.X += stepX;
+                bounds->Area.Y += stepY;
             }
-            move.X = e.X;
-            move.Y = e.Y;
+            move.AppliedDx = targetDx;
+            move.AppliedDy = targetDy;
             canvas->RebuildNodeWidgets();
             RefreshFrames(false);
             if (auto* map = m_Minimap.Get())
@@ -1998,6 +2037,26 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
             if (!m_FrameMove || m_FrameMove->Id != id)
                 return;
             m_FrameMove.reset();
+            if (auto* canvas = m_Canvas.Get(); canvas && canvas->GetSnapToGrid())
+            {
+                auto origin = m_Graph.Extensions.find("frameOrigin:" + id);
+                if (origin != m_Graph.Extensions.end())
+                {
+                    auto& position = origin->second.AsObject();
+                    float ox = position.GetFloat("x");
+                    float oy = position.GetFloat("y");
+                    GraphCanvas::SnapGraphPosition(ox, oy);
+                    position["x"] = ox;
+                    position["y"] = oy;
+                }
+                for (auto& node : m_Graph.Nodes)
+                {
+                    if (Parameter(node, kFrame) == id)
+                        GraphCanvas::SnapGraphPosition(node.PositionX, node.PositionY);
+                }
+                canvas->RebuildNodeWidgets();
+                RefreshFrames(false);
+            }
             m_MoveEdit.Commit();
             OnGraphChanged();
             e.Stop();
@@ -2026,8 +2085,11 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
             const auto& drag = *m_FrameResize;
             auto* bounds = m_FrameBounds.Find(id);
             const auto minimum = bounds ? bounds->MinimumSize : Mathematics::Vector2{};
-            const float newW = std::max(minimum.x, (drag.Width + e.X - 2.0f * kFramePadding) / drag.Zoom);
-            const float newH = std::max(minimum.y, (drag.Height + e.Y - (2.0f * kFramePadding + kFrameHeaderHeight)) / drag.Zoom);
+            const float rawW = (drag.Width + e.X - 2.0f * kFramePadding) / drag.Zoom;
+            const float rawH = (drag.Height + e.Y - (2.0f * kFramePadding + kFrameHeaderHeight)) / drag.Zoom;
+            const bool snap = m_Canvas.Get() && m_Canvas.Get()->GetSnapToGrid();
+            const float newW = std::max(minimum.x, snap ? GraphCanvas::SnapGraphCoordinate(rawW) : rawW);
+            const float newH = std::max(minimum.y, snap ? GraphCanvas::SnapGraphCoordinate(rawH) : rawH);
             m_Graph.Extensions["frameWidth:" + id] = newW;
             m_Graph.Extensions["frameHeight:" + id] = newH;
             if (bounds)
@@ -2614,6 +2676,17 @@ void LucAiCanvasPanel::OpenCreateMenu(Mathematics::Vector2 position, const std::
     if (!canvas || m_Cancel)
         return;
 
+    const PendingContextMedia pendingMedia = std::exchange(m_PendingContextMedia, {});
+    const float mediaDx = position.x - pendingMedia.X;
+    const float mediaDy = position.y - pendingMedia.Y;
+    if (!nodeId.empty() && pendingMedia.NodeId == nodeId && !pendingMedia.File.empty() &&
+        mediaDx * mediaDx + mediaDy * mediaDy < 16.0f)
+    {
+        if (m_Graph.FindNode(nodeId) && (!canvas->GetSelectedNodeIds().contains(nodeId)))
+            SelectTask(nodeId);
+        OpenMediaContextMenu(position, nodeId, pendingMedia.File);
+        return;
+    }
     const auto* node = m_Graph.FindNode(nodeId);
     if (node && !canvas->GetSelectedNodeIds().contains(nodeId))
         SelectTask(nodeId);
@@ -2895,9 +2968,18 @@ void LucAiCanvasPanel::RefreshList()
     const auto count = std::ranges::count_if(m_Graph.Nodes, [](const Graph::Node& node) { return node.TypeId != kNote; });
     constexpr size_t kMaxTaskRows = 200;
     const bool largeBoard = static_cast<size_t>(count) > kMaxTaskRows;
-    SetLabel(FindById<Label>("LucAiListHeading"_sid).Get(),
-             largeBoard ? "All tasks (" + std::to_string(count) + " · showing " + std::to_string(kMaxTaskRows) + ")"
-                        : "All tasks (" + std::to_string(count) + ")");
+    SetLabel(FindById<Label>("LucAiListHeading"_sid).Get(), "All tasks");
+    SetLabel(FindById<Label>("LucAiListCount"_sid).Get(), std::to_string(count));
+    if (auto* subtitle = FindById<Label>("LucAiListSubtitle"_sid).Get())
+    {
+        if (largeBoard)
+        {
+            subtitle->SetText("Showing " + std::to_string(kMaxTaskRows) + " of " + std::to_string(count));
+            subtitle->SetTooltip("Board has " + std::to_string(count) + " tasks; showing first " +
+                                 std::to_string(kMaxTaskRows) + " rows in the sidebar");
+        }
+        Show(subtitle, largeBoard);
+    }
     const auto* selected = SelectedNode();
     size_t renderedRows = 0;
     for (const auto& node : m_Graph.Nodes)
@@ -3073,11 +3155,21 @@ void LucAiCanvasPanel::RefreshResults()
         button->SetId("LucAiResult:" + node.Id);
         button->SetTooltip(NodeName(node));
         button->SetOnClick([this, id = node.Id](UIEvent&) { JumpToNode(id); });
+        struct TileRightPress
+        {
+            bool Down = false;
+            float X = 0.0f;
+            float Y = 0.0f;
+        };
+        auto rightPress = std::make_shared<TileRightPress>();
         button->RegisterEventHandler(
             kEventMouseDown,
-            [this, id = node.Id, image, last = std::chrono::steady_clock::time_point{}](UIEvent& e) mutable {
+            [this, id = node.Id, image, rightPress, last = std::chrono::steady_clock::time_point{}](UIEvent& e) mutable {
                 if (e.Button == Input::kMouseButton_Right)
                 {
+                    rightPress->Down = true;
+                    rightPress->X = e.X;
+                    rightPress->Y = e.Y;
                     e.Stop();
                     return;
                 }
@@ -3097,8 +3189,13 @@ void LucAiCanvasPanel::RefreshResults()
                 else
                     last = now;
             });
-        button->RegisterEventHandler(kEventMouseUp, [this, id = node.Id, image](UIEvent& e) {
-            if (e.Button != Input::kMouseButton_Right)
+        button->RegisterEventHandler(kEventMouseUp, [this, id = node.Id, image, rightPress](UIEvent& e) {
+            if (e.Button != Input::kMouseButton_Right || !rightPress->Down)
+                return;
+            rightPress->Down = false;
+            const float dx = e.X - rightPress->X;
+            const float dy = e.Y - rightPress->Y;
+            if (dx * dx + dy * dy >= 16.0f)
                 return;
             OpenMediaContextMenu({e.WindowX, e.WindowY}, id, image);
             e.Stop();

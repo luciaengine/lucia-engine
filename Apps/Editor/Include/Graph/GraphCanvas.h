@@ -287,9 +287,13 @@ public:
     void SetWireStyle(WireStyle style);
     WireStyle GetWireStyle() const { return m_WireStyle; }
 
-    /** When true, draw grid and snap node positions / straight-line segments to grid. */
+    /** When true, draw grid. */
     void SetShowGrid(bool v) { m_ShowGrid = v; MarkDirty(VisualDirty); }
     bool GetShowGrid() const { return m_ShowGrid; }
+
+    /** When true, snap dragged node and frame positions to the graph grid. */
+    void SetSnapToGrid(bool v) { m_SnapToGrid = v; }
+    bool GetSnapToGrid() const { return m_SnapToGrid; }
 
     /** When true, plain wheel scrolls vertically/horizontally and Ctrl/Cmd + wheel zooms. */
     void SetWheelScrollsVertically(bool enabled) { m_WheelScrollsVertically = enabled; }
@@ -529,7 +533,8 @@ private:
     mutable std::vector<GraphRouting::Route> m_RouteCache;
     mutable std::vector<GraphRouting::Route> m_LastSettledGraphRoutes;
     WireStyle m_WireStyle = WireStyle::Curved;
-    bool m_ShowGrid = true;          /* when true, draw grid and snap nodes/lines to grid */
+    bool m_ShowGrid = true;          /* when true, draw grid */
+    bool m_SnapToGrid = true;        /* when true, snap dragged nodes/groups to grid */
     bool m_WheelScrollsVertically = false;
     bool m_ReadOnly = false;
     float m_FrameSafeLeft = 0.f;

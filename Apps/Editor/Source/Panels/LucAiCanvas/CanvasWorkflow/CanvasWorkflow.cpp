@@ -421,25 +421,129 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
         for (auto& group : groups)
         {
             const float groupTop = top;
-            float maxRows = 0.0f;
             float maxBottom = top;
+            bool anyPlaced = false;
             for (size_t col = 0; col < group.Rows.size(); ++col)
             {
                 auto& nodes = group.Rows[col];
                 std::stable_sort(nodes.begin(), nodes.end(), [&data](const auto* a, const auto* b) {
                     return data.GetFloat("customY:" + a->Id) < data.GetFloat("customY:" + b->Id);
                 });
-                float y = groupTop;
-                for (auto* node : nodes)
-                {
-                    node->PositionX = colX[col];
-                    node->PositionY = y;
-                    y += measure(*node).y + rowGap;
-                    maxBottom = std::max(maxBottom, y - rowGap);
-                }
-                maxRows = std::max(maxRows, static_cast<float>(nodes.size()));
             }
-            if (maxRows > 0.0f)
+            // Pair each prompt horizontally with its downstream image/video outputs on the same row.
+            std::vector<std::vector<Graph::Node*>> colNodes = {
+                group.Rows[0], group.Rows[1], group.Rows[2]
+            };
+            std::vector<size_t> cursors{0, 0, 0};
+            auto isLinked = [&graph](const std::string& fromId, const std::string& toId) {
+                for (const auto& link : graph.Links)
+                {
+                    if (link.SourceNodeId == fromId && link.TargetNodeId == toId)
+                        return true;
+                }
+                return false;
+            };
+            std::vector<uint8_t> used1(colNodes[1].size(), 0);
+            std::vector<uint8_t> used2(colNodes[2].size(), 0);
+            float rowY = groupTop;
+            auto placeRow = [&](Graph::Node* n0, Graph::Node* n1, Graph::Node* n2) {
+                float rowH = 0.0f;
+                if (n0)
+                {
+                    n0->PositionX = colX[0];
+                    n0->PositionY = rowY;
+                    rowH = std::max(rowH, measure(*n0).y);
+                    anyPlaced = true;
+                }
+                if (n1)
+                {
+                    n1->PositionX = colX[1];
+                    n1->PositionY = rowY;
+                    rowH = std::max(rowH, measure(*n1).y);
+                    anyPlaced = true;
+                }
+                if (n2)
+                {
+                    n2->PositionX = colX[2];
+                    n2->PositionY = rowY;
+                    rowH = std::max(rowH, measure(*n2).y);
+                    anyPlaced = true;
+                }
+                if (rowH > 0.0f)
+                {
+                    maxBottom = std::max(maxBottom, rowY + rowH);
+                    rowY += rowH + rowGap;
+                }
+            };
+            for (Graph::Node* p : colNodes[0])
+            {
+                Graph::Node* match1 = nullptr;
+                for (size_t j = 0; j < colNodes[1].size(); ++j)
+                {
+                    if (!used1[j] && isLinked(p->Id, colNodes[1][j]->Id))
+                    {
+                        used1[j] = 1;
+                        match1 = colNodes[1][j];
+                        break;
+                    }
+                }
+                Graph::Node* match2 = nullptr;
+                for (size_t k = 0; k < colNodes[2].size(); ++k)
+                {
+                    if (!used2[k] && (isLinked(p->Id, colNodes[2][k]->Id) ||
+                                      (match1 && isLinked(match1->Id, colNodes[2][k]->Id))))
+                    {
+                        used2[k] = 1;
+                        match2 = colNodes[2][k];
+                        break;
+                    }
+                }
+                if (!match1)
+                {
+                    while (cursors[1] < colNodes[1].size() && used1[cursors[1]])
+                        ++cursors[1];
+                    if (cursors[1] < colNodes[1].size())
+                    {
+                        used1[cursors[1]] = 1;
+                        match1 = colNodes[1][cursors[1]++];
+                    }
+                }
+                if (!match2)
+                {
+                    while (cursors[2] < colNodes[2].size() && used2[cursors[2]])
+                        ++cursors[2];
+                    if (cursors[2] < colNodes[2].size())
+                    {
+                        used2[cursors[2]] = 1;
+                        match2 = colNodes[2][cursors[2]++];
+                    }
+                }
+                placeRow(p, match1, match2);
+            }
+            for (size_t j = 0; j < colNodes[1].size(); ++j)
+            {
+                if (used1[j])
+                    continue;
+                Graph::Node* n1 = colNodes[1][j];
+                used1[j] = 1;
+                Graph::Node* match2 = nullptr;
+                for (size_t k = 0; k < colNodes[2].size(); ++k)
+                {
+                    if (!used2[k] && isLinked(n1->Id, colNodes[2][k]->Id))
+                    {
+                        used2[k] = 1;
+                        match2 = colNodes[2][k];
+                        break;
+                    }
+                }
+                placeRow(nullptr, n1, match2);
+            }
+            for (size_t k = 0; k < colNodes[2].size(); ++k)
+            {
+                if (!used2[k])
+                    placeRow(nullptr, nullptr, colNodes[2][k]);
+            }
+            if (anyPlaced)
                 top = maxBottom + groupGap;
         }
         return;

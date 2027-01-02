@@ -769,4 +769,39 @@ TEST_F(GraphCanvasTests, WheelScrollsVerticallyAndCtrlWheelZoomsWhenEnabled)
     EXPECT_GT(zoom, 1.0f);
 }
 
+TEST_F(GraphCanvasTests, NodeDragSnapsLiveWhenEnabledAndMovesFreelyWhenDisabled)
+{
+    Graph::Model graph;
+    graph.Nodes.push_back(MakeNode("n1", 0.0f, 0.0f, {MakePort("out", Graph::PortDirection::Out)}));
+    Canvas->SetModel(&graph);
+    Canvas->SetPanZoom(0.0f, 0.0f, 1.0f);
+    EXPECT_TRUE(Canvas->GetSnapToGrid());
+
+    const float startX = Canvas->GetLayoutX() + 60.0f;
+    const float startY = Canvas->GetLayoutY() + 10.0f;
+    SendPointer(*Canvas, kEventMouseDown, {startX, startY});
+    SendPointer(*Canvas, kEventMouseMove, {startX + 10.0f, startY + 5.0f});
+    SendPointer(*Canvas, kEventMouseMove, {startX + 37.0f, startY + 18.0f});
+
+    const auto* node = graph.FindNode("n1");
+    ASSERT_NE(node, nullptr);
+    EXPECT_FLOAT_EQ(node->PositionX, 20.0f);
+    EXPECT_FLOAT_EQ(node->PositionY, 20.0f);
+
+    SendPointer(*Canvas, kEventMouseUp, {startX + 37.0f, startY + 18.0f});
+
+    Canvas->SetSnapToGrid(false);
+    EXPECT_FALSE(Canvas->GetSnapToGrid());
+    const float s2x = Canvas->GetLayoutX() + 80.0f;
+    const float s2y = Canvas->GetLayoutY() + 30.0f;
+    SendPointer(*Canvas, kEventMouseDown, {s2x, s2y});
+    SendPointer(*Canvas, kEventMouseMove, {s2x + 10.0f, s2y + 5.0f});
+    SendPointer(*Canvas, kEventMouseMove, {s2x + 23.0f, s2y + 12.0f});
+    EXPECT_FLOAT_EQ(node->PositionX, 33.0f);
+    EXPECT_FLOAT_EQ(node->PositionY, 27.0f);
+    SendPointer(*Canvas, kEventMouseUp, {s2x + 23.0f, s2y + 12.0f});
+    EXPECT_FLOAT_EQ(node->PositionX, 33.0f);
+    EXPECT_FLOAT_EQ(node->PositionY, 27.0f);
+}
+
 } // namespace

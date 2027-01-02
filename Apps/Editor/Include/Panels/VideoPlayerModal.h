@@ -51,6 +51,8 @@ public:
     bool HasPlayback() const { return m_Open; }
     void Preview(const std::string& path, UIElement* image, Button* play, bool fullscreen, bool restart,
                  Label* inlineSubtitle = nullptr, const std::string& subtitleLang = {});
+    void ScrubPreview(const std::string& path, UIElement* image, Button* play, float ratio,
+                      Label* inlineSubtitle = nullptr, const std::string& subtitleLang = {});
     void SetSubtitleLanguage(const std::string& language);
     const std::string& GetSubtitleLanguage() const { return m_SubtitleLanguage; }
     bool IsPlayingPath(const std::string& path) const { return m_Open && m_VideoPath == path && m_Player.IsPlaying(); }

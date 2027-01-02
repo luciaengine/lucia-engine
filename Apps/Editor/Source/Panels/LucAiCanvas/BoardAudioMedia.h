@@ -40,6 +40,10 @@ public:
     /// safely or poll `Query()`).
     AudioWaveformData QueryOrRequest(const std::filesystem::path& path, int buckets = 96);
 
+    /// Releases the background job channel while the engine job system is still alive.
+    /// Safe to call more than once.
+    void Shutdown();
+
     /// Synchronously extracts peaks from `path` (used by background jobs and unit tests).
     static bool ExtractPeaksSync(const std::filesystem::path& path, int buckets,
                                  std::vector<float>& outPeaks, float& outDurationSeconds);

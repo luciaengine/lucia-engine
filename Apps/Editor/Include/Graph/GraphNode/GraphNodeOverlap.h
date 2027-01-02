@@ -211,9 +211,10 @@ struct SpatialRectIndex
     }
 
     void FindNearest(size_t index, Mathematics::Vector2 desired,
-                     Mathematics::Vector2& out, bool requireMargin = false)
+                     Mathematics::Vector2& out, bool requireMargin = false,
+                     bool snapToGrid = true)
     {
-        const Mathematics::Vector2 base = SnapPosition(desired);
+        const Mathematics::Vector2 base = snapToGrid ? SnapPosition(desired) : desired;
         out = base;
         const float w = Rects[index].Width;
         const float h = Rects[index].Height;
@@ -312,7 +313,7 @@ struct SpatialRectIndex
 
 template <typename WidthFn, typename HeightFn>
 void ResolveNodeOverlaps(Graph::Model& model, const std::vector<std::string>& nodeIds,
-                         WidthFn getWidth, HeightFn getHeight)
+                         WidthFn getWidth, HeightFn getHeight, bool snapToGrid = true)
 {
     if (nodeIds.empty() || model.Nodes.empty())
         return;
@@ -328,7 +329,7 @@ void ResolveNodeOverlaps(Graph::Model& model, const std::vector<std::string>& no
             if (model.Nodes[i].Id != id)
                 continue;
             Mathematics::Vector2 resolved(model.Nodes[i].PositionX, model.Nodes[i].PositionY);
-            index.FindNearest(i, resolved, resolved);
+            index.FindNearest(i, resolved, resolved, false, snapToGrid);
             model.Nodes[i].PositionX = resolved.x;
             model.Nodes[i].PositionY = resolved.y;
             index.MarkMoved(i, resolved.x, resolved.y);
