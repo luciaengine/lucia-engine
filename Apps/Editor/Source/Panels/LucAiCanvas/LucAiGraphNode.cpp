@@ -85,6 +85,11 @@ void LucAiGraphNode::Reset()
     m_AudioPlayIcon = {};
     m_AudioTimeLabel = {};
     m_RunState = {};
+    m_HasSlotLayout = false;
+    m_SlotTopPct = 0.0f;
+    m_SlotLeftPct = 0.0f;
+    m_SlotWidthPct = 0.0f;
+    m_SlotHeightPct = 0.0f;
 }
 
 bool LucAiGraphNode::DrawsInlinePortEditors(const Graph::Node&) const
@@ -97,7 +102,8 @@ float LucAiGraphNode::ReservedBlockHeight(const Graph::Node& node, bool) const
     const float inset = GraphNodeMetrics::kNodeBlockInsetGraph;
     if (node.TypeId == kPrompt || node.TypeId == kNote)
         return TextAreaHeight(node) + kResizeFooterHeight + 2.0f * inset;
-    if (node.TypeId == kAsset && IsAudioFile(PathFromUtf8(Parameter(node, kFile))))
+    if ((node.TypeId == kAsset || node.TypeId == kReference) &&
+        IsAudioFile(PathFromUtf8(node.TypeId == kAsset ? Parameter(node, kFile) : OutputParameter(node))))
         return 92.0f + 2.0f * inset;
     const auto output = OutputParameter(node);
     const bool isEmptyReference = node.TypeId == kReference && output.empty();
@@ -159,13 +165,30 @@ void LucAiGraphNode::BindDetailSlot(const Graph::Node& node, GraphPortDropSlot& 
     const float top = (note ? GraphNodeMetrics::kNodeTitleRowHeightGraph : DetailBlockTopGraph(node)) + inset;
     const float footer = textNode ? kResizeFooterHeight : 0.0f;
     const float contentHeight = (note ? height - top - inset : block - 2.0f * inset) - footer;
-    slot.Style()
-        .Set(Style::PositionTop, StyleLength::Percent(top / height * 100.0f))
-        .Set(Style::PositionLeft, StyleLength::Percent(inset / width * 100.0f))
-        .Set(Style::Width, StyleLength::Percent((width - 2.0f * inset) / width * 100.0f))
-        .Set(Style::Height, StyleLength::Percent(contentHeight / height * 100.0f));
-    UI::Layout::SetElementHidden(slot, false);
-    slot.MarkDirty(StyleDirty | LayoutDirty | VisualDirty);
+    const float topPct = top / height * 100.0f;
+    const float leftPct = inset / width * 100.0f;
+    const float widthPct = (width - 2.0f * inset) / width * 100.0f;
+    const float heightPct = contentHeight / height * 100.0f;
+    const bool rectChanged = !m_HasSlotLayout ||
+        std::abs(topPct - m_SlotTopPct) > 0.001f ||
+        std::abs(leftPct - m_SlotLeftPct) > 0.001f ||
+        std::abs(widthPct - m_SlotWidthPct) > 0.001f ||
+        std::abs(heightPct - m_SlotHeightPct) > 0.001f;
+    if (rectChanged || slot.HasClass("hidden"))
+    {
+        slot.Style()
+            .Set(Style::PositionTop, StyleLength::Percent(topPct))
+            .Set(Style::PositionLeft, StyleLength::Percent(leftPct))
+            .Set(Style::Width, StyleLength::Percent(widthPct))
+            .Set(Style::Height, StyleLength::Percent(heightPct));
+        UI::Layout::SetElementHidden(slot, false);
+        slot.MarkDirty(StyleDirty | LayoutDirty | VisualDirty);
+        m_HasSlotLayout = true;
+        m_SlotTopPct = topPct;
+        m_SlotLeftPct = leftPct;
+        m_SlotWidthPct = widthPct;
+        m_SlotHeightPct = heightPct;
+    }
 }
 
 void LucAiGraphNode::BindResizeGrip(const Graph::Node& node, bool visible)
@@ -461,7 +484,8 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
             event.Stop();
         });
     };
-    if (isAsset && primaryMediaIndex < m_MediaFiles.size() && IsAudioFile(m_MediaFiles[primaryMediaIndex].Path))
+    if ((isAsset || node.TypeId == kReference) && primaryMediaIndex < m_MediaFiles.size() &&
+        IsAudioFile(m_MediaFiles[primaryMediaIndex].Path))
     {
         const auto resolved = m_MediaFiles[primaryMediaIndex].Path;
         auto card = m_Layout.Create("NodeAudio");
@@ -522,6 +546,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
                     player.ScrubAudio(resolved, target);
                 }
             });
+            wave->Style().Set(Style::FlexGrow, 1.0f);
             wave->Style().Set(Style::Width, StyleLength::Percent(100.0f));
             wave->Style().Set(Style::Height, StyleLength::Percent(100.0f));
             m_AudioWaveform = MakeWeakRef(wave.get());

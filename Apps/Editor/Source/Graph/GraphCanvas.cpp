@@ -956,7 +956,7 @@ void GraphCanvas::MaybeRebuildCulledNodes()
         visMinX < m_CulledMinX + pad || visMaxX > m_CulledMaxX - pad ||
         visMinY < m_CulledMinY + pad || visMaxY > m_CulledMaxY - pad)
     {
-        RebuildNodeWidgets();
+        RebuildNodeWidgets(/*rebindExisting=*/false);
     }
 }
 
@@ -1300,7 +1300,7 @@ bool GraphCanvas::BindLiveNode(const Graph::Node& node)
     return slot->SetGraphRect(rect);
 }
 
-void GraphCanvas::RebuildNodeWidgets()
+void GraphCanvas::RebuildNodeWidgets(bool rebindExisting)
 {
     if (!m_NodePool || m_SyncingModelNodes)
         return;
@@ -1313,12 +1313,13 @@ void GraphCanvas::RebuildNodeWidgets()
 
     FastHashSet<std::string, StringHash, std::equal_to<>> liveIds;
     bool anyChanged = false;
+    bool anyMountedOrRecycled = false;
     constexpr size_t kVirtualizeNodeThreshold = 64;
     const bool virtualize = m_Model && m_Model->Nodes.size() > kVirtualizeNodeThreshold;
     float minX = 0.f, minY = 0.f, maxX = 0.f, maxY = 0.f;
     if (virtualize)
     {
-        ComputeVisibleGraphRect(minX, minY, maxX, maxY, 0.5f);
+        ComputeVisibleGraphRect(minX, minY, maxX, maxY, 0.75f);
         m_HasCulledViewport = true;
         m_CulledMinX = minX;
         m_CulledMinY = minY;
@@ -1346,6 +1347,11 @@ void GraphCanvas::RebuildNodeWidgets()
                     continue;
             }
             liveIds.insert(node.Id);
+            GraphPortedNode* existing = m_NodePool->FindByModelId(node.Id);
+            if (!rebindExisting && existing)
+                continue;
+            if (!existing)
+                anyMountedOrRecycled = true;
             if (BindLiveNode(node))
                 anyChanged = true;
         }
@@ -1362,15 +1368,19 @@ void GraphCanvas::RebuildNodeWidgets()
         if (id.rfind("spike-", 0) == 0)
             continue;
         m_NodePool->Recycle(slot);
+        anyMountedOrRecycled = true;
     }
 
-    if (anyChanged)
+    if (anyChanged || anyMountedOrRecycled)
         MarkDirty(VisualDirty);
-    ApplyNodeDropShadows();
-    RaiseSelectedNodes();
-    UpdateCompatiblePortHighlights();
-    if (m_OnGeometryChanged)
-        m_OnGeometryChanged();
+    if (rebindExisting || anyMountedOrRecycled)
+    {
+        ApplyNodeDropShadows();
+        RaiseSelectedNodes();
+        UpdateCompatiblePortHighlights();
+        if (m_OnGeometryChanged)
+            m_OnGeometryChanged();
+    }
 }
 
 void GraphCanvas::ApplyNodeVisualStates()

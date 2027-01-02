@@ -3033,6 +3033,103 @@ TEST(LucAiCanvasTests, VideoReviewDataRoundTripsRatingStrokesAndMarkers)
     EXPECT_EQ(loaded.Markers[0].Comment, "Check lighting");
 }
 
+TEST(LucAiCanvasTests, AudioNodeWaveformBarHasNonZeroHeight)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("lucai-audio-waveform-height"));
+    const auto audioDir = project.Path() / "Assets";
+    std::filesystem::create_directories(audioDir);
+    const auto wav = audioDir / "sample.wav";
+    std::ofstream out(wav, std::ios::binary);
+    out.write("RIFF", 4);
+    out.close();
+
+    UIRegistration::RegisterBuiltInControls();
+    EngineCore& engine = EngineCore::GetInstance();
+    if (!engine.IsInitialized())
+    {
+        ApplicationConfig config{};
+        config.AssetDirectory = audioDir.string();
+        config.WorkspaceDirectory = project.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no headless graphics device";
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    assets.RegisterSource(editorSource);
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{device, &assets};
+    auto root = std::make_unique<UIElement>();
+    root->AddClass("lucai-workspace");
+    root->RequestSubtreeStyleAssetPath("UI/panels/LucAiCanvas/LucAiCanvas.css", "editor");
+    auto* rootPtr = root.get();
+    auto widget = std::make_unique<LucAiGraphNode>(
+        BoardLayout(&manager), project.Path(),
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
+        [](const std::string&) {},
+        [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; });
+    auto* nodeWidget = widget.get();
+    rootPtr->AddChild(std::move(widget));
+    manager.SetRoot(std::move(root));
+    manager.SetLayoutSizeOverride(1280, 720);
+    UILayoutAccess::SetLastLayoutRect(*rootPtr, 0.0f, 0.0f, 1280.0f, 720.0f);
+
+    auto audioNode = Node("audio-1", kAsset, {{"audio", Graph::PortDirection::Out, "audio", {}, {}}});
+    audioNode.Parameters[kFile] = "Assets/sample.wav";
+    nodeWidget->BindModel(audioNode, kGraphKind, {});
+    const float nodeW = GraphNodeMetrics::GetNodeWidth(audioNode);
+    const float nodeH = nodeWidget->ReservedBlockHeight(audioNode, false) + GraphNodeMetrics::kNodeTitleRowHeightGraph;
+    ASSERT_TRUE(nodeWidget->SetGraphRect({0.0f, 0.0f, nodeW, nodeH}));
+    for (int i = 0; i < 8; ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    }
+
+    std::function<AudioWaveformBar*(UIElement*)> findWave = [&](UIElement* el) -> AudioWaveformBar* {
+        if (!el)
+            return nullptr;
+        if (auto* bar = dynamic_cast<AudioWaveformBar*>(el))
+            return bar;
+        for (const auto& child : el->GetChildren())
+        {
+            if (auto* found = findWave(child.get()))
+                return found;
+        }
+        return nullptr;
+    };
+    auto* waveBar = findWave(nodeWidget);
+    ASSERT_NE(waveBar, nullptr);
+    auto* host = waveBar->GetParent();
+    auto* card = host ? host->GetParent() : nullptr;
+    auto* slot = card ? card->GetParent() : nullptr;
+    EXPECT_GT(waveBar->GetLayoutWidth(), 20.0f)
+        << "host=" << (host ? host->GetLayoutWidth() : -1.0f)
+        << " card=" << (card ? card->GetLayoutWidth() : -1.0f)
+        << " slot=" << (slot ? slot->GetLayoutWidth() : -1.0f)
+        << " node=" << nodeWidget->GetLayoutWidth();
+    EXPECT_GT(waveBar->GetLayoutHeight(), 10.0f)
+        << "host=" << (host ? host->GetLayoutHeight() : -1.0f)
+        << " card=" << (card ? card->GetLayoutHeight() : -1.0f)
+        << " slot=" << (slot ? slot->GetLayoutHeight() : -1.0f)
+        << " node=" << nodeWidget->GetLayoutHeight();
+
+    const auto cssPath = ApplicationPaths::GetInstallAssetsRoot() / "UI/panels/LucAiCanvas/LucAiCanvas.css";
+    std::string css;
+    ASSERT_TRUE(ReadFileTextShared(cssPath, css));
+    EXPECT_NE(css.find("height: calc(44px * var(--length-scale, 1));"), std::string::npos);
+}
+
 } // namespace GameEngine::Editor::LucAi
 
 namespace GameEngine::Editor

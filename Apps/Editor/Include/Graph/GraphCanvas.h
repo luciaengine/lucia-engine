@@ -281,7 +281,7 @@ public:
     /** Give every node in the model a widget, and drop the widgets of nodes it
         no longer has. A bare VisualDirty only repaints what already has a pooled
         slot, so a node the panel just added stays invisible until this runs. */
-    void RebuildNodeWidgets();
+    void RebuildNodeWidgets(bool rebindExisting = true);
     /** Hold the pending wire on screen while the wire-drop menu is up: the
         gesture has ended, but the connection it is about to make has not. */
     void SetWireDropMenuOpen(bool open);

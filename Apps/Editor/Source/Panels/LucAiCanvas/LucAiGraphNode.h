@@ -118,6 +118,11 @@ private:
     };
     std::vector<MediaFileState> m_MediaFiles;
     std::string m_ResolutionLabel;
+    bool m_HasSlotLayout = false;
+    float m_SlotTopPct = 0.0f;
+    float m_SlotLeftPct = 0.0f;
+    float m_SlotWidthPct = 0.0f;
+    float m_SlotHeightPct = 0.0f;
 
     MediaFileState InspectMediaFile(const std::string& parameter) const;
     void BindUpscale(const Graph::Node& node, GraphPortDropSlot& slot, bool enabled);

@@ -324,7 +324,7 @@ struct VideoPlayer::Impl
 
     float CurrentTimeLocked() const
     {
-        if (Ended)
+        if (Ended || SeekInFlight || HasQueuedSeek)
             return Position;
         if (!player)
             return 0.0f;

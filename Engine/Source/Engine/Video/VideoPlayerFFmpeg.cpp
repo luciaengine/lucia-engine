@@ -78,6 +78,8 @@ struct FfmpegVideoPlayer::Impl
     double SyntheticPts = 0.0;
     bool   PendingValid = false;
     double PendingPts   = 0.0;
+    bool   HasDecodedCursor = false;
+    double LastDecodedPts   = -1.0;
 
     // ── Immutable between Load and Unload ─────────────────────────────────
     int    VideoStreamIndex = kNoStream;
@@ -186,6 +188,8 @@ struct FfmpegVideoPlayer::Impl
         SyntheticPts = 0.0;
         PendingValid = false;
         PendingPts = 0.0;
+        HasDecodedCursor = false;
+        LastDecodedPts = -1.0;
 
         HasReadyFrame = false;
         Playing = false;
@@ -296,6 +300,8 @@ struct FfmpegVideoPlayer::Impl
         av_seek_frame(FormatCtx, VideoStreamIndex, target, AVSEEK_FLAG_BACKWARD);
         avcodec_flush_buffers(CodecCtx);
         SyntheticPts = timeSeconds;
+        HasDecodedCursor = false;
+        LastDecodedPts = -1.0;
     }
 
     void ScaleIntoDecodeBuffer()
@@ -326,12 +332,20 @@ struct FfmpegVideoPlayer::Impl
                 const bool publishWhilePaused = !Playing || Speed <= 0.0f;
                 SeekRequested = false;
                 PendingValid = false;
-                lock.unlock();
-                SeekToSeconds(target);
                 if (publishWhilePaused)
                 {
-                    // Pre-roll from the preceding keyframe to the target frame and
-                    // publish immediately so paused scrubbing renders in real time.
+                    // Reuse the current decode cursor on short forward scrubs so
+                    // dragging publishes frames live instead of re-seeking every GOP.
+                    const bool canStepForward = HasDecodedCursor && target >= LastDecodedPts &&
+                                                (target - LastDecodedPts) <= 2.0;
+                    if (canStepForward && target <= LastDecodedPts + FrameDuration * 0.5)
+                    {
+                        PositionPts = target;
+                        continue;
+                    }
+                    lock.unlock();
+                    if (!canStepForward)
+                        SeekToSeconds(target);
                     double pts = 0.0;
                     bool gotFrame = false;
                     double bestPts = target;
@@ -345,30 +359,29 @@ struct FfmpegVideoPlayer::Impl
                         if (pts + FrameDuration * 0.5 >= target)
                             break;
                         std::lock_guard<std::mutex> peek(Mutex);
-                        if (!Running || SeekRequested)
+                        if (!Running)
                             break;
                     }
                     if (gotFrame)
                     {
-                        bool superseded = false;
+                        HasDecodedCursor = true;
+                        LastDecodedPts = bestPts;
+                        ScaleIntoDecodeBuffer();
+                        lock.lock();
+                        if (Running)
                         {
-                            std::lock_guard<std::mutex> peek(Mutex);
-                            superseded = !Running || SeekRequested;
+                            PendingPts = bestPts;
+                            PublishLocked();
+                            PositionPts = SeekRequested ? SeekTarget : bestPts;
+                            Cv.notify_all();
                         }
-                        if (!superseded)
-                        {
-                            ScaleIntoDecodeBuffer();
-                            lock.lock();
-                            if (Running && !SeekRequested)
-                            {
-                                PendingPts = bestPts;
-                                PublishLocked();
-                                Cv.notify_all();
-                            }
-                            continue;
-                        }
+                        continue;
                     }
+                    lock.lock();
+                    continue;
                 }
+                lock.unlock();
+                SeekToSeconds(target);
                 lock.lock();
                 continue;
             }
@@ -453,6 +466,8 @@ struct FfmpegVideoPlayer::Impl
             }
 
             PublishLocked();
+            HasDecodedCursor = true;
+            LastDecodedPts = PositionPts;
             Cv.notify_all();
         }
     }

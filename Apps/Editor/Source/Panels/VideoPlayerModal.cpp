@@ -1771,12 +1771,21 @@ void VideoPlayerModal::Update()
     stageFrame(m_Player, m_FrameTextures, m_FrameTextureCursor, m_TextureW, m_TextureH,
                m_TextureFormat, false, m_PendingUploadSlot, m_PendingUploadWidth,
                m_PendingUploadHeight, m_PendingUploadRowPitch);
+    if (m_PendingUploadSlot != kNoPendingUpload)
+    {
+        if (auto* img = m_PreviewImage.Get())
+            img->MarkDirty(UIElement::VisualDirty);
+        if (m_VideoArea && !m_Inline)
+            m_VideoArea->MarkDirty(UIElement::VisualDirty);
+    }
     if (m_SplitMode && m_SplitPlayer.IsLoaded())
     {
         stageFrame(m_SplitPlayer, m_SplitFrameTextures, m_SplitFrameTextureCursor,
                    m_SplitTextureW, m_SplitTextureH, m_SplitTextureFormat, true,
                    m_PendingSplitUploadSlot, m_PendingSplitUploadWidth,
                    m_PendingSplitUploadHeight, m_PendingSplitUploadRowPitch);
+        if (m_PendingSplitUploadSlot != kNoPendingUpload && m_VideoAreaB)
+            m_VideoAreaB->MarkDirty(UIElement::VisualDirty);
     }
 
     const int curFrame = CurrentFrameIndex();
