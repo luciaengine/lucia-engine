@@ -280,6 +280,7 @@ struct Registrar
         panel.AssetSourceAlias = "humanoid";
         panel.LayoutAssetPath = HumanoidPanel::kLayout;
         panel.StyleAssetPath = HumanoidPanel::kStyle;
+        panel.DefaultDockAnchorPanelId = "Inspector";
         panel.ShowOnTopToolbarByDefault = true;
         panel.Factory = [] {
             auto created = std::make_unique<HumanoidPanel>();
