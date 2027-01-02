@@ -23,6 +23,7 @@
 #include "UI/UIEvents.h"
 
 #include "Logger/Logger.h"
+#include "Platform/Shell.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
@@ -92,6 +93,68 @@ std::unique_ptr<UIElement> MakePackageIcon(const PackageManagerEntry& entry, boo
             UI::Layout::SetBackgroundPath(*icon, entry.IconPath);
     }
     return icon;
+}
+
+std::string TrimAscii(const std::string& value)
+{
+    size_t start = 0;
+    while (start < value.size() && std::isspace(static_cast<unsigned char>(value[start])))
+        ++start;
+    size_t end = value.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(value[end - 1])))
+        --end;
+    return value.substr(start, end - start);
+}
+
+bool IsGitHubUrl(const std::string& url)
+{
+    return url.rfind("https://github.com/", 0) == 0 || url.rfind("http://github.com/", 0) == 0;
+}
+
+std::string FormatUpstreamCommitUrl(const PackageUpstreamEntryStatus& up, const std::string& commit)
+{
+    const std::string base = PackageManagerPanel::FormatUpstreamRepoUrl(up.Url);
+    if (base.empty() || commit.empty() || !IsGitHubUrl(base))
+        return base;
+    return base + "/commit/" + commit.substr(0, kGitCommitShortLen);
+}
+
+const PackageUpstreamEntryStatus* FindPrimaryUpstreamUpdate(const PackageManagerEntry& entry)
+{
+    for (const PackageUpstreamEntryStatus& up : entry.Upstreams)
+    {
+        if (up.State == PackageUpstreamState::UpdateAvailable &&
+            !PackageManagerPanel::FormatUpstreamUpdateUrl(up).empty())
+        {
+            return &up;
+        }
+    }
+    for (const PackageUpstreamEntryStatus& up : entry.Upstreams)
+    {
+        if (!PackageManagerPanel::FormatUpstreamRepoUrl(up.Url).empty())
+            return &up;
+    }
+    return nullptr;
+}
+
+void MakeElementOpenUrl(UIElement& element,
+                        const std::string& url,
+                        const std::string& tooltip,
+                        const std::function<void(const std::string&)>& opener,
+                        bool addLinkClass)
+{
+    if (url.empty())
+        return;
+    if (addLinkClass)
+        element.AddClass("pkg-upstream-link");
+    element.SetTooltip(tooltip.empty() ? url : tooltip);
+    element.RegisterEventHandler(kEventMouseDown, [url, opener](UIEvent& e) {
+        if (e.Button != 0)
+            return;
+        if (opener)
+            opener(url);
+        e.Stop();
+    });
 }
 
 // "file" is the internal source kind for a local folder dependency; users read
@@ -292,6 +355,61 @@ void PackageManagerPanel::SetDataSource(SnapshotProvider provider, PackageManage
     m_Provider = std::move(provider);
     m_Actions = std::move(actions);
     RefreshList();
+}
+
+std::string PackageManagerPanel::FormatUpstreamRepoUrl(const std::string& rawUrl)
+{
+    std::string url = TrimAscii(rawUrl);
+    if (url.empty())
+        return {};
+    constexpr std::string_view kGitSshPrefix = "git@github.com:";
+    if (url.rfind(kGitSshPrefix, 0) == 0)
+        url = "https://github.com/" + url.substr(kGitSshPrefix.size());
+    if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0)
+        return {};
+    while (!url.empty() && url.back() == '/')
+        url.pop_back();
+    if (url.size() > 4 && url.compare(url.size() - 4, 4, ".git") == 0)
+        url.resize(url.size() - 4);
+    return url;
+}
+
+std::string PackageManagerPanel::FormatUpstreamUpdateUrl(const PackageUpstreamEntryStatus& upstream)
+{
+    const std::string base = FormatUpstreamRepoUrl(upstream.Url);
+    if (base.empty())
+        return {};
+    if (upstream.State == PackageUpstreamState::UpdateAvailable && IsGitHubUrl(base))
+    {
+        if (upstream.Track == "tags")
+        {
+            if (!upstream.PinnedCommit.empty() && !upstream.RemoteCommit.empty())
+            {
+                return base + "/compare/" + upstream.PinnedCommit.substr(0, kGitCommitShortLen) + "..." +
+                       upstream.RemoteCommit.substr(0, kGitCommitShortLen);
+            }
+            if (!upstream.LatestRef.empty())
+                return base + "/releases/tag/" + upstream.LatestRef;
+            return base + "/releases";
+        }
+        if (!upstream.PinnedCommit.empty() && !upstream.RemoteCommit.empty())
+        {
+            return base + "/compare/" + upstream.PinnedCommit.substr(0, kGitCommitShortLen) + "..." +
+                   upstream.RemoteCommit.substr(0, kGitCommitShortLen);
+        }
+        if (!upstream.RemoteCommit.empty())
+            return base + "/commit/" + upstream.RemoteCommit.substr(0, kGitCommitShortLen);
+    }
+    return base;
+}
+
+void PackageManagerPanel::OpenUpstreamUrl(const std::string& url)
+{
+    if (url.empty())
+        return;
+    const bool opened = m_Actions.OpenUrl ? m_Actions.OpenUrl(url) : Platform::OpenUrl(url);
+    if (!opened)
+        SetActionStatus("Could not open browser for " + url, true);
 }
 
 void PackageManagerPanel::SetActionStatus(const std::string& text, bool isError)
@@ -535,9 +653,28 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
             auto badge = MakeLabel("pkg-badge", "UPDATE");
             badge->SetId("pkg-badge-update-" + entry.Name);
             badge->AddClass("update");
-            badge->SetTooltip(entry.UpstreamSummary.empty()
-                                  ? "An upstream update is available for this package"
-                                  : entry.UpstreamSummary);
+            std::string updateUrl;
+            if (const PackageUpstreamEntryStatus* up = FindPrimaryUpstreamUpdate(entry))
+                updateUrl = FormatUpstreamUpdateUrl(*up);
+            if (!updateUrl.empty())
+            {
+                badge->AddClass("clickable");
+                MakeElementOpenUrl(
+                    *badge,
+                    updateUrl,
+                    (entry.UpstreamSummary.empty()
+                         ? std::string("An upstream update is available for this package")
+                         : entry.UpstreamSummary) +
+                        "\nClick to open in browser: " + updateUrl,
+                    [this](const std::string& url) { OpenUpstreamUrl(url); },
+                    false);
+            }
+            else
+            {
+                badge->SetTooltip(entry.UpstreamSummary.empty()
+                                      ? "An upstream update is available for this package"
+                                      : entry.UpstreamSummary);
+            }
             badges->AddChild(std::move(badge));
         }
         if (checkFailed)
@@ -818,11 +955,27 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
         statusLabel->SetId("PackageDetailUpstreamStatus");
         if (!statusClass.empty())
             statusLabel->AddClass(statusClass);
+        if (entry.UpstreamState == PackageUpstreamState::UpdateAvailable)
+        {
+            if (const PackageUpstreamEntryStatus* up = FindPrimaryUpstreamUpdate(entry))
+            {
+                const std::string updateUrl = FormatUpstreamUpdateUrl(*up);
+                MakeElementOpenUrl(
+                    *statusLabel,
+                    updateUrl,
+                    "Open upstream update in browser: " + updateUrl,
+                    [this](const std::string& url) { OpenUpstreamUrl(url); },
+                    true);
+            }
+        }
         section->AddChild(std::move(statusLabel));
 
         const bool multiple = entry.Upstreams.size() > 1;
+        size_t upstreamIndex = 0;
         for (const PackageUpstreamEntryStatus& up : entry.Upstreams)
         {
+            const std::string repoUrl = FormatUpstreamRepoUrl(up.Url);
+            const std::string updateUrl = FormatUpstreamUpdateUrl(up);
             if (multiple)
             {
                 std::string heading = up.Name;
@@ -836,13 +989,39 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
                     heading += " — checking...";
                 auto sub = MakeLabel("pkg-upstream-name", heading);
                 if (up.State == PackageUpstreamState::UpdateAvailable)
+                {
                     sub->AddClass("update");
+                    if (!updateUrl.empty())
+                    {
+                        MakeElementOpenUrl(
+                            *sub,
+                            updateUrl,
+                            "Open upstream update in browser: " + updateUrl,
+                            [this](const std::string& url) { OpenUpstreamUrl(url); },
+                            true);
+                    }
+                }
                 section->AddChild(std::move(sub));
             }
             if (!up.Url.empty())
             {
                 auto source = MakeInfoRow("source", up.Name.empty() ? entry.Name : up.Name);
                 source->SetTooltip(up.Url);
+                if (!repoUrl.empty() && source->GetChildren().size() >= 2)
+                {
+                    UIElement* val = source->GetChildren()[1].get();
+                    if (val)
+                    {
+                        val->SetId(upstreamIndex == 0 ? "PackageDetailUpstreamSource"
+                                                      : "PackageDetailUpstreamSource-" + std::to_string(upstreamIndex));
+                        MakeElementOpenUrl(
+                            *val,
+                            repoUrl,
+                            "Open repository in browser: " + repoUrl,
+                            [this](const std::string& url) { OpenUpstreamUrl(url); },
+                            true);
+                    }
+                }
                 section->AddChild(std::move(source));
             }
             const std::string tracked =
@@ -851,7 +1030,24 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
                     : (up.Ref.empty() ? std::string("HEAD") : up.Ref);
             section->AddChild(MakeInfoRow("tracked", tracked));
             if (!up.PinnedCommit.empty())
-                section->AddChild(MakeInfoRow("pinned", up.PinnedCommit.substr(0, kGitCommitShortLen)));
+            {
+                auto pinnedRow = MakeInfoRow("pinned", up.PinnedCommit.substr(0, kGitCommitShortLen));
+                const std::string commitUrl = FormatUpstreamCommitUrl(up, up.PinnedCommit);
+                if (!commitUrl.empty() && pinnedRow->GetChildren().size() >= 2)
+                {
+                    UIElement* val = pinnedRow->GetChildren()[1].get();
+                    if (val)
+                    {
+                        MakeElementOpenUrl(
+                            *val,
+                            commitUrl,
+                            "Open pinned commit in browser: " + commitUrl,
+                            [this](const std::string& url) { OpenUpstreamUrl(url); },
+                            true);
+                    }
+                }
+                section->AddChild(std::move(pinnedRow));
+            }
 
             std::string latest;
             if (!up.LatestRef.empty() && up.Track == "tags")
@@ -868,7 +1064,28 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
             {
                 if (up.State == PackageUpstreamState::UpdateAvailable)
                     latest += " — update available";
-                section->AddChild(MakeInfoRow("latest", latest));
+                auto latestRow = MakeInfoRow("latest", latest);
+                if (!updateUrl.empty() && latestRow->GetChildren().size() >= 2)
+                {
+                    UIElement* val = latestRow->GetChildren()[1].get();
+                    if (val)
+                    {
+                        val->SetId(upstreamIndex == 0 ? "PackageDetailUpstreamLatest"
+                                                      : "PackageDetailUpstreamLatest-" + std::to_string(upstreamIndex));
+                        if (up.State == PackageUpstreamState::UpdateAvailable)
+                            val->AddClass("update");
+                        MakeElementOpenUrl(
+                            *val,
+                            updateUrl,
+                            (up.State == PackageUpstreamState::UpdateAvailable
+                                 ? "Open upstream diff in browser: "
+                                 : "Open repository in browser: ") +
+                                updateUrl,
+                            [this](const std::string& url) { OpenUpstreamUrl(url); },
+                            true);
+                    }
+                }
+                section->AddChild(std::move(latestRow));
             }
             if (multiple && up.State == PackageUpstreamState::Error && !up.Error.empty())
             {
@@ -876,6 +1093,7 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
                 err->AddClass("error");
                 section->AddChild(std::move(err));
             }
+            ++upstreamIndex;
         }
 
         if (entry.SourceKind == "engine" &&

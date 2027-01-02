@@ -293,6 +293,24 @@
     color: #7FD4FF;
 }
 
+.package-manager-panel .pkg-badge.update.clickable {
+    cursor: pointer;
+}
+
+.package-manager-panel .pkg-badge.update.clickable:hover {
+    background-color: #29556B;
+    color: #B4E8FF;
+}
+
+.package-manager-panel .pkg-upstream-link {
+    cursor: pointer;
+    color: #7FD4FF;
+}
+
+.package-manager-panel .pkg-upstream-link:hover {
+    color: #B4E8FF;
+}
+
 /* ---- Right: detail view ---- */
 
 .package-manager-panel .pkg-detail {

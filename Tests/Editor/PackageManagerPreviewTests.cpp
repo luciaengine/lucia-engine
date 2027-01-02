@@ -478,8 +478,13 @@ TEST(PackageManagerPreviewTests, UpstreamUpdateBadgesDetailSectionAndActions)
     std::string checkedPackage;
     std::string repinnedPackage;
     std::string repinnedRef;
+    std::vector<std::string> openedUrls;
 
     PackageManagerActions actions;
+    actions.OpenUrl = [&openedUrls](const std::string& url) {
+        openedUrls.push_back(url);
+        return true;
+    };
     actions.CheckAllUpdates = [&checkAllCalled]() { checkAllCalled = true; };
     actions.CheckPackageUpdates = [&checkedPackage](const std::string& name) { checkedPackage = name; };
     actions.Repin = [&repinnedPackage, &repinnedRef](const std::string& name, const std::string& ref,
@@ -556,6 +561,64 @@ TEST(PackageManagerPreviewTests, UpstreamUpdateBadgesDetailSectionAndActions)
     updateGitBtn->TriggerClick();
     EXPECT_EQ(repinnedPackage, "sample-water");
     EXPECT_EQ(repinnedRef, "v0.2.0");
+
+    // Helper to click the center of any visible UI element.
+    auto clickElement = [&ui, &settle](UIElement* el) {
+        ASSERT_NE(el, nullptr);
+        ui->OnMouseMove(el->GetLayoutX() + el->GetLayoutWidth() * 0.5f,
+                        el->GetLayoutY() + el->GetLayoutHeight() * 0.5f);
+        settle(1);
+        ui->OnMouseButton(0, true);
+        settle(1);
+        ui->OnMouseButton(0, false);
+        settle(2);
+    };
+
+    // URL formatting helpers.
+    EXPECT_EQ(PackageManagerPanel::FormatUpstreamRepoUrl("git@github.com:maxliebscher/AllWeatherJS.git"),
+              "https://github.com/maxliebscher/AllWeatherJS");
+    EXPECT_EQ(PackageManagerPanel::FormatUpstreamRepoUrl("https://github.com/maxliebscher/AllWeatherJS.git/"),
+              "https://github.com/maxliebscher/AllWeatherJS");
+    EXPECT_EQ(PackageManagerPanel::FormatUpstreamRepoUrl("file:///tmp/local"), "");
+    EXPECT_EQ(PackageManagerPanel::FormatUpstreamUpdateUrl(engineUpdate.Upstreams[0]),
+              "https://github.com/maxliebscher/AllWeatherJS/compare/4876307de96e...999999999999");
+
+    // Tag-tracked update without pinned commit links to the release tag.
+    GameEngine::PackageUpstreamEntryStatus tagUp{};
+    tagUp.Url = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git";
+    tagUp.Track = "tags";
+    tagUp.LatestRef = "v2.4.0";
+    tagUp.State = GameEngine::PackageUpstreamState::UpdateAvailable;
+    EXPECT_EQ(PackageManagerPanel::FormatUpstreamUpdateUrl(tagUp),
+              "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v2.4.0");
+
+    // Clicking the UPDATE badge on the list row opens the GitHub compare URL.
+    // Re-query after updateGitBtn->TriggerClick() because RunAction posts a deferred RefreshList().
+    settle(4);
+    UIElement* refreshedEngineBadge = panel->FindById("pkg-badge-update-allweather"_sid);
+    ASSERT_NE(refreshedEngineBadge, nullptr);
+    clickElement(refreshedEngineBadge);
+    ASSERT_EQ(openedUrls.size(), 1u)
+        << "badge rect=(" << refreshedEngineBadge->GetLayoutX() << ","
+        << refreshedEngineBadge->GetLayoutY() << ","
+        << refreshedEngineBadge->GetLayoutWidth() << ","
+        << refreshedEngineBadge->GetLayoutHeight() << ")";
+    EXPECT_EQ(openedUrls.back(),
+              "https://github.com/maxliebscher/AllWeatherJS/compare/4876307de96e...999999999999");
+
+    // Re-select allweather and click detail status, source, and latest links.
+    clickRow("pkg-row-allweather"_sid);
+    clickElement(panel->FindById("PackageDetailUpstreamStatus"_sid));
+    ASSERT_GE(openedUrls.size(), 2u);
+    EXPECT_EQ(openedUrls.back(),
+              "https://github.com/maxliebscher/AllWeatherJS/compare/4876307de96e...999999999999");
+    clickElement(panel->FindById("PackageDetailUpstreamSource"_sid));
+    ASSERT_GE(openedUrls.size(), 3u);
+    EXPECT_EQ(openedUrls.back(), "https://github.com/maxliebscher/AllWeatherJS");
+    clickElement(panel->FindById("PackageDetailUpstreamLatest"_sid));
+    ASSERT_GE(openedUrls.size(), 4u);
+    EXPECT_EQ(openedUrls.back(),
+              "https://github.com/maxliebscher/AllWeatherJS/compare/4876307de96e...999999999999");
 }
 
 } // namespace

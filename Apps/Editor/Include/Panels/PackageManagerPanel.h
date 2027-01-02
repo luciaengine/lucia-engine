@@ -99,6 +99,8 @@ struct PackageManagerActions
     // Re-run the resolver over the whole set (git: refill at locked pins;
     // file/embedded: re-scan package.json edits).
     std::function<bool(std::string& outError)> Refresh;
+    // Optional URL opener override (defaults to Platform::OpenUrl).
+    std::function<bool(const std::string& url)> OpenUrl;
     // Non-blocking upstream checks wired by PackageManagerController.
     std::function<void(const std::string& name)> CheckPackageUpdates;
     std::function<void()> CheckAllUpdates;
@@ -135,6 +137,9 @@ class PackageManagerPanel : public DockPanel
     void RefreshList();
     void SetActionStatusAndRefresh(const std::string& text, bool isError);
 
+    static std::string FormatUpstreamRepoUrl(const std::string& rawUrl);
+    static std::string FormatUpstreamUpdateUrl(const PackageUpstreamEntryStatus& upstream);
+
   private:
     void BuildLayout();
     void BuildToolbar(UIElement& root);
@@ -153,6 +158,7 @@ class PackageManagerPanel : public DockPanel
     void RunAction(const std::function<bool(std::string& outError)>& action,
                    const std::string& successText);
     void SetActionStatus(const std::string& text, bool isError);
+    void OpenUpstreamUrl(const std::string& url);
     void OnAddClicked(const std::string& input, PackageImportMode mode);
 
     std::shared_ptr<bool> m_ImportPending = std::make_shared<bool>(false);
