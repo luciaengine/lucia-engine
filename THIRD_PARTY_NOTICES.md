@@ -700,8 +700,9 @@ are from [Poly Haven](https://polyhaven.com) under CC0 1.0 Universal.
 `Packages/ajian-motion/Assets/Motions/index.csv` is bundled verbatim from
 [Ajian-Motion/ajian-motion](https://github.com/Ajian-Motion/ajian-motion) under
 the MIT License (`Motions/LICENSE`). Individual MIT-licensed BVH motion clips
-are fetched on demand at runtime into the user's project under
-`Assets/Exports/AjianMotion/Library/`.
+are fetched on demand at runtime from the
+[lucia-engine/ajian-motion](https://github.com/lucia-engine/ajian-motion) mirror
+into the user's project under `Assets/Exports/AjianMotion/Library/`.
 
 ```text
 MIT License

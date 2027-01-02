@@ -552,7 +552,8 @@ TEST(AjianMotionTests, CatalogCsvParserAndCamelCaseCentimeterBvhImport)
     EXPECT_EQ(parsed[0].Frames, 532);
     EXPECT_NEAR(parsed[0].DurationSeconds, 8.85f, 1e-3f);
     EXPECT_EQ(BuildAjianUpstreamRawUrl("../evil"), "");
-    EXPECT_NE(BuildAjianUpstreamRawUrl(parsed[0].BvhRelPath).find("BVH/shop/WrapGift.bvh"), std::string::npos);
+    EXPECT_EQ(BuildAjianUpstreamRawUrl(parsed[0].BvhRelPath),
+              "https://raw.githubusercontent.com/lucia-engine/ajian-motion/main/Motions/BVH/shop/WrapGift.bvh");
 
     const std::filesystem::path indexPath =
         std::filesystem::path(__FILE__).parent_path().parent_path() / "Assets" / "Motions" / "index.csv";

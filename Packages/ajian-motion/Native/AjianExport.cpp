@@ -869,7 +869,7 @@ std::string BuildAjianUpstreamRawUrl(std::string_view relPath)
     if (relPath.empty() || relPath.starts_with('/') || relPath.find("..") != std::string_view::npos ||
         relPath.find('\\') != std::string_view::npos)
         return {};
-    return std::string("https://raw.githubusercontent.com/Ajian-Motion/ajian-motion/main/Motions/") +
+    return std::string("https://raw.githubusercontent.com/lucia-engine/ajian-motion/main/Motions/") +
            std::string(relPath);
 }
 
