@@ -20,6 +20,9 @@
 #include "ECS/WorldTemplateImplementations.inl"
 #include "ECSModules/Rendering/SkeletonStore.h"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/WorldPosition.h"
 #include "Rendering/Materials/MaterialDocument.h"
@@ -31,8 +34,6 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
-#include <limits>
 #include <sstream>
 #include <string_view>
 
@@ -43,70 +44,6 @@ namespace
 
 using Mathematics::Quaternion;
 using Mathematics::Vector3;
-
-struct BoxObjWriter
-{
-    std::ostringstream Vertices;
-    std::ostringstream Uvs;
-    std::ostringstream Normals;
-    std::ostringstream Faces;
-    std::uint32_t VertexCount = 0u;
-    Vector3 MinPt{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
-    Vector3 MaxPt{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
-
-    BoxObjWriter()
-    {
-        Vertices << std::fixed << std::setprecision(4);
-        Uvs << std::fixed << std::setprecision(4);
-        Normals << std::fixed << std::setprecision(4);
-    }
-
-    void AddQuad(const Vector3& p0, const Vector3& p1, const Vector3& p2, const Vector3& p3, const Vector3& n)
-    {
-        const std::uint32_t base = VertexCount + 1u;
-        const Vector3 pts[4] = {p0, p1, p2, p3};
-        const float us[4] = {0.0f, 1.0f, 1.0f, 0.0f};
-        const float vs[4] = {0.0f, 0.0f, 1.0f, 1.0f};
-        for (int i = 0; i < 4; ++i)
-        {
-            MinPt.x = std::min(MinPt.x, pts[i].x);
-            MinPt.y = std::min(MinPt.y, pts[i].y);
-            MinPt.z = std::min(MinPt.z, pts[i].z);
-            MaxPt.x = std::max(MaxPt.x, pts[i].x);
-            MaxPt.y = std::max(MaxPt.y, pts[i].y);
-            MaxPt.z = std::max(MaxPt.z, pts[i].z);
-            Vertices << "v " << pts[i].x << " " << pts[i].y << " " << -pts[i].z << "\n";
-            Uvs << "vt " << us[i] << " " << (1.0f - vs[i]) << "\n";
-            Normals << "vn " << n.x << " " << n.y << " " << -n.z << "\n";
-        }
-        Faces << "f " << base << "/" << base << "/" << base << " "
-              << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << " "
-              << (base + 1u) << "/" << (base + 1u) << "/" << (base + 1u) << "\n";
-        Faces << "f " << base << "/" << base << "/" << base << " "
-              << (base + 3u) << "/" << (base + 3u) << "/" << (base + 3u) << " "
-              << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << "\n";
-        VertexCount += 4u;
-    }
-
-    void AddBox(float cx, float cy, float cz, float hx, float hy, float hz)
-    {
-        const float x0 = cx - hx, x1 = cx + hx;
-        const float y0 = cy - hy, y1 = cy + hy;
-        const float z0 = cz - hz, z1 = cz + hz;
-        AddQuad({x0, y1, z0}, {x1, y1, z0}, {x1, y1, z1}, {x0, y1, z1}, {0.0f, 1.0f, 0.0f});
-        AddQuad({x0, y0, z1}, {x1, y0, z1}, {x1, y0, z0}, {x0, y0, z0}, {0.0f, -1.0f, 0.0f});
-        AddQuad({x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}, {x0, y0, z0}, {-1.0f, 0.0f, 0.0f});
-        AddQuad({x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {x1, y0, z1}, {1.0f, 0.0f, 0.0f});
-        AddQuad({x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}, {x1, y0, z0}, {0.0f, 0.0f, -1.0f});
-        AddQuad({x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}, {x0, y0, z1}, {0.0f, 0.0f, 1.0f});
-    }
-
-    std::string Finish(const std::string& objName, const std::string& matName) const
-    {
-        return "o " + objName + "\nusemtl " + matName + "\n" +
-               Vertices.str() + Uvs.str() + Normals.str() + Faces.str();
-    }
-};
 
 bool WriteTextFile(const std::filesystem::path& path, const std::string& text)
 {
@@ -119,24 +56,39 @@ bool WriteTextFile(const std::filesystem::path& path, const std::string& text)
     return out.good();
 }
 
-std::string MakeMaterialJson(const std::string& name, float r, float g, float b, float roughness, float metallic)
+MaterialDocument MakeMaterialDoc(const std::string& name, float r, float g, float b, float roughness, float metallic)
 {
     MaterialDocument doc = MaterialDocument::CreateDefaultPBR(name);
     doc.properties["baseColor"] = std::vector<float>{r, g, b, 1.0f};
     doc.properties["roughness"] = roughness;
     doc.properties["metallic"] = metallic;
-    return SerializeMaterialDocument(doc).dump(2) + "\n";
+    return doc;
 }
 
-GUID EnsureAssetGuid(AssetRegistry* registry, const std::filesystem::path& path)
+GUID EnsureMaterialAsset(AssetRegistry* registry,
+                         Engine::Renderer::RenderServices* rs,
+                         const std::filesystem::path& path,
+                         const MaterialDocument& doc)
 {
+    if (!std::filesystem::exists(path))
+        WriteTextFile(path, SerializeMaterialDocument(doc).dump(2) + "\n");
+
+    GUID guid{};
     if (registry)
     {
-        const GUID existing = registry->GetAssetGUID(path);
-        if (!existing.IsNull())
-            return existing;
+        guid = registry->GetAssetGUID(path);
+        if (guid.IsNull())
+        {
+            Editor::EditorSceneCommands::Get().RegisterImportedAssets({path});
+            guid = registry->GetAssetGUID(path);
+        }
     }
-    return GUID::Derive(GUID::Null(), "kimodo-motion:" + path.generic_string());
+    if (guid.IsNull())
+        return Engine::Renderer::PrimitiveGenerator::DefaultMaterialGuid();
+
+    if (rs && !rs->Materials().Registry().Find(guid))
+        rs->Materials().RegisterMaterialFromDocument(guid, doc);
+    return guid;
 }
 
 struct PartAssetSet
@@ -146,26 +98,16 @@ struct PartAssetSet
     std::array<GUID, 5> AccentMats{};
 };
 
-PartAssetSet EnsureDemoAssets(const std::filesystem::path& outDir, AssetRegistry* registry)
+PartAssetSet EnsureDemoAssets(const std::filesystem::path& outDir,
+                              AssetRegistry* registry,
+                              Engine::Renderer::RenderServices* rs)
 {
     PartAssetSet set;
-    std::vector<std::filesystem::path> files;
-
-    const std::filesystem::path boxPath = outDir / "UnitBox.obj";
-    if (!std::filesystem::exists(boxPath))
-    {
-        BoxObjWriter writer;
-        writer.AddBox(0.0f, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f);
-        if (WriteTextFile(boxPath, writer.Finish("UnitBox", "Mat")))
-            files.push_back(boxPath);
-    }
+    set.UnitBoxGuid = Engine::Renderer::PrimitiveGenerator::CubeGuid();
 
     const std::filesystem::path stageMatPath = outDir / "StageSlate.mat";
-    if (!std::filesystem::exists(stageMatPath))
-    {
-        if (WriteTextFile(stageMatPath, MakeMaterialJson("StageSlate", 0.16f, 0.19f, 0.23f, 0.72f, 0.12f)))
-            files.push_back(stageMatPath);
-    }
+    set.StageMatGuid = EnsureMaterialAsset(
+        registry, rs, stageMatPath, MakeMaterialDoc("StageSlate", 0.16f, 0.19f, 0.23f, 0.72f, 0.12f));
 
     struct MatDef { const char* Name; float R; float G; float B; };
     constexpr std::array<MatDef, 5> kMatDefs = {{
@@ -175,36 +117,18 @@ PartAssetSet EnsureDemoAssets(const std::filesystem::path& outDir, AssetRegistry
         {"KimodoMotionMat", 0.36f, 0.76f, 0.92f},
         {"Audio2FaceMat", 0.44f, 0.88f, 0.58f},
     }};
-    std::array<std::filesystem::path, 5> matPaths{};
     for (size_t i = 0u; i < kMatDefs.size(); ++i)
     {
-        matPaths[i] = outDir / (std::string(kMatDefs[i].Name) + ".mat");
-        if (!std::filesystem::exists(matPaths[i]))
-        {
-            if (WriteTextFile(matPaths[i], MakeMaterialJson(kMatDefs[i].Name, kMatDefs[i].R, kMatDefs[i].G, kMatDefs[i].B, 0.45f, 0.15f)))
-                files.push_back(matPaths[i]);
-        }
+        const std::filesystem::path matPath = outDir / (std::string(kMatDefs[i].Name) + ".mat");
+        set.AccentMats[i] = EnsureMaterialAsset(
+            registry, rs, matPath,
+            MakeMaterialDoc(kMatDefs[i].Name, kMatDefs[i].R, kMatDefs[i].G, kMatDefs[i].B, 0.45f, 0.15f));
     }
-
-    if (!files.empty())
-        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
-
-    set.UnitBoxGuid = EnsureAssetGuid(registry, boxPath);
-    set.StageMatGuid = EnsureAssetGuid(registry, stageMatPath);
-    for (size_t i = 0u; i < 5u; ++i)
-        set.AccentMats[i] = EnsureAssetGuid(registry, matPaths[i]);
     return set;
 }
 
-Components::LocalBounds BoxBounds(const Vector3& halfExtents)
-{
-    Components::LocalBounds bounds{};
-    bounds.Box.center = Vector3(0.0f, 0.0f, 0.0f);
-    bounds.Box.halfExtents = halfExtents;
-    return bounds;
-}
-
 ECS::EntityHandle CreateMeshPart(ECS::World& world,
+                                 Engine::Renderer::RenderServices* rs,
                                  ECS::EntityHandle parent,
                                  const std::string& label,
                                  int32_t order,
@@ -237,12 +161,13 @@ ECS::EntityHandle CreateMeshPart(ECS::World& world,
     world.AddComponentImmediate<Components::Parent>(mesh, Components::Parent{joint});
     if (!boxGuid.IsNull())
     {
-        Components::MeshRenderer mr{};
-        mr.modelAssetGuid.Set(boxGuid);
-        if (!matGuid.IsNull())
-            mr.materialAssetGuid.Set(matGuid);
+        const GUID resolvedMat =
+            matGuid.IsNull() ? Engine::Renderer::PrimitiveGenerator::DefaultMaterialGuid() : matGuid;
+        const Components::MeshRenderer mr =
+            Engine::Renderer::PrimitiveGenerator::MakePrimitiveMeshRenderer(rs, boxGuid, resolvedMat);
         world.AddComponentImmediate<Components::MeshRenderer>(mesh, mr);
-        world.AddComponentImmediate<Components::LocalBounds>(mesh, BoxBounds(Vector3(0.5f, 0.5f, 0.5f)));
+        world.AddComponentImmediate<Components::LocalBounds>(
+            mesh, Engine::Renderer::PrimitiveGenerator::MakePrimitiveLocalBounds(rs, boxGuid));
     }
     return joint;
 }
@@ -272,6 +197,7 @@ uint32 AttachKimodoSkeletonRef(ECS::World& world,
 }
 
 ECS::EntityHandle BuildArticulatedHumanoid(ECS::World& world,
+                                           Engine::Renderer::RenderServices* rs,
                                            const std::string& rootName,
                                            const Vector3& position,
                                            const PartAssetSet& assets,
@@ -292,56 +218,56 @@ ECS::EntityHandle BuildArticulatedHumanoid(ECS::World& world,
     AttachKimodoSkeletonRef(world, root, kind, core30Only);
 
     const ECS::EntityHandle hips = CreateMeshPart(
-        world, root, "Hips", 0, {0.0f, 0.96f * s, 0.0f}, {0.0f, 0.0f, 0.0f},
+        world, rs, root, "Hips", 0, {0.0f, 0.96f * s, 0.0f}, {0.0f, 0.0f, 0.0f},
         {0.26f * s, 0.14f * s, 0.16f * s}, assets.UnitBoxGuid, bodyMatGuid);
     const ECS::EntityHandle spine = CreateMeshPart(
-        world, hips, "Spine", 1, {0.0f, 0.10f * s, 0.0f}, {0.0f, 0.06f * s, 0.0f},
+        world, rs, hips, "Spine", 1, {0.0f, 0.10f * s, 0.0f}, {0.0f, 0.06f * s, 0.0f},
         {0.24f * s, 0.14f * s, 0.15f * s}, assets.UnitBoxGuid, bodyMatGuid);
     const ECS::EntityHandle chest = CreateMeshPart(
-        world, spine, "Chest", 2, {0.0f, 0.13f * s, 0.0f}, {0.0f, 0.08f * s, 0.0f},
+        world, rs, spine, "Chest", 2, {0.0f, 0.13f * s, 0.0f}, {0.0f, 0.08f * s, 0.0f},
         {0.31f * s, 0.22f * s, 0.18f * s}, assets.UnitBoxGuid, bodyMatGuid);
     const ECS::EntityHandle neck = CreateMeshPart(
-        world, chest, "Neck", 3, {0.0f, 0.22f * s, 0.0f}, {0.0f, 0.04f * s, 0.0f},
+        world, rs, chest, "Neck", 3, {0.0f, 0.22f * s, 0.0f}, {0.0f, 0.04f * s, 0.0f},
         {0.10f * s, 0.09f * s, 0.10f * s}, assets.UnitBoxGuid, bodyMatGuid);
     const ECS::EntityHandle head = CreateMeshPart(
-        world, neck, "Head", 4, {0.0f, 0.10f * s, 0.0f}, {0.0f, 0.08f * s, 0.0f},
+        world, rs, neck, "Head", 4, {0.0f, 0.10f * s, 0.0f}, {0.0f, 0.08f * s, 0.0f},
         {0.20f * s, 0.22f * s, 0.21f * s}, assets.UnitBoxGuid, bodyMatGuid);
     (void)head;
 
     const ECS::EntityHandle lUpArm = CreateMeshPart(
-        world, chest, "LeftUpperArm", 5, {-0.20f * s, 0.15f * s, 0.0f}, {-0.14f * s, 0.0f, 0.0f},
+        world, rs, chest, "LeftUpperArm", 5, {-0.20f * s, 0.15f * s, 0.0f}, {-0.14f * s, 0.0f, 0.0f},
         {0.26f * s, 0.08f * s, 0.08f * s}, assets.UnitBoxGuid, bodyMatGuid);
     const ECS::EntityHandle lLoArm = CreateMeshPart(
-        world, lUpArm, "LeftLowerArm", 0, {-0.28f * s, 0.0f, 0.0f}, {-0.12f * s, 0.0f, 0.0f},
+        world, rs, lUpArm, "LeftLowerArm", 0, {-0.28f * s, 0.0f, 0.0f}, {-0.12f * s, 0.0f, 0.0f},
         {0.24f * s, 0.07f * s, 0.07f * s}, assets.UnitBoxGuid, bodyMatGuid);
-    CreateMeshPart(world, lLoArm, "LeftHand", 0, {-0.25f * s, 0.0f, 0.0f}, {-0.05f * s, 0.0f, 0.0f},
+    CreateMeshPart(world, rs, lLoArm, "LeftHand", 0, {-0.25f * s, 0.0f, 0.0f}, {-0.05f * s, 0.0f, 0.0f},
                    {0.10f * s, 0.06f * s, 0.08f * s}, assets.UnitBoxGuid, bodyMatGuid);
 
     const ECS::EntityHandle rUpArm = CreateMeshPart(
-        world, chest, "RightUpperArm", 6, {0.20f * s, 0.15f * s, 0.0f}, {0.14f * s, 0.0f, 0.0f},
+        world, rs, chest, "RightUpperArm", 6, {0.20f * s, 0.15f * s, 0.0f}, {0.14f * s, 0.0f, 0.0f},
         {0.26f * s, 0.08f * s, 0.08f * s}, assets.UnitBoxGuid, bodyMatGuid);
     const ECS::EntityHandle rLoArm = CreateMeshPart(
-        world, rUpArm, "RightLowerArm", 0, {0.28f * s, 0.0f, 0.0f}, {0.12f * s, 0.0f, 0.0f},
+        world, rs, rUpArm, "RightLowerArm", 0, {0.28f * s, 0.0f, 0.0f}, {0.12f * s, 0.0f, 0.0f},
         {0.24f * s, 0.07f * s, 0.07f * s}, assets.UnitBoxGuid, bodyMatGuid);
-    CreateMeshPart(world, rLoArm, "RightHand", 0, {0.25f * s, 0.0f, 0.0f}, {0.05f * s, 0.0f, 0.0f},
+    CreateMeshPart(world, rs, rLoArm, "RightHand", 0, {0.25f * s, 0.0f, 0.0f}, {0.05f * s, 0.0f, 0.0f},
                    {0.10f * s, 0.06f * s, 0.08f * s}, assets.UnitBoxGuid, bodyMatGuid);
 
     const ECS::EntityHandle lUpLeg = CreateMeshPart(
-        world, hips, "LeftUpperLeg", 7, {-0.10f * s, -0.04f * s, 0.0f}, {0.0f, -0.22f * s, 0.0f},
+        world, rs, hips, "LeftUpperLeg", 7, {-0.10f * s, -0.04f * s, 0.0f}, {0.0f, -0.22f * s, 0.0f},
         {0.11f * s, 0.42f * s, 0.11f * s}, assets.UnitBoxGuid, bodyMatGuid);
     const ECS::EntityHandle lLoLeg = CreateMeshPart(
-        world, lUpLeg, "LeftLowerLeg", 0, {0.0f, -0.44f * s, 0.0f}, {0.0f, -0.20f * s, 0.0f},
+        world, rs, lUpLeg, "LeftLowerLeg", 0, {0.0f, -0.44f * s, 0.0f}, {0.0f, -0.20f * s, 0.0f},
         {0.09f * s, 0.40f * s, 0.09f * s}, assets.UnitBoxGuid, bodyMatGuid);
-    CreateMeshPart(world, lLoLeg, "LeftFoot", 0, {0.0f, -0.42f * s, 0.0f}, {0.0f, -0.03f * s, 0.06f * s},
+    CreateMeshPart(world, rs, lLoLeg, "LeftFoot", 0, {0.0f, -0.42f * s, 0.0f}, {0.0f, -0.03f * s, 0.06f * s},
                    {0.10f * s, 0.07f * s, 0.22f * s}, assets.UnitBoxGuid, bodyMatGuid);
 
     const ECS::EntityHandle rUpLeg = CreateMeshPart(
-        world, hips, "RightUpperLeg", 8, {0.10f * s, -0.04f * s, 0.0f}, {0.0f, -0.22f * s, 0.0f},
+        world, rs, hips, "RightUpperLeg", 8, {0.10f * s, -0.04f * s, 0.0f}, {0.0f, -0.22f * s, 0.0f},
         {0.11f * s, 0.42f * s, 0.11f * s}, assets.UnitBoxGuid, bodyMatGuid);
     const ECS::EntityHandle rLoLeg = CreateMeshPart(
-        world, rUpLeg, "RightLowerLeg", 0, {0.0f, -0.44f * s, 0.0f}, {0.0f, -0.20f * s, 0.0f},
+        world, rs, rUpLeg, "RightLowerLeg", 0, {0.0f, -0.44f * s, 0.0f}, {0.0f, -0.20f * s, 0.0f},
         {0.09f * s, 0.40f * s, 0.09f * s}, assets.UnitBoxGuid, bodyMatGuid);
-    CreateMeshPart(world, rLoLeg, "RightFoot", 0, {0.0f, -0.42f * s, 0.0f}, {0.0f, -0.03f * s, 0.06f * s},
+    CreateMeshPart(world, rs, rLoLeg, "RightFoot", 0, {0.0f, -0.42f * s, 0.0f}, {0.0f, -0.03f * s, 0.06f * s},
                    {0.10f * s, 0.07f * s, 0.22f * s}, assets.UnitBoxGuid, bodyMatGuid);
 
     return root;
@@ -364,13 +290,15 @@ KimodoSpawnReport SpawnKimodoDemoHumanoid(ECS::World& world,
                                           const std::string& prompt)
 {
     KimodoSpawnReport report;
-    auto& am = EngineCore::GetInstance().GetAssetManager();
-    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "KimodoMotion";
-    const PartAssetSet assets = EnsureDemoAssets(outDir, &am.GetRegistry());
+    auto& engine = EngineCore::GetInstance();
+    auto& am = engine.GetAssetManager();
+    auto* rs = engine.GetRenderServices();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "AnimationDemos" / "KimodoMotion";
+    const PartAssetSet assets = EnsureDemoAssets(outDir, &am.GetRegistry(), rs);
 
     const std::string label = (kind == KimodoSkeletonKind::G1) ? "Kimodo_G1_Humanoid" : "Kimodo_SOMA_Humanoid";
     const ECS::EntityHandle root = BuildArticulatedHumanoid(
-        world, label, position, assets, assets.AccentMats[3], kind, core30Only);
+        world, rs, label, position, assets, assets.AccentMats[3], kind, core30Only);
 
     Components::KimodoMotion comp{};
     comp.SkeletonKind = kind;
@@ -393,9 +321,11 @@ KimodoSpawnReport SpawnKimodoDemoHumanoid(ECS::World& world,
 KimodoSpawnReport SpawnAllFiveAnimationDemos(ECS::World& world)
 {
     KimodoSpawnReport report;
-    auto& am = EngineCore::GetInstance().GetAssetManager();
-    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "KimodoMotion";
-    const PartAssetSet assets = EnsureDemoAssets(outDir, &am.GetRegistry());
+    auto& engine = EngineCore::GetInstance();
+    auto& am = engine.GetAssetManager();
+    auto* rs = engine.GetRenderServices();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "AnimationDemos" / "KimodoMotion";
+    const PartAssetSet assets = EnsureDemoAssets(outDir, &am.GetRegistry(), rs);
 
     const ECS::EntityHandle stageRoot = world.CreateEntity();
     world.AddComponentImmediate<Components::Name>(stageRoot, Components::MakeName("Animation_Demos_Stage"));
@@ -419,12 +349,14 @@ KimodoSpawnReport SpawnAllFiveAnimationDemos(ECS::World& world)
                 Quaternion::Identity(),
                 Vector3(10.5f, 0.10f, 3.2f)));
         world.AddComponentImmediate<Components::Parent>(plinth, Components::Parent{stageRoot});
-        Components::MeshRenderer mr{};
-        mr.modelAssetGuid.Set(assets.UnitBoxGuid);
-        if (!assets.StageMatGuid.IsNull())
-            mr.materialAssetGuid.Set(assets.StageMatGuid);
+        const GUID resolvedStageMat =
+            assets.StageMatGuid.IsNull() ? Engine::Renderer::PrimitiveGenerator::DefaultMaterialGuid()
+                                         : assets.StageMatGuid;
+        const Components::MeshRenderer mr =
+            Engine::Renderer::PrimitiveGenerator::MakePrimitiveMeshRenderer(rs, assets.UnitBoxGuid, resolvedStageMat);
         world.AddComponentImmediate<Components::MeshRenderer>(plinth, mr);
-        world.AddComponentImmediate<Components::LocalBounds>(plinth, BoxBounds(Vector3(0.5f, 0.5f, 0.5f)));
+        world.AddComponentImmediate<Components::LocalBounds>(
+            plinth, Engine::Renderer::PrimitiveGenerator::MakePrimitiveLocalBounds(rs, assets.UnitBoxGuid));
     }
 
     constexpr std::array<std::string_view, 5> kDemoComponents = {
@@ -441,7 +373,7 @@ KimodoSpawnReport SpawnAllFiveAnimationDemos(ECS::World& world)
         const float xPos = (static_cast<float>(i) - 2.0f) * 2.0f;
         const std::string entityName = "Demo_" + std::string(compName);
         const ECS::EntityHandle actor = BuildArticulatedHumanoid(
-            world, entityName, Vector3(xPos, 0.0f, 0.0f), assets, assets.AccentMats[i],
+            world, rs, entityName, Vector3(xPos, 0.0f, 0.0f), assets, assets.AccentMats[i],
             KimodoSkeletonKind::Soma, true);
         world.AddComponentImmediate<Components::Parent>(actor, Components::Parent{stageRoot});
         world.AddComponentImmediate<Components::HierarchyOrder>(actor, Components::HierarchyOrder{static_cast<int32_t>(i)});

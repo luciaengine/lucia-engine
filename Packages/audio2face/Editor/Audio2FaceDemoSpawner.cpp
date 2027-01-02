@@ -16,6 +16,9 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/WorldPosition.h"
 #include "Rendering/Materials/MaterialDocument.h"
@@ -26,8 +29,6 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
-#include <sstream>
 #include <vector>
 
 namespace GameEngine::Audio2Face
@@ -37,62 +38,6 @@ namespace
 
 using Mathematics::Quaternion;
 using Mathematics::Vector3;
-
-struct BoxObjWriter
-{
-    std::ostringstream Vertices;
-    std::ostringstream Uvs;
-    std::ostringstream Normals;
-    std::ostringstream Faces;
-    std::uint32_t VertexCount = 0u;
-
-    BoxObjWriter()
-    {
-        Vertices << std::fixed << std::setprecision(4);
-        Uvs << std::fixed << std::setprecision(4);
-        Normals << std::fixed << std::setprecision(4);
-    }
-
-    void AddQuad(const Vector3& p0, const Vector3& p1, const Vector3& p2, const Vector3& p3, const Vector3& n)
-    {
-        const std::uint32_t base = VertexCount + 1u;
-        const Vector3 pts[4] = {p0, p1, p2, p3};
-        const float us[4] = {0.0f, 1.0f, 1.0f, 0.0f};
-        const float vs[4] = {0.0f, 0.0f, 1.0f, 1.0f};
-        for (int i = 0; i < 4; ++i)
-        {
-            Vertices << "v " << pts[i].x << " " << pts[i].y << " " << -pts[i].z << "\n";
-            Uvs << "vt " << us[i] << " " << (1.0f - vs[i]) << "\n";
-            Normals << "vn " << n.x << " " << n.y << " " << -n.z << "\n";
-        }
-        Faces << "f " << base << "/" << base << "/" << base << " "
-              << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << " "
-              << (base + 1u) << "/" << (base + 1u) << "/" << (base + 1u) << "\n";
-        Faces << "f " << base << "/" << base << "/" << base << " "
-              << (base + 3u) << "/" << (base + 3u) << "/" << (base + 3u) << " "
-              << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << "\n";
-        VertexCount += 4u;
-    }
-
-    void AddBox(float hx, float hy, float hz)
-    {
-        const float x0 = -hx, x1 = hx;
-        const float y0 = -hy, y1 = hy;
-        const float z0 = -hz, z1 = hz;
-        AddQuad({x0, y1, z0}, {x1, y1, z0}, {x1, y1, z1}, {x0, y1, z1}, {0.0f, 1.0f, 0.0f});
-        AddQuad({x0, y0, z1}, {x1, y0, z1}, {x1, y0, z0}, {x0, y0, z0}, {0.0f, -1.0f, 0.0f});
-        AddQuad({x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}, {x0, y0, z0}, {-1.0f, 0.0f, 0.0f});
-        AddQuad({x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {x1, y0, z1}, {1.0f, 0.0f, 0.0f});
-        AddQuad({x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}, {x1, y0, z0}, {0.0f, 0.0f, -1.0f});
-        AddQuad({x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}, {x0, y0, z1}, {0.0f, 0.0f, 1.0f});
-    }
-
-    std::string Finish() const
-    {
-        return "o UnitFaceBox\nusemtl Mat\n" +
-               Vertices.str() + Uvs.str() + Normals.str() + Faces.str();
-    }
-};
 
 bool WriteTextFile(const std::filesystem::path& path, const std::string& text)
 {
@@ -104,27 +49,43 @@ bool WriteTextFile(const std::filesystem::path& path, const std::string& text)
     return out.good();
 }
 
-std::string MakeMaterialJson(const std::string& name, float r, float g, float b)
+MaterialDocument MakeMaterialDoc(const std::string& name, float r, float g, float b)
 {
     MaterialDocument doc = MaterialDocument::CreateDefaultPBR(name);
     doc.properties["baseColor"] = std::vector<float>{r, g, b, 1.0f};
     doc.properties["roughness"] = 0.48f;
     doc.properties["metallic"] = 0.08f;
-    return SerializeMaterialDocument(doc).dump(2) + "\n";
+    return doc;
 }
 
-GUID EnsureAssetGuid(AssetRegistry* registry, const std::filesystem::path& path)
+GUID EnsureMaterialAsset(AssetRegistry* registry,
+                         Engine::Renderer::RenderServices* rs,
+                         const std::filesystem::path& path,
+                         const MaterialDocument& doc)
 {
+    if (!std::filesystem::exists(path))
+        WriteTextFile(path, SerializeMaterialDocument(doc).dump(2) + "\n");
+
+    GUID guid{};
     if (registry)
     {
-        const GUID existing = registry->GetAssetGUID(path);
-        if (!existing.IsNull())
-            return existing;
+        guid = registry->GetAssetGUID(path);
+        if (guid.IsNull())
+        {
+            Editor::EditorSceneCommands::Get().RegisterImportedAssets({path});
+            guid = registry->GetAssetGUID(path);
+        }
     }
-    return GUID::Derive(GUID::Null(), "audio2face:" + path.generic_string());
+    if (guid.IsNull())
+        return Engine::Renderer::PrimitiveGenerator::DefaultMaterialGuid();
+
+    if (rs && !rs->Materials().Registry().Find(guid))
+        rs->Materials().RegisterMaterialFromDocument(guid, doc);
+    return guid;
 }
 
 ECS::EntityHandle CreateFacePart(ECS::World& world,
+                                 Engine::Renderer::RenderServices* rs,
                                  ECS::EntityHandle parent,
                                  const std::string& label,
                                  int32_t order,
@@ -145,15 +106,13 @@ ECS::EntityHandle CreateFacePart(ECS::World& world,
     world.AddComponentImmediate<Components::Parent>(entity, Components::Parent{parent});
     if (!boxGuid.IsNull())
     {
-        Components::MeshRenderer mr{};
-        mr.modelAssetGuid.Set(boxGuid);
-        if (!matGuid.IsNull())
-            mr.materialAssetGuid.Set(matGuid);
+        const GUID resolvedMat =
+            matGuid.IsNull() ? Engine::Renderer::PrimitiveGenerator::DefaultMaterialGuid() : matGuid;
+        const Components::MeshRenderer mr =
+            Engine::Renderer::PrimitiveGenerator::MakePrimitiveMeshRenderer(rs, boxGuid, resolvedMat);
         world.AddComponentImmediate<Components::MeshRenderer>(entity, mr);
-        Components::LocalBounds bounds{};
-        bounds.Box.center = Vector3(0.0f, 0.0f, 0.0f);
-        bounds.Box.halfExtents = Vector3(0.5f, 0.5f, 0.5f);
-        world.AddComponentImmediate<Components::LocalBounds>(entity, bounds);
+        world.AddComponentImmediate<Components::LocalBounds>(
+            entity, Engine::Renderer::PrimitiveGenerator::MakePrimitiveLocalBounds(rs, boxGuid));
     }
     return entity;
 }
@@ -162,46 +121,19 @@ ECS::EntityHandle CreateFacePart(ECS::World& world,
 
 Audio2FaceSpawnReport SpawnTalkingFaceDemo(ECS::World& world, const Vector3& position)
 {
-    auto& am = EngineCore::GetInstance().GetAssetManager();
-    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "Audio2Face";
-    std::vector<std::filesystem::path> files;
-
-    const std::filesystem::path boxPath = outDir / "UnitFaceBox.obj";
-    if (!std::filesystem::exists(boxPath))
-    {
-        BoxObjWriter writer;
-        writer.AddBox(0.5f, 0.5f, 0.5f);
-        if (WriteTextFile(boxPath, writer.Finish()))
-            files.push_back(boxPath);
-    }
-
-    const std::filesystem::path skinMatPath = outDir / "FaceSkin.mat";
-    if (!std::filesystem::exists(skinMatPath))
-    {
-        if (WriteTextFile(skinMatPath, MakeMaterialJson("FaceSkin", 0.44f, 0.85f, 0.62f)))
-            files.push_back(skinMatPath);
-    }
-    const std::filesystem::path featureMatPath = outDir / "FaceFeature.mat";
-    if (!std::filesystem::exists(featureMatPath))
-    {
-        if (WriteTextFile(featureMatPath, MakeMaterialJson("FaceFeature", 0.14f, 0.18f, 0.22f)))
-            files.push_back(featureMatPath);
-    }
-    const std::filesystem::path mouthMatPath = outDir / "FaceMouth.mat";
-    if (!std::filesystem::exists(mouthMatPath))
-    {
-        if (WriteTextFile(mouthMatPath, MakeMaterialJson("FaceMouth", 0.94f, 0.52f, 0.48f)))
-            files.push_back(mouthMatPath);
-    }
-
-    if (!files.empty())
-        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    auto& engine = EngineCore::GetInstance();
+    auto& am = engine.GetAssetManager();
+    auto* rs = engine.GetRenderServices();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "AnimationDemos" / "Audio2Face";
 
     AssetRegistry* registry = &am.GetRegistry();
-    const GUID boxGuid = EnsureAssetGuid(registry, boxPath);
-    const GUID skinGuid = EnsureAssetGuid(registry, skinMatPath);
-    const GUID featureGuid = EnsureAssetGuid(registry, featureMatPath);
-    const GUID mouthGuid = EnsureAssetGuid(registry, mouthMatPath);
+    const GUID boxGuid = Engine::Renderer::PrimitiveGenerator::CubeGuid();
+    const GUID skinGuid = EnsureMaterialAsset(registry, rs, outDir / "FaceSkin.mat",
+                                              MakeMaterialDoc("FaceSkin", 0.44f, 0.85f, 0.62f));
+    const GUID featureGuid = EnsureMaterialAsset(registry, rs, outDir / "FaceFeature.mat",
+                                                 MakeMaterialDoc("FaceFeature", 0.14f, 0.18f, 0.22f));
+    const GUID mouthGuid = EnsureMaterialAsset(registry, rs, outDir / "FaceMouth.mat",
+                                               MakeMaterialDoc("FaceMouth", 0.94f, 0.52f, 0.48f));
 
     const ECS::EntityHandle root = world.CreateEntity();
     world.AddComponentImmediate<Components::Name>(root, Components::MakeName("Audio2Face_TalkingFace"));
@@ -221,12 +153,12 @@ Audio2FaceSpawnReport SpawnTalkingFaceDemo(ECS::World& world, const Vector3& pos
     comp.DriveChildFaceRig = true;
     world.AddComponentImmediate<Components::Audio2Face>(root, comp);
 
-    CreateFacePart(world, root, "FaceHead", 0, {0.0f, 0.0f, 0.0f}, {0.20f, 0.24f, 0.20f}, boxGuid, skinGuid);
-    CreateFacePart(world, root, "FaceJaw", 1, {0.0f, -0.055f, 0.085f}, {0.11f, 0.025f, 0.035f}, boxGuid, mouthGuid);
-    CreateFacePart(world, root, "FaceLeftEye", 2, {-0.045f, 0.035f, 0.10f}, {0.032f, 0.024f, 0.018f}, boxGuid, featureGuid);
-    CreateFacePart(world, root, "FaceRightEye", 3, {0.045f, 0.035f, 0.10f}, {0.032f, 0.024f, 0.018f}, boxGuid, featureGuid);
-    CreateFacePart(world, root, "FaceLeftBrow", 4, {-0.048f, 0.068f, 0.10f}, {0.045f, 0.012f, 0.016f}, boxGuid, featureGuid);
-    CreateFacePart(world, root, "FaceRightBrow", 5, {0.048f, 0.068f, 0.10f}, {0.045f, 0.012f, 0.016f}, boxGuid, featureGuid);
+    CreateFacePart(world, rs, root, "FaceHead", 0, {0.0f, 0.0f, 0.0f}, {0.20f, 0.24f, 0.20f}, boxGuid, skinGuid);
+    CreateFacePart(world, rs, root, "FaceJaw", 1, {0.0f, -0.055f, 0.085f}, {0.11f, 0.025f, 0.035f}, boxGuid, mouthGuid);
+    CreateFacePart(world, rs, root, "FaceLeftEye", 2, {-0.045f, 0.035f, 0.10f}, {0.032f, 0.024f, 0.018f}, boxGuid, featureGuid);
+    CreateFacePart(world, rs, root, "FaceRightEye", 3, {0.045f, 0.035f, 0.10f}, {0.032f, 0.024f, 0.018f}, boxGuid, featureGuid);
+    CreateFacePart(world, rs, root, "FaceLeftBrow", 4, {-0.048f, 0.068f, 0.10f}, {0.045f, 0.012f, 0.016f}, boxGuid, featureGuid);
+    CreateFacePart(world, rs, root, "FaceRightBrow", 5, {0.048f, 0.068f, 0.10f}, {0.045f, 0.012f, 0.016f}, boxGuid, featureGuid);
 
     Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(&world);
     Editor::EditorSceneCommands::Get().SelectEntity(root);

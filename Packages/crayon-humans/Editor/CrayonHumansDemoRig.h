@@ -347,7 +347,7 @@ inline CrayonDemoSpawnReport SpawnCrayonDemoEntity(ECS::World& world,
         Detail::BuildCrayonHumanoidGlb(initialComp.ShadingStyle, report.BoneCount, report.PartCount);
     auto& am = EngineCore::GetInstance().GetAssetManager();
     const std::filesystem::path glbPath =
-        am.GetAssetRoot() / "Generated" / "CrayonHumans" / "crayon_stylized_character.glb";
+        am.GetAssetRoot() / "AnimationDemos" / "CrayonHumans" / "crayon_stylized_character.glb";
 
     std::error_code ec;
     std::filesystem::create_directories(glbPath.parent_path(), ec);

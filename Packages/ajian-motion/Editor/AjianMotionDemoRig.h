@@ -346,7 +346,7 @@ inline AjianDemoSpawnReport SpawnAjianDemoEntity(ECS::World& world,
     const std::vector<std::uint8_t> glbBytes = Detail::BuildAjianHumanoidGlb(report.BoneCount, report.PartCount);
     auto& am = EngineCore::GetInstance().GetAssetManager();
     const std::filesystem::path glbPath =
-        am.GetAssetRoot() / "Generated" / "AjianMotion" / "ajian_demo_humanoid.glb";
+        am.GetAssetRoot() / "AnimationDemos" / "AjianMotion" / "ajian_demo_humanoid.glb";
 
     std::error_code ec;
     std::filesystem::create_directories(glbPath.parent_path(), ec);

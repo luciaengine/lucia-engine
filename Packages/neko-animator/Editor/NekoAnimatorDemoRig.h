@@ -339,7 +339,7 @@ inline NekoDemoSpawnReport SpawnNekoDemoEntity(ECS::World& world,
     const std::vector<std::uint8_t> glbBytes = Detail::BuildNekoHumanoidGlb(report.BoneCount, report.PartCount);
     auto& am = EngineCore::GetInstance().GetAssetManager();
     const std::filesystem::path glbPath =
-        am.GetAssetRoot() / "Generated" / "NekoAnimator" / "neko_demo_rig.glb";
+        am.GetAssetRoot() / "AnimationDemos" / "NekoAnimator" / "neko_demo_rig.glb";
 
     std::error_code ec;
     std::filesystem::create_directories(glbPath.parent_path(), ec);

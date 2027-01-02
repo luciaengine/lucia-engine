@@ -441,7 +441,7 @@ void KimodoMotionPanel::ExportBvh()
         return;
     }
     const std::filesystem::path outPath =
-        EngineCore::GetInstance().GetAssetManager().GetAssetRoot() / "Generated" / "KimodoMotion" / "kimodo_panel_export.bvh";
+        EngineCore::GetInstance().GetAssetManager().GetAssetRoot() / "Exports" / "KimodoMotion" / "kimodo_panel_export.bvh";
     std::error_code ec;
     std::filesystem::create_directories(outPath.parent_path(), ec);
     std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
