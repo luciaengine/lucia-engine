@@ -417,18 +417,29 @@
 }
 
 .vpm-loop-icon {
+	width: 17px;
+	height: 17px;
 	background-image: url("editor:Icons/looptime.svg");
+	background-image-tint: #FFFFFF;
 }
 
-.vpm-loop-btn.active {
-	background-color: rgba(74, 158, 255, 0.28);
-	border-width: 1px;
-	border-color: #4a9eff;
-	border-radius: 4px;
+.button.icon-button.vpm-loop-btn {
+	background-color: #414240;
+	border-width: 0px;
+	border-radius: 5px;
+	opacity: 0.35;
 }
 
-.vpm-loop-btn.active .vpm-loop-icon {
-	background-image-tint: #4a9eff;
+.button.icon-button.vpm-loop-btn:hover,
+.button.icon-button.vpm-loop-btn.active {
+	background-color: #414240;
+	border-width: 0px;
+	border-radius: 5px;
+	opacity: 1.0;
+}
+
+.button.icon-button.vpm-loop-btn.active .vpm-loop-icon {
+	background-image-tint: #FFFFFF;
 }
 
 .vpm-marker-btn:hover .vpm-marker-icon {
