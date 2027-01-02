@@ -29,7 +29,7 @@
   </UIElement>
 
   <UIElement class="crayon-search-row">
-    <SearchFieldWithFilter id="CrayonSearchBar" class="panel-search-bar crayon-search-bar" fieldid="CrayonSearchInput" placeholder="Search motions or presets" />
+    <SearchFieldWithFilter id="CrayonSearchBar" class="crayon-search-bar" fieldid="CrayonSearchInput" placeholder="Search motions or presets" />
   </UIElement>
 
   <Label id="CrayonStatusLabel" class="crayon-status" text="Spawn a stylized character or select an entity with CrayonCharacter to sculpt live." />

@@ -10,3 +10,58 @@
     background-position: center;
     background-image-tint: var(--menu-icon-gold);
 }
+
+.crayon-sec-icon-body {
+    background-image: url("editor:Icons/person.svg");
+    background-image-tint: var(--menu-icon-gold);
+}
+
+.crayon-sec-icon-sculpt {
+    background-image: url("editor:Icons/Ruler.svg");
+    background-image-tint: var(--menu-icon-gold);
+}
+
+.crayon-sec-icon-skeleton {
+    background-image: url("editor:Icons/bone_icon.svg");
+    background-image-tint: var(--menu-icon-gold);
+}
+
+.crayon-sec-icon-face {
+    background-image: url("editor:Icons/sparkles.svg");
+    background-image-tint: var(--menu-icon-gold);
+}
+
+.crayon-sec-icon-skin {
+    background-image: url("editor:Icons/material.svg");
+    background-image-tint: var(--menu-icon-gold);
+}
+
+.crayon-sec-icon-hair {
+    background-image: url("editor:Icons/brush.svg");
+    background-image-tint: var(--menu-icon-gold);
+}
+
+.crayon-sec-icon-clothes {
+    background-image: url("editor:Icons/box.svg");
+    background-image-tint: var(--menu-icon-gold);
+}
+
+.crayon-sec-icon-wind {
+    background-image: url("editor:Icons/wind.svg");
+    background-image-tint: var(--menu-icon-gold);
+}
+
+.crayon-sec-icon-animate {
+    background-image: url("editor:Icons/film.svg");
+    background-image-tint: var(--menu-icon-gold);
+}
+
+.crayon-sec-icon-export {
+    background-image: url("editor:Icons/save.svg");
+    background-image-tint: var(--menu-icon-gold);
+}
+
+.crayon-sec-icon-search {
+    background-image: url("editor:Icons/search.svg");
+    background-image-tint: var(--menu-icon-gold);
+}

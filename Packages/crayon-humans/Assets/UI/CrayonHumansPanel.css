@@ -105,11 +105,7 @@
 }
 
 .crayon-search-bar {
-    position: relative;
-    top: unset;
-    right: unset;
-    bottom: unset;
-    left: unset;
+    height: 24px;
     flex-grow: 1;
     flex-shrink: 1;
     min-width: 140px;

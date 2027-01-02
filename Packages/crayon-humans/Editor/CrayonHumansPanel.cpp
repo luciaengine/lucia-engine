@@ -642,6 +642,18 @@ Foldout* CrayonHumansPanel::AddSectionFoldout(UIElement* parent,
     raw->SetTitle(std::string(title));
     raw->AddClass("rp-foldout");
     raw->AddClass("inspector-component-section");
+    if (key == "search_matches") raw->SetIconClass("crayon-sec-icon-search");
+    else if (key == "body_templates") raw->SetIconClass("crayon-sec-icon-body");
+    else if (key == "body_sculpt") raw->SetIconClass("crayon-sec-icon-sculpt");
+    else if (key == "body_rest_pose") raw->SetIconClass("crayon-sec-icon-skeleton");
+    else if (key.starts_with("face_")) raw->SetIconClass("crayon-sec-icon-face");
+    else if (key == "skin_surface") raw->SetIconClass("crayon-sec-icon-skin");
+    else if (key == "skin_lod") raw->SetIconClass("crayon-sec-icon-skeleton");
+    else if (key.starts_with("hair_")) raw->SetIconClass("crayon-sec-icon-hair");
+    else if (key == "clothes_physics") raw->SetIconClass("crayon-sec-icon-wind");
+    else if (key.starts_with("clothes_")) raw->SetIconClass("crayon-sec-icon-clothes");
+    else if (key.starts_with("animate_") || key.starts_with("moves_")) raw->SetIconClass("crayon-sec-icon-animate");
+    else if (key.starts_with("export_")) raw->SetIconClass("crayon-sec-icon-export");
     if (UIElement* titleEl = InspectorDrag::FindChildByClass(raw->GetHeader(), "foldout-title"))
         titleEl->AddClass("inspector-component-section-title");
     raw->SetExpanded(it->second);

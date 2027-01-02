@@ -60,6 +60,13 @@ Foldout* AddSection(UIElement* parent, std::string_view key, std::string_view ti
     raw->SetTitle(std::string(title));
     raw->AddClass("rp-foldout");
     raw->AddClass("inspector-component-section");
+    if (key == "sculpt") raw->SetIconClass("crayon-sec-icon-sculpt");
+    else if (key == "face") raw->SetIconClass("crayon-sec-icon-face");
+    else if (key == "skin") raw->SetIconClass("crayon-sec-icon-skin");
+    else if (key == "hair") raw->SetIconClass("crayon-sec-icon-hair");
+    else if (key == "clothes") raw->SetIconClass("crayon-sec-icon-clothes");
+    else if (key == "animate") raw->SetIconClass("crayon-sec-icon-animate");
+    else if (key == "attribution") raw->SetIconClass("crayon-sec-icon-export");
     if (UIElement* titleEl = InspectorDrag::FindChildByClass(raw->GetHeader(), "foldout-title"))
         titleEl->AddClass("inspector-component-section-title");
     raw->SetExpanded(expanded);
