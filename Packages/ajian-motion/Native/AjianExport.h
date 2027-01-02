@@ -9,9 +9,33 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace GameEngine::AjianMotion
 {
+
+/// Metadata entry for one motion in the MIT upstream Ajian Motion library (`Motions/index.csv`).
+struct AjianCatalogMotion
+{
+    std::string Id;           ///< e.g. "flight/RailDash"
+    std::string Category;     ///< e.g. "flight"
+    std::string Title;        ///< Human-readable title derived from Id suffix
+    std::string Description;  ///< English description from catalog
+    int FeaturedRank = 0;     ///< >0 when highlighted in the upstream featured set
+    int Frames = 0;
+    float DurationSeconds = 0.0f;
+    std::string JsonRelPath;  ///< Relative path under Motions/, e.g. "JSON/flight/RailDash.json"
+    std::string BvhRelPath;   ///< Relative path under Motions/, e.g. "BVH/flight/RailDash.bvh"
+};
+
+/// Parses upstream `Motions/index.csv` (UTF-8 BOM, RFC-4180 quotes) into catalog entries.
+std::vector<AjianCatalogMotion> ParseAjianCatalogCsv(std::string_view csvText);
+
+/// Loads and parses an upstream `Motions/index.csv` file from disk.
+std::vector<AjianCatalogMotion> LoadAjianCatalogFromFile(const std::filesystem::path& path);
+
+/// Builds the raw GitHub URL for a relative path inside upstream `Motions/`, rejecting traversal.
+std::string BuildAjianUpstreamRawUrl(std::string_view relPath);
 
 /// Single entry inside the canonical 51-joint export skeleton table.
 struct AjianJointDescriptor

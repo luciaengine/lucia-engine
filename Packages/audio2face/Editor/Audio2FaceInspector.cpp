@@ -48,7 +48,7 @@ using History = Editor::UndoRedoService;
 using Snapshot = History::SnapshotTarget::Snapshot;
 
 constexpr const char* kInfoCardText =
-    "Runs a clean-room local formant analyzer, 10-emotion post-processor, and PGD 52-channel blendshape solver "
+    "Runs a local formant analyzer, 10-emotion post-processor, and PGD 52-channel blendshape solver "
     "with no bundled neural weights. Configure External Endpoint to route frames to an external NVIDIA "
     "Audio2Face-3D CUDA microservice bridge.";
 

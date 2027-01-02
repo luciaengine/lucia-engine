@@ -175,3 +175,11 @@
 .crayon-action-row {
     gap: 6px;
 }
+
+.crayon-button-group {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}

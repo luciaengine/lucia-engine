@@ -1437,11 +1437,11 @@ HierarchyPanel::HierarchyPanel()
         builder.AddItem("Create/Light/Spot", kCmdCreateLightSpot, MenuItemFlag_None, -91, kIconLightSpot);
         builder.AddItem("Create/Light/Area", kCmdCreateLightArea, MenuItemFlag_None, -90, kIconLightArea);
         builder.AddItem("Create/Light/Ambient", kCmdCreateLightAmbient, MenuItemFlag_None, -88, kIconLightAmbient);
-        builder.AddItem("Create/Terrain", 0, MenuItemFlag_None, -87, EditorIcons::kTerrain);
-        builder.AddItem("Create/Terrain/Terrain (512 m)", kCmdCreateTerrain, MenuItemFlag_None, -87, EditorIcons::kTerrain);
-        builder.AddItem("Create/Terrain/Terrain \xe2\x80\x94 Large (4 km)", kCmdCreateTerrainLarge, MenuItemFlag_None, -87, EditorIcons::kTerrain);
-        builder.AddItem("Create/Terrain/Planet (5 km)", kCmdCreatePlanet5km, MenuItemFlag_None, -86, kIconPlanet);
-        builder.AddItem("Create/Terrain/Planet (50 km)", kCmdCreatePlanet50km, MenuItemFlag_None, -86, kIconPlanet);
+        builder.AddItem("Create/Terrain", 0, MenuItemFlag_None, -88, EditorIcons::kTerrain);
+        builder.AddItem("Create/Terrain/Terrain (512 m)", kCmdCreateTerrain, MenuItemFlag_None, -88, EditorIcons::kTerrain);
+        builder.AddItem("Create/Terrain/Terrain \xe2\x80\x94 Large (4 km)", kCmdCreateTerrainLarge, MenuItemFlag_None, -88, EditorIcons::kTerrain);
+        builder.AddItem("Create/Terrain/Planet (5 km)", kCmdCreatePlanet5km, MenuItemFlag_None, -87, kIconPlanet);
+        builder.AddItem("Create/Terrain/Planet (50 km)", kCmdCreatePlanet50km, MenuItemFlag_None, -87, kIconPlanet);
         builder.AddItem("Create/Camera", kCmdCreateCamera, MenuItemFlag_None, -86, kIconCamera);
         builder.AddItem("Create/Ocean", kCmdCreateOcean, MenuItemFlag_None, -85, EditorIcons::kOcean);
         builder.AddItem("Create/Lake", kCmdCreateLake, MenuItemFlag_None, -84, EditorIcons::kLake);
@@ -1463,6 +1463,8 @@ HierarchyPanel::HierarchyPanel()
         pluginMenuCtx.HasTargetEntity = m_ContextTargetEntity.IsValid() && m_World && m_World->IsValid(m_ContextTargetEntity);
         pluginMenuCtx.EditorCtx = m_Context;
         Editor::EditorPluginRegistry::Get().BuildHierarchyContextMenu(builder, pluginMenuCtx);
+        if (builder.HasPrefix("Create/Animation/"))
+            builder.AddItem("Create/Animation", 0, MenuItemFlag_None, -87, EditorIcons::kFilm);
 
         // Sort By (view-only ordering override for the hierarchy tree).
         {

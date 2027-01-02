@@ -158,6 +158,7 @@ private:
     void OpenPreview();
     std::filesystem::path SelectedOutput();
     std::filesystem::path TaskOutput(const Graph::Node& node) const;
+    std::string ResolveFastPanPreviewPath(const Graph::Node& node);
     void SetStatus(const std::string& status);
 
     void StartUpscale(const std::string& id, size_t preset);
@@ -279,6 +280,14 @@ private:
     std::vector<GenerationTask> m_Tasks;
     FlatMap<std::string, TaskStatus> m_TaskStatus;
     FlatMap<std::string, std::filesystem::path> m_RunImages;
+    struct FastPanPreviewCacheEntry
+    {
+        std::string MediaParameter;
+        std::string ThumbnailPath;
+        bool Requested = false;
+    };
+    FlatMap<std::string, FastPanPreviewCacheEntry> m_FastPanPreviews;
+    uint32_t m_FastPanThumbRequestsThisFrame = 0;
     bool m_OpenComparisonAfterRun = false;
     size_t m_NextTask = 0;
     size_t m_Completed = 0;

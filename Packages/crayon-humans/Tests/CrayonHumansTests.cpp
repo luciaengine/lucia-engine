@@ -67,6 +67,9 @@ TEST(CrayonHumansTests, RestPoseDeltaAndPreviewPosesAndStyles)
         ComputeRestPoseDelta(CrayonRestPose::TPose, CrayonRestPose::APose, Animation::HumanBone::LeftUpperArm);
     const Mathematics::Quaternion roundTrip = (aToT * tToA).Normalized();
     EXPECT_NEAR(std::abs(roundTrip.GetGLM().w), 1.0f, 1e-4f);
+    // In glTF right-handed coordinates (Left = +X), T-Pose -> A-Pose must drop the left arm downward (-Y).
+    const Mathematics::Vector3 loweredLeft = tToA.Rotate(Mathematics::Vector3(1.0f, 0.0f, 0.0f));
+    EXPECT_LT(loweredLeft.y, -0.4f);
 
     const auto styles = GetBuiltInCrayonStylePresets();
     ASSERT_EQ(styles.size(), 3u);
@@ -392,19 +395,19 @@ TEST(CrayonHumansTests, AutoImportedHumanoidStaysUprightWithLegsDown)
         {"UpperChest",     2,  0.00f,  0.12f, 0.00f},
         {"Neck",           3,  0.00f,  0.15f, 0.00f},
         {"Head",           4,  0.00f,  0.10f, 0.00f},
-        {"LeftShoulder",   3, -0.05f,  0.10f, 0.00f},
-        {"LeftUpperArm",   6, -0.13f,  0.00f, 0.00f},
-        {"LeftLowerArm",   7, -0.28f,  0.00f, 0.00f},
-        {"LeftHand",       8, -0.27f,  0.00f, 0.00f},
-        {"RightShoulder",  3,  0.05f,  0.10f, 0.00f},
-        {"RightUpperArm", 10,  0.13f,  0.00f, 0.00f},
-        {"RightLowerArm", 11,  0.28f,  0.00f, 0.00f},
-        {"RightHand",     12,  0.27f,  0.00f, 0.00f},
-        {"LeftUpperLeg",   0, -0.10f,  0.00f, 0.00f},
+        {"LeftShoulder",   3,  0.05f,  0.10f, 0.00f},
+        {"LeftUpperArm",   6,  0.13f,  0.00f, 0.00f},
+        {"LeftLowerArm",   7,  0.28f,  0.00f, 0.00f},
+        {"LeftHand",       8,  0.27f,  0.00f, 0.00f},
+        {"RightShoulder",  3, -0.05f,  0.10f, 0.00f},
+        {"RightUpperArm", 10, -0.13f,  0.00f, 0.00f},
+        {"RightLowerArm", 11, -0.28f,  0.00f, 0.00f},
+        {"RightHand",     12, -0.27f,  0.00f, 0.00f},
+        {"LeftUpperLeg",   0,  0.10f,  0.00f, 0.00f},
         {"LeftLowerLeg",  14,  0.00f, -0.45f, 0.00f},
         {"LeftFoot",      15,  0.00f, -0.45f, 0.00f},
         {"LeftToes",      16,  0.00f, -0.04f, 0.11f},
-        {"RightUpperLeg",  0,  0.10f,  0.00f, 0.00f},
+        {"RightUpperLeg",  0, -0.10f,  0.00f, 0.00f},
         {"RightLowerLeg", 18,  0.00f, -0.45f, 0.00f},
         {"RightFoot",     19,  0.00f, -0.45f, 0.00f},
         {"RightToes",     20,  0.00f, -0.04f, 0.11f},
@@ -479,8 +482,18 @@ TEST(CrayonHumansTests, AutoImportedHumanoidStaysUprightWithLegsDown)
     EXPECT_LT(std::abs(kneeFromHip.z), 0.12f);
 
     const Mathematics::Vector3 elbowFromUpperArm = transformByBone(7u, worldRest[8][0], worldRest[8][1], worldRest[8][2]);
-    EXPECT_LT(elbowFromUpperArm.x, -0.20f);
+    EXPECT_GT(elbowFromUpperArm.x, 0.20f);
+    EXPECT_LT(elbowFromUpperArm.y, worldRest[7][1] - 0.15f);
     EXPECT_LT(std::abs(elbowFromUpperArm.z), 0.12f);
+
+    // Victory Cheer must lift both elbows above shoulder height (not drop them down).
+    comp.PreviewPose = static_cast<std::uint8_t>(CrayonPreviewPose::Victory);
+    world.AddComponentImmediate(entity, comp);
+    system.Update(world, 0.016f);
+    const Mathematics::Vector3 cheerLeftElbow = transformByBone(7u, worldRest[8][0], worldRest[8][1], worldRest[8][2]);
+    const Mathematics::Vector3 cheerRightElbow = transformByBone(11u, worldRest[12][0], worldRest[12][1], worldRest[12][2]);
+    EXPECT_GT(cheerLeftElbow.y, worldRest[7][1] + 0.10f);
+    EXPECT_GT(cheerRightElbow.y, worldRest[11][1] + 0.10f);
 
     CrayonCharacterSystem::ReleaseEntity(world.GetWorldId(), entity);
     skStore.ReleaseRuntime(rtId);

@@ -26,6 +26,7 @@
 #include "Types/FlatSet.h"
 #include "Types/Fnv1a.h"
 #include "Types/StringId.h"
+#include "UI/BackgroundImageCache.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/UIManager.h"
@@ -5265,7 +5266,52 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
             const float sw = nw * m_Zoom;
             const float sh = nh * m_Zoom;
             emitRectRounded(sx, sy, sw, sh, bodyColor, radius);
-            emitRectRounded(sx, sy, sw, std::min(sh, headerHGraph * m_Zoom), headerColor, radius);
+            const float headerH = std::min(sh, headerHGraph * m_Zoom);
+            emitRectRounded(sx, sy, sw, headerH, headerColor, radius);
+            if (m_FastPanPreviewProvider && sw > 12.0f && sh > headerH + 8.0f)
+            {
+                const std::string previewPath = m_FastPanPreviewProvider(node);
+                if (!previewPath.empty())
+                {
+                    UIManager* owner = ctx.Manager ? ctx.Manager : GetOwnerManager();
+                    if (owner && ctx.Textures)
+                    {
+                        uint32_t imgW = 0;
+                        uint32_t imgH = 0;
+                        const uint32_t texSlot = owner->BackgroundImages().TryRegister(
+                            previewPath, "", *ctx.Textures, &imgW, &imgH);
+                        if (texSlot != 0 && imgW > 0 && imgH > 0)
+                        {
+                            const float pad = std::clamp(6.0f * m_Zoom, 1.5f, 8.0f);
+                            const float areaX = sx + pad;
+                            const float areaY = sy + headerH + pad;
+                            const float areaW = std::max(0.0f, sw - 2.0f * pad);
+                            const float areaH = std::max(0.0f, sh - headerH - 2.0f * pad);
+                            if (areaW > 4.0f && areaH > 4.0f)
+                            {
+                                const float imgAspect = static_cast<float>(imgW) / static_cast<float>(imgH);
+                                const float areaAspect = areaW / areaH;
+                                float drawW = areaW;
+                                float drawH = areaH;
+                                if (imgAspect > areaAspect)
+                                    drawH = areaW / imgAspect;
+                                else
+                                    drawW = areaH * imgAspect;
+                                const float drawX = areaX + (areaW - drawW) * 0.5f;
+                                const float drawY = areaY + (areaH - drawH) * 0.5f;
+                                const float imgRadius = std::clamp(4.0f * m_Zoom, 1.0f, 5.0f);
+                                UI::UIPrimitive quad = UI::MakeTexturedQuad(
+                                    drawX * cs, drawY * cs, drawW * cs, drawH * cs, texSlot, 0xFFFFFFFFu);
+                                UI::SetTextureRoundedClip(
+                                    quad, drawX * cs, drawY * cs, drawW * cs, drawH * cs,
+                                    imgRadius * cs, imgRadius * cs, imgRadius * cs, imgRadius * cs,
+                                    imgRadius * cs, imgRadius * cs, imgRadius * cs, imgRadius * cs);
+                                ctx.Emit(quad);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

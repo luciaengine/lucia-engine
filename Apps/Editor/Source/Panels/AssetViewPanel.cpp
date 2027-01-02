@@ -36,7 +36,7 @@ namespace GameEngine {
 
 namespace
 {
-constexpr float kAnimationBadgeWidthPx = 300.0f;
+constexpr float kAnimationBadgeWidthPx = 380.0f;
 constexpr float kAnimationArrowIdleOpacity = 0.28f;
 constexpr float kAnimationArrowHoverOpacity = 1.0f;
 
@@ -508,11 +508,12 @@ void AssetViewPanel::EnsureUi()
     animBadgeBubble->Style()
         .Set(Style::Display, DisplayMode::Flex)
         .Set(Style::Width, StyleLength::Px(kAnimationBadgeWidthPx))
+        .Set(Style::MaxWidth, StyleLength::Percent(94.0f))
         .Set(Style::Height, StyleLength::Px(28.0f))
         .Set(Style::AlignItems, AlignItems::Center)
         .Set(Style::JustifyContent, JustifyContent::Center)
         .Set(Style::FlexDir, FlexDirection::Row)
-        .Set(Style::Gap, StyleLength::Px(6.0f))
+        .Set(Style::Gap, StyleLength::Px(4.0f))
         .Set(Style::PaddingLeft, StyleLength::Px(8.0f))
         .Set(Style::PaddingRight, StyleLength::Px(8.0f))
         .Set(Style::BackgroundColor, 0xFF1C1C1Du)
@@ -573,6 +574,64 @@ void AssetViewPanel::EnsureUi()
         return button;
     };
 
+    auto makeAnimPillIconButton = [](const char* iconPath, const char* tooltip, std::function<void()> onClick) {
+        auto button = std::make_unique<Button>();
+        button->AddClass("icon-button");
+        button->AddClass("inspector-header-history-icon");
+        button->AddClass("asset-view-anim-arrow");
+        button->SetText("");
+        button->SetTooltip(tooltip);
+        button->Style()
+            .Set(Style::Width, StyleLength::Px(22.0f))
+            .Set(Style::Height, StyleLength::Px(22.0f))
+            .Set(Style::MinWidth, StyleLength::Px(22.0f))
+            .Set(Style::MinHeight, StyleLength::Px(22.0f))
+            .Set(Style::PaddingLeft, StyleLength::Px(0.0f))
+            .Set(Style::PaddingRight, StyleLength::Px(0.0f))
+            .Set(Style::AlignItems, AlignItems::Center)
+            .Set(Style::JustifyContent, JustifyContent::Center)
+            .Set(Style::FlexShrink, 0.0f)
+            .Set(Style::BackgroundColor, 0x00000000u)
+            .Set(Style::BorderRadius, CornerRadiiTLTRBRBL{4.0f, 4.0f, 4.0f, 4.0f})
+            .Set(Style::Opacity, kAnimationArrowHoverOpacity)
+            .Set(Style::Cursor, CursorStyle::Pointer);
+        UI::Layout::SetBackgroundPath(*button, iconPath);
+        button->RegisterEventHandler(kEventMouseEnter, [](UIEvent& e) {
+            if (auto* target = e.CurrentTarget)
+            {
+                target->Style().Set(Style::Opacity, kAnimationArrowHoverOpacity);
+                target->Style().Set(Style::BackgroundColor, 0x22FFFFFFu);
+                target->MarkDirty(UIElement::VisualDirty);
+            }
+        });
+        button->RegisterEventHandler(kEventMouseLeave, [](UIEvent& e) {
+            if (auto* target = e.CurrentTarget)
+            {
+                target->Style().Set(Style::BackgroundColor, 0x00000000u);
+                target->MarkDirty(UIElement::VisualDirty);
+            }
+        });
+        button->RegisterEventHandler(kEventButtonClick, [cb = std::move(onClick)](UIEvent&) {
+            if (cb) cb();
+        });
+        return button;
+    };
+
+    auto playPauseButton = makeAnimPillIconButton("Icons/pause.svg", "Play / Pause Animation", [this]() {
+        const bool nextPaused = !ModelThumbnailHandler::IsFocusedAnimationPaused();
+        ModelThumbnailHandler::SetFocusedAnimationPaused(nextPaused);
+        UpdateAnimationPlaybackControls();
+    });
+    m_AnimPlayPauseButton = playPauseButton.get();
+    animBadgeBubble->AddChild(std::move(playPauseButton));
+
+    auto restartButton = makeAnimPillIconButton("Icons/ResetReload.svg", "Restart Animation", [this]() {
+        ModelThumbnailHandler::RestartFocusedAnimation();
+        UpdateAnimationPlaybackControls();
+    });
+    m_AnimRestartButton = restartButton.get();
+    animBadgeBubble->AddChild(std::move(restartButton));
+
     auto prevAnimButton = makeAnimStepButton("Icons/left-arrow.svg", "Previous Animation", -1.0f);
     m_AnimPrevButton = prevAnimButton.get();
     animBadgeBubble->AddChild(std::move(prevAnimButton));
@@ -585,7 +644,7 @@ void AssetViewPanel::EnsureUi()
         .Set(Style::FlexBasis, StyleLength::Px(0.0f))
         .Set(Style::MinWidth, StyleLength::Px(0.0f))
         .Set(Style::Color, 0xFFFFFFFFu)
-        .Set(Style::FontSize, StyleLength::Px(13.0f))
+        .Set(Style::FontSize, StyleLength::Px(12.0f))
         .Set(Style::WhiteSpaceProp, WhiteSpace::NoWrap)
         .Set(Style::TextAlignProp, TextAlign::Center)
         .Set(Style::MarginTop, StyleLength::Px(0.0f))
@@ -599,6 +658,28 @@ void AssetViewPanel::EnsureUi()
     auto nextAnimButton = makeAnimStepButton("Icons/right-arrow.svg", "Next Animation", 1.0f);
     m_AnimNextButton = nextAnimButton.get();
     animBadgeBubble->AddChild(std::move(nextAnimButton));
+
+    auto speedButton = std::make_unique<Button>();
+    speedButton->SetText("1x");
+    speedButton->SetTooltip("Cycle Animation Playback Speed (0.25x - 2x)");
+    speedButton->Style()
+        .Set(Style::Height, StyleLength::Px(20.0f))
+        .Set(Style::MinWidth, StyleLength::Px(36.0f))
+        .Set(Style::PaddingLeft, StyleLength::Px(6.0f))
+        .Set(Style::PaddingRight, StyleLength::Px(6.0f))
+        .Set(Style::AlignItems, AlignItems::Center)
+        .Set(Style::JustifyContent, JustifyContent::Center)
+        .Set(Style::FlexShrink, 0.0f)
+        .Set(Style::FontSize, StyleLength::Px(11.0f))
+        .Set(Style::Color, 0xFFE5E7EBu)
+        .Set(Style::BackgroundColor, 0x33FFFFFFu)
+        .Set(Style::BorderRadius, CornerRadiiTLTRBRBL{10.0f, 10.0f, 10.0f, 10.0f})
+        .Set(Style::Cursor, CursorStyle::Pointer);
+    speedButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+        CycleAnimationSpeed();
+    });
+    m_AnimSpeedButton = speedButton.get();
+    animBadgeBubble->AddChild(std::move(speedButton));
 
     animBadgeRow->AddChild(std::move(animBadgeBubble));
     root->AddChild(std::move(animBadgeRow));
@@ -1276,9 +1357,13 @@ void AssetViewPanel::Update(float dt)
     }
 
     // The preview lane discovers the clips after the first asset selection.
-    if (m_PreviewIsModel && !m_IsVideoPreview && m_AnimLabel && m_AnimLabel->GetText().empty() &&
-        ModelThumbnailHandler::GetFocusedAnimationCount() != 0)
-        UpdateAnimationBadge(ModelThumbnailHandler::GetFocusedAnimationLabel());
+    if (m_PreviewIsModel && !m_IsVideoPreview && m_AnimLabel)
+    {
+        if (m_AnimBaseLabel.empty() && ModelThumbnailHandler::GetFocusedAnimationCount() != 0)
+            UpdateAnimationBadge(ModelThumbnailHandler::GetFocusedAnimationLabel());
+        else if (!m_AnimBaseLabel.empty())
+            UpdateAnimationPlaybackControls();
+    }
 
     if (m_FilterPillSecondsRemaining > 0.0f)
     {
@@ -1724,9 +1809,10 @@ void AssetViewPanel::UpdateAnimationBadge(const std::string& text)
     if (!m_AnimBadgeRow || !m_AnimBadgeBubble || !m_AnimLabel)
         return;
 
-    m_AnimLabel->SetText(text);
+    m_AnimBaseLabel = text;
     if (text.empty())
     {
+        m_AnimLabel->SetText("");
         m_AnimBadgeRow->Style().Set(Style::Display, DisplayMode::None);
         return;
     }
@@ -1739,6 +1825,66 @@ void AssetViewPanel::UpdateAnimationBadge(const std::string& text)
         m_AnimPrevButton->Style().Set(Style::Display, buttonDisplay);
     if (m_AnimNextButton)
         m_AnimNextButton->Style().Set(Style::Display, buttonDisplay);
+    UpdateAnimationPlaybackControls();
+}
+
+void AssetViewPanel::UpdateAnimationPlaybackControls()
+{
+    if (!m_AnimLabel || m_AnimBaseLabel.empty())
+        return;
+
+    const bool paused = ModelThumbnailHandler::IsFocusedAnimationPaused();
+    if (m_AnimPlayPauseButton && paused != m_AnimLastPausedState)
+    {
+        UI::Layout::SetBackgroundPath(*m_AnimPlayPauseButton, paused ? "Icons/play.svg" : "Icons/pause.svg");
+        m_AnimPlayPauseButton->SetTooltip(paused ? "Play Animation" : "Pause Animation");
+        m_AnimPlayPauseButton->MarkDirty(UIElement::VisualDirty);
+        m_AnimLastPausedState = paused;
+    }
+
+    const float speed = ModelThumbnailHandler::GetFocusedAnimationSpeed();
+    if (m_AnimSpeedButton && std::fabs(speed - m_AnimLastSpeedValue) > 1e-3f)
+    {
+        std::ostringstream ss;
+        if (std::fabs(speed - std::round(speed)) < 0.01f)
+            ss << static_cast<int>(std::round(speed)) << "x";
+        else
+            ss << std::fixed << std::setprecision(speed < 0.5f ? 2 : 1) << speed << "x";
+        m_AnimSpeedButton->SetText(ss.str());
+        m_AnimLastSpeedValue = speed;
+    }
+
+    float curSec = 0.0f;
+    float durSec = 0.0f;
+    if (ModelThumbnailHandler::GetFocusedAnimationProgress(curSec, durSec))
+    {
+        std::ostringstream ss;
+        ss << m_AnimBaseLabel << "  " << std::fixed << std::setprecision(1) << curSec << "/" << durSec << "s";
+        const std::string formatted = ss.str();
+        if (m_AnimLabel->GetText() != formatted)
+            m_AnimLabel->SetText(formatted);
+    }
+    else if (m_AnimLabel->GetText() != m_AnimBaseLabel)
+    {
+        m_AnimLabel->SetText(m_AnimBaseLabel);
+    }
+}
+
+void AssetViewPanel::CycleAnimationSpeed()
+{
+    constexpr float kSpeeds[] = {0.25f, 0.5f, 1.0f, 1.5f, 2.0f};
+    const float current = ModelThumbnailHandler::GetFocusedAnimationSpeed();
+    size_t nextIdx = 0;
+    for (size_t i = 0; i < std::size(kSpeeds); ++i)
+    {
+        if (current + 0.01f < kSpeeds[i])
+        {
+            nextIdx = i;
+            break;
+        }
+    }
+    ModelThumbnailHandler::SetFocusedAnimationSpeed(kSpeeds[nextIdx]);
+    UpdateAnimationPlaybackControls();
 }
 
 void AssetViewPanel::StepAnimation(float deltaSteps)

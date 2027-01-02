@@ -4,6 +4,7 @@
 #include "AjianGaitController.h"
 #include "AjianMotionBridge.h"
 #include "AjianMotionComponent.h"
+#include "AjianMotionPreview.h"
 #include "AjianMotionSceneSchema.h"
 #include "AjianMotionSystem.h"
 #include "AjianPoseReconstructor.h"
@@ -213,19 +214,19 @@ TEST(AjianMotionTests, AutoImportedHumanoidStaysUprightWithLegsDown)
         {"UpperChest",     2,  0.00f,  0.12f, 0.00f},
         {"Neck",           3,  0.00f,  0.15f, 0.00f},
         {"Head",           4,  0.00f,  0.10f, 0.00f},
-        {"LeftShoulder",   3, -0.05f,  0.10f, 0.00f},
-        {"LeftUpperArm",   6, -0.13f,  0.00f, 0.00f},
-        {"LeftLowerArm",   7, -0.28f,  0.00f, 0.00f},
-        {"LeftHand",       8, -0.27f,  0.00f, 0.00f},
-        {"RightShoulder",  3,  0.05f,  0.10f, 0.00f},
-        {"RightUpperArm", 10,  0.13f,  0.00f, 0.00f},
-        {"RightLowerArm", 11,  0.28f,  0.00f, 0.00f},
-        {"RightHand",     12,  0.27f,  0.00f, 0.00f},
-        {"LeftUpperLeg",   0, -0.10f,  0.00f, 0.00f},
+        {"LeftShoulder",   3,  0.05f,  0.10f, 0.00f},
+        {"LeftUpperArm",   6,  0.13f,  0.00f, 0.00f},
+        {"LeftLowerArm",   7,  0.28f,  0.00f, 0.00f},
+        {"LeftHand",       8,  0.27f,  0.00f, 0.00f},
+        {"RightShoulder",  3, -0.05f,  0.10f, 0.00f},
+        {"RightUpperArm", 10, -0.13f,  0.00f, 0.00f},
+        {"RightLowerArm", 11, -0.28f,  0.00f, 0.00f},
+        {"RightHand",     12, -0.27f,  0.00f, 0.00f},
+        {"LeftUpperLeg",   0,  0.10f,  0.00f, 0.00f},
         {"LeftLowerLeg",  14,  0.00f, -0.45f, 0.00f},
         {"LeftFoot",      15,  0.00f, -0.45f, 0.00f},
         {"LeftToes",      16,  0.00f, -0.04f, 0.11f},
-        {"RightUpperLeg",  0,  0.10f,  0.00f, 0.00f},
+        {"RightUpperLeg",  0, -0.10f,  0.00f, 0.00f},
         {"RightLowerLeg", 18,  0.00f, -0.45f, 0.00f},
         {"RightFoot",     19,  0.00f, -0.45f, 0.00f},
         {"RightToes",     20,  0.00f, -0.04f, 0.11f},
@@ -299,7 +300,8 @@ TEST(AjianMotionTests, AutoImportedHumanoidStaysUprightWithLegsDown)
     EXPECT_LT(std::abs(kneeFromHip.z), 0.12f);
 
     const Mathematics::Vector3 elbowFromUpperArm = transformByBone(7u, worldRest[8][0], worldRest[8][1], worldRest[8][2]);
-    EXPECT_LT(elbowFromUpperArm.x, -0.20f);
+    EXPECT_GT(elbowFromUpperArm.x, 0.15f);
+    EXPECT_LT(elbowFromUpperArm.y, worldRest[7][1] - 0.15f);
     EXPECT_LT(std::abs(elbowFromUpperArm.z), 0.12f);
 
     AjianMotionSystem::ReleaseEntity(world.GetWorldId(), entity);
@@ -533,4 +535,100 @@ TEST(AjianMotionTests, FileImportExportAndUpstreamFlatPosesJsonWork)
 
     std::error_code ec;
     std::filesystem::remove_all(tmpDir, ec);
+}
+
+TEST(AjianMotionTests, CatalogCsvParserAndCamelCaseCentimeterBvhImport)
+{
+    const std::string sampleCsv =
+        "\xEF\xBB\xBFID,EN,\xE7\xAE\x80,\xE6\x97\xA5,featured,frames,seconds,sameBodyAs,json,bvh,shaJ,shaB\r\n"
+        "shop/WrapGift,\"Fold tissue, close box and tie ribbon\",,,38,532,8.85,,JSON/shop/WrapGift.json,BVH/shop/WrapGift.bvh,a,b\r\n";
+    const auto parsed = ParseAjianCatalogCsv(sampleCsv);
+    ASSERT_EQ(parsed.size(), 1u);
+    EXPECT_EQ(parsed[0].Id, "shop/WrapGift");
+    EXPECT_EQ(parsed[0].Category, "shop");
+    EXPECT_EQ(parsed[0].Title, "Wrap Gift");
+    EXPECT_EQ(parsed[0].Description, "Fold tissue, close box and tie ribbon");
+    EXPECT_EQ(parsed[0].FeaturedRank, 38);
+    EXPECT_EQ(parsed[0].Frames, 532);
+    EXPECT_NEAR(parsed[0].DurationSeconds, 8.85f, 1e-3f);
+    EXPECT_EQ(BuildAjianUpstreamRawUrl("../evil"), "");
+    EXPECT_NE(BuildAjianUpstreamRawUrl(parsed[0].BvhRelPath).find("BVH/shop/WrapGift.bvh"), std::string::npos);
+
+    const std::filesystem::path indexPath =
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "Assets" / "Motions" / "index.csv";
+    const auto fullCatalog = LoadAjianCatalogFromFile(indexPath);
+    EXPECT_EQ(fullCatalog.size(), 500u);
+
+    // Upstream camelCase centimeter left-handed BVH snippet.
+    const std::string upstreamBvh =
+        "HIERARCHY\n"
+        "ROOT hips\n{\n"
+        "  OFFSET 0.0 96.0 0.0\n"
+        "  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n"
+        "  JOINT leftUpperArm\n  {\n"
+        "    OFFSET -13.0 0.0 0.0\n"
+        "    CHANNELS 3 Zrotation Xrotation Yrotation\n"
+        "    JOINT leftLowerArm\n    {\n"
+        "      OFFSET -10.8 -20.7 0.0\n"
+        "      CHANNELS 3 Zrotation Xrotation Yrotation\n"
+        "      End Site\n      {\n        OFFSET -10.0 -15.0 0.0\n      }\n"
+        "    }\n"
+        "  }\n"
+        "}\n"
+        "MOTION\nFrames: 1\nFrame Time: 0.033333\n"
+        "10.0 96.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0\n";
+    AjianMotionClip clip;
+    std::string err;
+    ASSERT_TRUE(ImportClipFromBvh(upstreamBvh, clip, &err)) << err;
+    ASSERT_EQ(clip.Frames.size(), 1u);
+    EXPECT_NEAR(clip.Frames[0].Pose.RootTranslation.x, -0.10f, 1e-3f);
+    EXPECT_NEAR(clip.Frames[0].Pose.RootTranslation.y, 0.96f, 1e-3f);
+    const Mathematics::Vector3 dropped =
+        clip.Frames[0].Pose.GetRotation(Animation::HumanBone::LeftUpperArm).Rotate(Mathematics::Vector3(1.0f, 0.0f, 0.0f));
+    EXPECT_LT(dropped.y, -0.5f);
+}
+
+TEST(AjianMotionTests, PreviewBuilderProducesAnimatedGlbAndSkeletonThumbnail)
+{
+    AjianGaitParams params;
+    params.StrideLength = 0.78f;
+    params.CadenceHz = 1.6f;
+    const AjianMotionClip clip = BuildClipFromGait(AjianGaitMode::Walk, params, 1.0f, 24.0f, "WalkPreview");
+    ASSERT_GE(clip.Frames.size(), 20u);
+
+    const std::vector<std::uint8_t> glb = Preview::BuildAjianAnimatedHumanoidGlb(clip, "WalkPreview");
+    ASSERT_GT(glb.size(), 28u);
+    std::uint32_t magic = 0;
+    std::uint32_t version = 0;
+    std::uint32_t totalLen = 0;
+    std::uint32_t jsonLen = 0;
+    std::uint32_t jsonType = 0;
+    std::memcpy(&magic, glb.data() + 0, 4);
+    std::memcpy(&version, glb.data() + 4, 4);
+    std::memcpy(&totalLen, glb.data() + 8, 4);
+    std::memcpy(&jsonLen, glb.data() + 12, 4);
+    std::memcpy(&jsonType, glb.data() + 16, 4);
+    EXPECT_EQ(magic, 0x46546C67u);
+    EXPECT_EQ(version, 2u);
+    EXPECT_EQ(totalLen, glb.size());
+    EXPECT_EQ(jsonType, 0x4E4F534Au);
+
+    const std::string jsonText(reinterpret_cast<const char*>(glb.data() + 20), jsonLen);
+    const nlohmann::json doc = nlohmann::json::parse(jsonText);
+    ASSERT_TRUE(doc.contains("animations"));
+    ASSERT_EQ(doc["animations"].size(), 1u);
+    EXPECT_EQ(doc["animations"][0]["name"], "WalkPreview");
+    EXPECT_GE(doc["animations"][0]["channels"].size(), 22u);
+    EXPECT_EQ(doc["skins"][0]["joints"].size(), 22u);
+
+    std::vector<std::uint8_t> rgba;
+    ASSERT_TRUE(Preview::RenderAjianMotionThumbnail(clip, 128u, rgba));
+    ASSERT_EQ(rgba.size(), 128u * 128u * 4u);
+    std::size_t brightSkeletonPixels = 0u;
+    for (std::size_t i = 0; i < rgba.size(); i += 4u)
+    {
+        if (rgba[i + 0] > 70u && rgba[i + 1] > 170u && rgba[i + 2] > 180u)
+            ++brightSkeletonPixels;
+    }
+    EXPECT_GT(brightSkeletonPixels, 80u);
 }

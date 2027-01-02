@@ -333,7 +333,10 @@ void ModelThumbnailHandler::SetOrbitFocusFromEngineName(const std::string& engin
     if (TryParseGuidFromEngineName(engineName, guid, listStatic) && !listStatic)
     {
         if (guid != s_OrbitFocusGuid)
+        {
             ResetFocusedPreviewPitch();
+            s_FocusedAnimationPaused = false;
+        }
         s_OrbitFocusGuid = guid;
     }
     ResetFocusedPreviewZoom();
@@ -798,6 +801,90 @@ size_t ModelThumbnailHandler::GetFocusedAnimationCount()
     }
 
     return 0;
+}
+
+void ModelThumbnailHandler::SetFocusedAnimationPaused(bool paused)
+{
+    s_FocusedAnimationPaused = paused;
+    if (paused || !s_Instance || s_OrbitFocusGuid.IsNull())
+        return;
+
+    const GUID focusedGuid = s_OrbitFocusGuid;
+    for (auto& [windowId, ws] : s_Instance->m_Windows)
+    {
+        (void)windowId;
+        auto itSlot = ws.guidToSlot.find(focusedGuid);
+        if (itSlot == ws.guidToSlot.end() || itSlot->second >= ws.slots.size())
+            continue;
+        Slot& slot = ws.slots[itSlot->second];
+        if (!slot.occupied)
+            continue;
+        slot.needsOrbitRerender = true;
+        EnqueuePending(ws, focusedGuid, false);
+    }
+}
+
+bool ModelThumbnailHandler::IsFocusedAnimationPaused()
+{
+    return s_FocusedAnimationPaused;
+}
+
+void ModelThumbnailHandler::SetFocusedAnimationSpeed(float speed)
+{
+    s_FocusedAnimationSpeed = std::clamp(speed, 0.1f, 4.0f);
+}
+
+float ModelThumbnailHandler::GetFocusedAnimationSpeed()
+{
+    return s_FocusedAnimationSpeed;
+}
+
+void ModelThumbnailHandler::RestartFocusedAnimation()
+{
+    if (!s_Instance || s_OrbitFocusGuid.IsNull())
+        return;
+
+    const GUID focusedGuid = s_OrbitFocusGuid;
+    for (auto& [windowId, ws] : s_Instance->m_Windows)
+    {
+        (void)windowId;
+        auto itSlot = ws.guidToSlot.find(focusedGuid);
+        if (itSlot == ws.guidToSlot.end() || itSlot->second >= ws.slots.size())
+            continue;
+        Slot& slot = ws.slots[itSlot->second];
+        if (!slot.occupied)
+            continue;
+        slot.animTime = 0.0f;
+        slot.needsOrbitRerender = true;
+        EnqueuePending(ws, focusedGuid, false);
+    }
+}
+
+bool ModelThumbnailHandler::GetFocusedAnimationProgress(float& outTimeSeconds, float& outDurationSeconds)
+{
+    outTimeSeconds = 0.0f;
+    outDurationSeconds = 0.0f;
+    if (!s_Instance || s_OrbitFocusGuid.IsNull())
+        return false;
+
+    const GUID focusedGuid = s_OrbitFocusGuid;
+    for (auto& [windowId, ws] : s_Instance->m_Windows)
+    {
+        (void)windowId;
+        auto itSlot = ws.guidToSlot.find(focusedGuid);
+        if (itSlot == ws.guidToSlot.end() || itSlot->second >= ws.slots.size())
+            continue;
+        const Slot& slot = ws.slots[itSlot->second];
+        if (!slot.occupied || !slot.animClip || !slot.animClip->IsLoaded())
+            return false;
+        const float dur = slot.animClip->GetDuration();
+        if (dur <= 0.0f)
+            return false;
+        outDurationSeconds = dur;
+        outTimeSeconds = std::clamp(slot.animTime, 0.0f, dur);
+        return true;
+    }
+    return false;
 }
 
 void ModelThumbnailHandler::SetExternalAnimationPreview(const std::filesystem::path& modelPath,

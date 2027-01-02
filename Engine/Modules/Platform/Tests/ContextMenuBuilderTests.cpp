@@ -190,6 +190,42 @@ TEST(ContextMenuBuilderTests, AppliesIconToCommandlessSubmenu)
 }
 
 
+TEST(ContextMenuBuilderTests, HasPrefixAndPlacesAnimationParentBelowTerrainWithIcon)
+{
+    FakeContextMenu menu;
+    ContextMenuBuilder builder;
+    builder.AddItem("Create/Terrain", 0u, MenuItemFlag_None, -88, "editor:Icons/terrain.svg");
+    builder.AddItem("Create/Terrain/Terrain (512 m)", 10u, MenuItemFlag_None, -88);
+    builder.AddItem("Create/Camera", 11u, MenuItemFlag_None, -86);
+    builder.AddItem("Create/Animation/Ajian Motion Rig", 12u, MenuItemFlag_None, -80);
+    builder.AddItem("Create/Animation/Crayon Character", 13u, MenuItemFlag_None, -79);
+
+    EXPECT_TRUE(builder.HasPrefix("Create/Animation/"));
+    EXPECT_FALSE(builder.HasPrefix("Create/Missing/"));
+    builder.AddItem("Create/Animation", 0u, MenuItemFlag_None, -87, "editor:Icons/film.svg");
+    builder.Build(&menu, /*SortByPriorityThenPath=*/true);
+
+    ASSERT_EQ(menu.m_SubMenus.size(), 3u);
+    EXPECT_EQ(menu.m_SubMenus[0].title, "Create");
+    EXPECT_EQ(menu.m_SubMenus[1].title, "Terrain");
+    EXPECT_EQ(menu.m_SubMenus[2].title, "Animation");
+    EXPECT_EQ(menu.m_SubMenus[2].parentId, menu.m_SubMenus[0].id);
+
+    const uint32_t animationId = menu.m_SubMenus[2].id;
+    bool foundAnimationIcon = false;
+    for (const auto& [id, icon] : menu.m_SubMenuIcons)
+    {
+        if (id == animationId && icon == "editor:Icons/film.svg")
+            foundAnimationIcon = true;
+    }
+    EXPECT_TRUE(foundAnimationIcon);
+
+    ASSERT_EQ(menu.m_Items.size(), 4u);
+    EXPECT_EQ(menu.m_Items[1].title, "Camera");
+    EXPECT_EQ(menu.m_Items[2].parentId, animationId);
+    EXPECT_EQ(menu.m_Items[3].parentId, animationId);
+}
+
 TEST(ContextMenuBuilderTests, GivesAnItemItsShortcutText)
 {
     FakeContextMenu menu;

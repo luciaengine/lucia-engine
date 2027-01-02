@@ -45,6 +45,14 @@ struct EditorAssetActions
     /// then; meanwhile the element carries kThumbnailPendingClass, and kThumbnailUnavailableClass
     /// when there is no picture.
     std::function<void(UIElement& element, const std::filesystem::path& image)> ShowImage;
+    /// Returns a cached downscaled thumbnail file path for `asset` (never a full-size source stand-in
+    /// or live "engine:" target) when already ready; otherwise schedules generation asynchronously
+    /// and invokes `onReady(path)` on `postTarget`'s UI thread if `postTarget` still exists.
+    std::function<std::string(UIElement& postTarget,
+                              const std::filesystem::path& asset,
+                              int sizePx,
+                              std::function<void(const std::string&)> onReady)>
+        RequestThumbnailPath;
     /// Opens `asset` the way an Assets browser double-click does (a material is selected with the
     /// Inspector brought forward, a graph opens in its graph panel, a file nothing in the editor
     /// takes goes to the operating system's application).

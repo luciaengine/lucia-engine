@@ -8,7 +8,7 @@
       <Button id="KmSpawnAllFiveButton" class="small secondary km-action-btn" text="Spawn All 5 Animation Demos" tooltip="Spawn a showcase stage with five articulated humanoids running AjianMotion, NekoAnimator, CrayonHumans, KimodoMotion, and Audio2Face side by side." />
     </UIElement>
   </UIElement>
-  <CollapsibleInfoCard id="KmInfoCard" text="Clean-room local two-stage kinematic synthesis (Stage 1 root trajectory planning, Stage 2 constraint-conditioned full-body articulation) runs out of the box for SOMA-77, SOMA-30 Core, and G1-34 skeletons. Switch Model Version to Remote PyTorch Server and configure External Endpoint to delegate to a user-run diffusion server. SMPL-X, Llama-3, and neural checkpoints are never bundled." />
+  <CollapsibleInfoCard id="KmInfoCard" text="Local two-stage kinematic synthesis (Stage 1 root trajectory planning, Stage 2 constraint-conditioned full-body articulation) runs out of the box for SOMA-77, SOMA-30 Core, and G1-34 skeletons. Switch Model Version to Remote PyTorch Server and configure External Endpoint to delegate to a user-run diffusion server. SMPL-X, Llama-3, and neural checkpoints are never bundled." />
   <Label id="KmStatusLabel" class="km-status" text="Ready. Select an example, author constraints, or click Generate." />
   <UIElement class="km-toolbar-row">
     <Button id="KmPrevFrameButton" class="small secondary km-action-btn" text="Prev Frame" tooltip="Step backward one frame on the motion timeline." />

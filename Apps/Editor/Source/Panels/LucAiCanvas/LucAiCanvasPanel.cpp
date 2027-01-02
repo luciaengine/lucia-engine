@@ -765,6 +765,7 @@ void LucAiCanvasPanel::ApplyBoardModel(Graph::Model model)
     model.Viewport = m_Graph.Viewport;
     m_Graph = std::move(model);
     m_TaskStatus.Clear();
+    m_FastPanPreviews.Clear();
     if (auto* canvas = m_Canvas.Get())
     {
         const bool grid = m_Graph.Extensions.GetBool(kShowGrid);
@@ -1104,6 +1105,9 @@ void LucAiCanvasPanel::BindLayout()
                 map->MarkDirty(UIElement::VisualDirty);
         });
         canvas->SetFrameSafeInsets(0.f, 0.f, 0.f, 72.f);
+        canvas->SetFastPanPreviewProvider([this](const Graph::Node& node) {
+            return ResolveFastPanPreviewPath(node);
+        });
         const auto initialResult = std::ranges::find_if(m_Graph.Nodes, [this](const Graph::Node& node) {
             return IsGenerator(node) && !TaskOutput(node).empty();
         });
@@ -1548,6 +1552,7 @@ void LucAiCanvasPanel::SwitchBoard(std::string room)
     m_SharedBoardId = std::move(room);
     m_Dirty = false;
     m_TaskStatus.Clear();
+    m_FastPanPreviews.Clear();
     m_RunImages.Clear();
     m_PreviewPath.clear();
     m_CompareNodeId.clear();
@@ -1586,6 +1591,7 @@ void LucAiCanvasPanel::LoadWorkflow()
     m_WorkflowPath = m_SharedBoardId.empty() ? paths.projectEditorRoot / kWorkflowFile :
         paths.projectEditorRoot / "SharedBoards" / (m_SharedBoardId + ".graph");
     m_Graph = {};
+    m_FastPanPreviews.Clear();
     m_WorkflowReadable = true;
     m_Graph.KindId = kGraphKind;
 
@@ -4155,6 +4161,55 @@ std::filesystem::path LucAiCanvasPanel::SelectedOutput()
     return node ? TaskOutput(*node) : std::filesystem::path{};
 }
 
+std::string LucAiCanvasPanel::ResolveFastPanPreviewPath(const Graph::Node& node)
+{
+    if (node.Id.empty() || node.TypeId == kPrompt || node.TypeId == kNote)
+        return {};
+    const std::string param = (node.TypeId == kAsset) ? Parameter(node, kFile) : OutputParameter(node);
+    if (param.empty() || IsAudioFile(PathFromUtf8(param)))
+        return {};
+
+    if (const auto* cached = m_FastPanPreviews.Find(node.Id); cached && cached->MediaParameter == param)
+    {
+        if (!cached->ThumbnailPath.empty())
+            return cached->ThumbnailPath;
+        if (cached->Requested)
+            return {};
+    }
+
+    const auto& requestThumb = GetEditorAssetActions().RequestThumbnailPath;
+    if (!requestThumb)
+        return {};
+
+    constexpr uint32_t kMaxNewRequestsPerFrame = 8u;
+    if (m_FastPanThumbRequestsThisFrame >= kMaxNewRequestsPerFrame)
+        return {};
+
+    const std::filesystem::path resolved = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(param));
+    if (resolved.empty())
+        return {};
+
+    m_FastPanPreviews.InsertOrAssign(node.Id, FastPanPreviewCacheEntry{param, {}, true});
+    ++m_FastPanThumbRequestsThisFrame;
+
+    const std::string immediate = requestThumb(
+        *this, resolved, 128,
+        [this, nodeId = node.Id, param](const std::string& thumbPath) {
+            auto* entry = m_FastPanPreviews.Find(nodeId);
+            if (!entry || entry->MediaParameter != param)
+                return;
+            entry->ThumbnailPath = thumbPath;
+            if (auto* canvas = m_Canvas.Get())
+                canvas->MarkDirty(UIElement::VisualDirty);
+        });
+    if (!immediate.empty())
+    {
+        if (auto* entry = m_FastPanPreviews.Find(node.Id); entry && entry->MediaParameter == param)
+            entry->ThumbnailPath = immediate;
+    }
+    return immediate;
+}
+
 std::filesystem::path LucAiCanvasPanel::TaskOutput(const Graph::Node& node) const
 {
     return ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(OutputParameter(node)));
@@ -4453,6 +4508,7 @@ void LucAiCanvasPanel::QueueTasks(std::vector<GenerationTask> tasks, bool select
     m_OpenComparisonAfterRun = selectedOnly && compareTake;
     if (!selectedOnly)
         m_TaskStatus.Clear();
+    m_FastPanPreviews.Clear();
     m_RunImages.Clear();
     m_NextTask = m_Completed = m_Succeeded = 0;
     for (const auto& task : m_Tasks)
@@ -4666,6 +4722,7 @@ void LucAiCanvasPanel::FinishRun()
 
 void LucAiCanvasPanel::Update()
 {
+    m_FastPanThumbRequestsThisFrame = 0;
     if (m_SpeechInput)
         m_SpeechInput->Poll();
     const auto* manager = GetOwnerManager();

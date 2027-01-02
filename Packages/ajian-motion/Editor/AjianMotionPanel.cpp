@@ -3,6 +3,7 @@
 #include "AjianExport.h"
 #include "AjianGaitController.h"
 #include "AjianMotionDemoRig.h"
+#include "AjianMotionLibrary.h"
 
 #include "Assets/AssetManager.h"
 #include "Components/HierarchyQueries.h"
@@ -330,6 +331,7 @@ AjianMotionPanel::AjianMotionPanel()
       m_Alive(std::make_shared<bool>(true))
 {
     m_SectionExpanded["library"] = true;
+    m_SectionExpanded["catalog"] = true;
     m_SectionExpanded["playback"] = true;
     m_SectionExpanded["stride"] = true;
     m_SectionExpanded["gestures"] = true;
@@ -781,6 +783,96 @@ void AjianMotionPanel::PopulateMotionList()
     }
 }
 
+void AjianMotionPanel::SelectCatalogMotion(const std::string& motionId)
+{
+    const auto& catalog = GetAjianCatalogMotions();
+    const auto it = std::find_if(catalog.begin(), catalog.end(),
+                                 [&](const AjianCatalogMotion& m) { return m.Id == motionId; });
+    if (it == catalog.end())
+        return;
+    const AjianCatalogMotion item = *it;
+    if (IsAjianLibraryMotionCached(item))
+    {
+        LoadMotionFromPath(GetAjianLibraryCachePath(item).generic_string());
+        PopulateCatalogList();
+        return;
+    }
+
+    SetStatus("Downloading MIT motion " + item.Title + "…");
+    std::weak_ptr<bool> alive = m_Alive;
+    FetchAjianLibraryMotionAsync(
+        item,
+        [this, alive, item](bool ok, const std::filesystem::path& localPath, const std::string& error) {
+            PostSafeAction([this, alive, item, ok, localPath, error] {
+                if (!alive.lock())
+                    return;
+                if (!ok)
+                {
+                    SetStatus("Download failed for " + item.Title + ": " + error);
+                    return;
+                }
+                Editor::EditorSceneCommands::Get().RegisterImportedAssets({localPath});
+                LoadMotionFromPath(localPath.generic_string());
+                PopulateCatalogList();
+            });
+        });
+}
+
+void AjianMotionPanel::PopulateCatalogList()
+{
+    if (!m_CatalogListHost)
+        return;
+    m_CatalogListHost->RemoveAllChildren();
+
+    const auto& catalog = GetAjianCatalogMotions();
+    constexpr std::size_t kMaxShown = 60u;
+    std::size_t totalMatches = 0u;
+    std::size_t shown = 0u;
+    for (const AjianCatalogMotion& item : catalog)
+    {
+        if (!MatchesAjianCatalogFilter(item, m_CatalogSearchQuery, m_CatalogCategoryFilter))
+            continue;
+        ++totalMatches;
+        if (shown >= kMaxShown)
+            continue;
+        ++shown;
+
+        const bool cached = IsAjianLibraryMotionCached(item);
+        auto btn = std::make_unique<Button>();
+        btn->AddClass("small");
+        btn->AddClass("secondary");
+        btn->AddClass("ajian-motion-item");
+        if (m_Draft.UseClipPlayback && !m_Draft.GetClipPathView().empty() &&
+            m_Draft.GetClipPathView().find(item.BvhRelPath) != std::string_view::npos)
+            btn->AddClass("ajian-motion-item-active");
+        std::string label = "[" + item.Category + "] " + item.Title + " · " +
+                            FormatFixed(item.DurationSeconds, 1) + "s";
+        if (cached)
+            label += " [Cached]";
+        btn->SetText(label);
+        btn->SetTooltip(item.Id + " (MIT) — " + item.Description +
+                        (cached ? " (Click to play)" : " (Click to download & play)"));
+        const std::string id = item.Id;
+        btn->SetOnClick([this, id](UIEvent&) { SelectCatalogMotion(id); });
+        m_CatalogListHost->AddChild(std::move(btn));
+    }
+
+    if (totalMatches == 0u)
+    {
+        auto empty = std::make_unique<Label>();
+        empty->AddClass("ajian-empty-list");
+        empty->SetText(catalog.empty() ? "Catalog index.csv not found." : "No matching MIT library motions.");
+        m_CatalogListHost->AddChild(std::move(empty));
+    }
+    if (m_CatalogCountReadout)
+    {
+        std::string text = std::to_string(totalMatches) + " / " + std::to_string(catalog.size()) + " motions";
+        if (totalMatches > kMaxShown)
+            text += " (showing first " + std::to_string(kMaxShown) + ")";
+        m_CatalogCountReadout->SetText(text);
+    }
+}
+
 void AjianMotionPanel::RebuildControls()
 {
     auto* host = FindById<UIElement>("AjianControlsHost"_sid).Get();
@@ -788,6 +880,8 @@ void AjianMotionPanel::RebuildControls()
         return;
     InspectorDrag::FinalizeAndClearLabelDragState();
     m_MotionListHost = nullptr;
+    m_CatalogListHost = nullptr;
+    m_CatalogCountReadout = nullptr;
     m_MotionNoteCard = nullptr;
     m_ElapsedReadout = nullptr;
     m_MappedBonesReadout = nullptr;
@@ -801,7 +895,7 @@ void AjianMotionPanel::RebuildControls()
         fold->SetTitle(title);
         fold->AddClass("rp-foldout");
         fold->AddClass("inspector-component-section");
-        if (key == "library") fold->SetIconClass("ajian-sec-icon-library");
+        if (key == "library" || key == "catalog") fold->SetIconClass("ajian-sec-icon-library");
         else if (key == "playback") fold->SetIconClass("ajian-sec-icon-playback");
         else if (key == "stride") fold->SetIconClass("ajian-sec-icon-stride");
         else if (key == "gestures") fold->SetIconClass("ajian-sec-icon-gestures");
@@ -847,16 +941,54 @@ void AjianMotionPanel::RebuildControls()
         body->AddChild(std::move(listScroll));
         PopulateMotionList();
 
-        InspectorUI::AddActionRowButtons(
-            body, "ajian-library-actions",
-            {
-                {"Freeform Gait", "Exit preset mode and evaluate procedural gait directly", [this] {
-                    SetFreeformGaitMode();
-                }},
-            });
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(
+                body, "ajian-library-actions",
+                {
+                    {"Freeform Gait", "Exit preset mode and evaluate procedural gait directly", [this] {
+                        SetFreeformGaitMode();
+                    }},
+                }))
+            cell->AddClass("ajian-button-group");
 
         m_MotionNoteCard = InspectorUI::AddInfoCard(body, FormatActiveMotionNote(m_Draft));
         m_SolverReadout = InspectorUI::AddReadoutRow(body, "Active Solver", nullptr, "Procedural Gait", nullptr);
+    }
+
+    // 1b. Upstream 500-Motion MIT Library (commercial use permitted, fetched on demand)
+    if (UIElement* body = makeFoldout("catalog", "Motion Library (500 MIT Motions)"))
+    {
+        InspectorUI::AddInfoCard(
+            body,
+            "All 500 standalone BVH motion tracks are MIT-licensed (commercial use allowed). Clicking an uncached clip downloads it once into Assets/Exports/AjianMotion/Library/.");
+        auto search = std::make_unique<SearchFieldWithFilter>();
+        SearchFieldWithFilter* searchRaw = search.get();
+        searchRaw->AddClass("ajian-inspector-search");
+        searchRaw->SetPlaceholder("Search 500 MIT motions (e.g. swim, vault, wave)");
+        searchRaw->SetFilterOptions(BuildAjianCatalogCategoryOptions(), 0);
+        searchRaw->SetValue(m_CatalogSearchQuery);
+        searchRaw->SetOnQueryChanging([this](const std::string& q) {
+            m_CatalogSearchQuery = q;
+            PopulateCatalogList();
+        });
+        searchRaw->SetOnQueryChanged([this](const std::string& q) {
+            m_CatalogSearchQuery = q;
+            PopulateCatalogList();
+        });
+        searchRaw->SetOnFilterChanged([this](const std::string& cat) {
+            m_CatalogCategoryFilter = cat.empty() ? "all" : cat;
+            PopulateCatalogList();
+        });
+        body->AddChild(std::move(search));
+        m_CatalogCountReadout = InspectorUI::AddReadoutRow(body, "Catalog Matches", nullptr, "500 motions", nullptr);
+
+        auto catScroll = std::make_unique<ScrollView>();
+        catScroll->AddClass("ajian-motion-scroll");
+        auto catList = std::make_unique<UIElement>();
+        catList->AddClass("ajian-motion-list");
+        m_CatalogListHost = catList.get();
+        catScroll->AddContent(std::move(catList));
+        body->AddChild(std::move(catScroll));
+        PopulateCatalogList();
     }
 
     // 2. Timeline & Playback
@@ -1087,21 +1219,22 @@ void AjianMotionPanel::RebuildControls()
         addSlider(body, "Right Foot Z", m_Draft.SparseRightFootTarget.z, -0.6f, 0.6f, 0.0f, "m", nullptr,
                   [](Comp& c, float v) { c.SparseRightFootTarget.z = v; });
 
-        InspectorUI::AddActionRowButtons(
-            body, "ajian-sparse-reset-row",
-            {
-                {"Reset Sparse Targets", "Restore default neutral sparse effector targets", [this] {
-                    ApplyParamEdit("Reset Sparse Targets", [](Comp& c) {
-                        const Comp defaults{};
-                        c.SparseHeadTarget = defaults.SparseHeadTarget;
-                        c.SparseLeftHandTarget = defaults.SparseLeftHandTarget;
-                        c.SparseRightHandTarget = defaults.SparseRightHandTarget;
-                        c.SparseLeftFootTarget = defaults.SparseLeftFootTarget;
-                        c.SparseRightFootTarget = defaults.SparseRightFootTarget;
-                    }, true);
-                    ScheduleRebuild();
-                }},
-            });
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(
+                body, "ajian-sparse-reset-row",
+                {
+                    {"Reset Sparse Targets", "Restore default neutral sparse effector targets", [this] {
+                        ApplyParamEdit("Reset Sparse Targets", [](Comp& c) {
+                            const Comp defaults{};
+                            c.SparseHeadTarget = defaults.SparseHeadTarget;
+                            c.SparseLeftHandTarget = defaults.SparseLeftHandTarget;
+                            c.SparseRightHandTarget = defaults.SparseRightHandTarget;
+                            c.SparseLeftFootTarget = defaults.SparseLeftFootTarget;
+                            c.SparseRightFootTarget = defaults.SparseRightFootTarget;
+                        }, true);
+                        ScheduleRebuild();
+                    }},
+                }))
+            cell->AddClass("ajian-button-group");
     }
 
     // 6. Stage View & Display
@@ -1159,34 +1292,36 @@ void AjianMotionPanel::RebuildControls()
             pathField->SetOnValueChanged([this](const std::string& v) { m_OpenPathDraft = v; });
         }
 
-        InspectorUI::AddActionRowButtons(
-            body, "ajian-import-row",
-            {
-                {"Load Motion", "Import the specified 51-joint .json or .bvh clip onto the active rig", [this] {
-                    LoadMotionFromPath(m_OpenPathDraft);
-                }},
-                {"Clear Clip", "Return from imported clip playback to procedural evaluation", [this] {
-                    ClearLoadedMotion();
-                }},
-            });
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(
+                body, "ajian-import-row",
+                {
+                    {"Load Motion", "Import the specified 51-joint .json or .bvh clip onto the active rig", [this] {
+                        LoadMotionFromPath(m_OpenPathDraft);
+                    }},
+                    {"Clear Clip", "Return from imported clip playback to procedural evaluation", [this] {
+                        ClearLoadedMotion();
+                    }},
+                }))
+            cell->AddClass("ajian-button-group");
 
         addSlider(body, "Export FPS", m_Draft.ExportFps, 12.0f, 120.0f, 30.0f, "fps",
                   "Frame rate for 51-joint JSON and BVH export.",
                   [](Comp& c, float v) { c.ExportFps = v; });
 
-        InspectorUI::AddActionRowButtons(
-            body, "ajian-export-row",
-            {
-                {"Export 51-Joint JSON", "Write a 51-joint JSON clip under Assets/Exports/AjianMotion/", [this] {
-                    ExportClip(true);
-                }},
-                {"Export BVH", "Write a BVH clip under Assets/Exports/AjianMotion/", [this] {
-                    ExportClip(false);
-                }},
-                {"Copy Prompt Summary", "Copy structured motion prompt summary to clipboard", [this] {
-                    CopyPromptSummary();
-                }},
-            });
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(
+                body, "ajian-export-row",
+                {
+                    {"Export 51-Joint JSON", "Write a 51-joint JSON clip under Assets/Exports/AjianMotion/", [this] {
+                        ExportClip(true);
+                    }},
+                    {"Export BVH", "Write a BVH clip under Assets/Exports/AjianMotion/", [this] {
+                        ExportClip(false);
+                    }},
+                    {"Copy Prompt Summary", "Copy structured motion prompt summary to clipboard", [this] {
+                        CopyPromptSummary();
+                    }},
+                }))
+            cell->AddClass("ajian-button-group");
 
         m_PromptReadout = InspectorUI::AddReadoutRow(
             body, "Prompt Summary", nullptr, BuildAjianPromptSummary(m_Draft), nullptr);

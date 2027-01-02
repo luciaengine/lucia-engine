@@ -531,6 +531,8 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     static inline GUID s_AnimationPreviewGuid{};
     static inline std::shared_ptr<AnimationClip> s_AnimationPreviewClip;
     static inline float s_AnimationPreviewTime = 0.0f;
+    static inline bool s_FocusedAnimationPaused = false;
+    static inline float s_FocusedAnimationSpeed = 1.0f;
     static inline std::mutex s_AnimationPreviewMutex;
     static inline ModelThumbnailHandler* s_Instance = nullptr;
 
@@ -951,6 +953,12 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     // (e.g., \"Walk - 3 animations\"), or an empty string if none are available.
     static std::string GetFocusedAnimationLabel();
     static size_t GetFocusedAnimationCount();
+    static void SetFocusedAnimationPaused(bool paused);
+    static bool IsFocusedAnimationPaused();
+    static void SetFocusedAnimationSpeed(float speed);
+    static float GetFocusedAnimationSpeed();
+    static void RestartFocusedAnimation();
+    static bool GetFocusedAnimationProgress(float& outTimeSeconds, float& outDurationSeconds);
     static void SetExternalAnimationPreview(const std::filesystem::path& modelPath,
                                             const std::shared_ptr<AnimationClip>& clip,
                                             float currentTime);

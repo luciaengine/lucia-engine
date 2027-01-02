@@ -6,7 +6,7 @@
       <Button id="AjianClearButton" class="small secondary ajian-action-btn" text="Clear" tooltip="Remove the active Ajian Motion demo rig" />
     </UIElement>
   </UIElement>
-  <CollapsibleInfoCard id="AjianInfoCard" text="Clean-room MIT character-free studio: 35 procedural Skills65 motions, stride steering, sparse 7/13/21-pose reconstruction, editable gesture overlays, and 51-joint JSON / BVH import and export. Non-commercial external character packs are not bundled." />
+  <CollapsibleInfoCard id="AjianInfoCard" text="MIT character-free studio: 35 procedural Skills65 motions, 500-clip MIT Motion Library, stride steering, sparse 7/13/21-pose reconstruction, editable gesture overlays, and 51-joint JSON / BVH import and export." />
   <Label id="AjianStatusLabel" class="ajian-status" text="Spawn a demo rig or select an entity with AjianMotion to tune live locomotion." />
   <UIElement class="ajian-toolbar-row">
     <Button id="AjianRestartButton" class="small secondary ajian-action-btn" text="Restart" tooltip="Seek playback back to 0.00 s" />

@@ -56,6 +56,7 @@ class AjianMotionPanel final : public Editor::AssetBoundDockPanel, public Editor
     void SelectSkillPreset(std::int32_t skillIndex);
     void SetFreeformGaitMode();
     void LoadMotionFromPath(const std::string& rawPath);
+    void SelectCatalogMotion(const std::string& motionId);
     void ClearLoadedMotion();
     void ExportClip(bool asJson);
     void CopyPromptSummary();
@@ -63,6 +64,7 @@ class AjianMotionPanel final : public Editor::AssetBoundDockPanel, public Editor
     void SyncDraftFromEntity();
     void RefreshTransportChrome();
     void PopulateMotionList();
+    void PopulateCatalogList();
     void RebuildControls();
     void ScheduleRebuild();
     ECS::EntityHandle ResolveTargetEntity(ECS::World* world);
@@ -78,10 +80,14 @@ class AjianMotionPanel final : public Editor::AssetBoundDockPanel, public Editor
 
     std::string m_SearchQuery;
     std::string m_CategoryFilter = "all";
+    std::string m_CatalogSearchQuery;
+    std::string m_CatalogCategoryFilter = "all";
     std::string m_OpenPathDraft;
     std::map<std::string, bool, std::less<>> m_SectionExpanded;
 
     UIElement* m_MotionListHost = nullptr;
+    UIElement* m_CatalogListHost = nullptr;
+    Label* m_CatalogCountReadout = nullptr;
     EditorUI::CollapsibleInfoCard* m_MotionNoteCard = nullptr;
     Label* m_ElapsedReadout = nullptr;
     Label* m_MappedBonesReadout = nullptr;

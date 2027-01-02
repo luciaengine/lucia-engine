@@ -695,6 +695,38 @@ limitations under the License.
 assets (`coast_rocks_05`, `coast_land_rocks_02`, `boulder_01`, `peb`, `milky`)
 are from [Poly Haven](https://polyhaven.com) under CC0 1.0 Universal.
 
+## Ajian Motion (`Ajian-Motion/ajian-motion`)
+
+`Packages/ajian-motion/Assets/Motions/index.csv` is bundled verbatim from
+[Ajian-Motion/ajian-motion](https://github.com/Ajian-Motion/ajian-motion) under
+the MIT License (`Motions/LICENSE`). Individual MIT-licensed BVH motion clips
+are fetched on demand at runtime into the user's project under
+`Assets/Exports/AjianMotion/Library/`.
+
+```text
+MIT License
+
+Copyright (c) 2026 Ajian Motion contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Trademarks
 
 All third-party product names, trademarks, and registered trademarks referenced in notices or

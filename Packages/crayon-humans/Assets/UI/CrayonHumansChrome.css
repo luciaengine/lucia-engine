@@ -65,3 +65,11 @@
     background-image: url("editor:Icons/search.svg");
     background-image-tint: var(--menu-icon-gold);
 }
+
+.crayon-button-group {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}

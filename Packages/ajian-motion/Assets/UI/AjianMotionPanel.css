@@ -129,3 +129,10 @@
     font-size: 12px;
     padding: 8px;
 }
+.ajian-button-group {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}

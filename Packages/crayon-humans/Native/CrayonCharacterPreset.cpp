@@ -59,6 +59,17 @@ Quaternion EulerZ(float deg)
     return Quaternion::FromAxisAngle(Vector3(0.0f, 0.0f, 1.0f), Mathematics::ToRadians(deg));
 }
 
+// Right-handed glTF / Lucia Humanoid helpers (+Y up, +Z forward, Left = +X, Right = -X).
+// Positive arm drop rotates downward toward -Y; negative raises above T-pose toward +Y.
+Quaternion LeftArmDrop(float deg) { return EulerZ(-deg); }
+Quaternion RightArmDrop(float deg) { return EulerZ(deg); }
+// Positive elbow bend rotates the forearm forward (+Z) in rest T-pose.
+Quaternion LeftElbowBend(float deg) { return EulerY(-deg); }
+Quaternion RightElbowBend(float deg) { return EulerY(deg); }
+// Positive leg spread abducts outward away from the midline.
+Quaternion LeftLegSpread(float deg) { return EulerZ(deg); }
+Quaternion RightLegSpread(float deg) { return EulerZ(-deg); }
+
 Quaternion MirrorQuatYZ(const Quaternion& rot)
 {
     const glm::quat q = rot.GetGLM();
@@ -989,9 +1000,9 @@ Quaternion ComputeRestPoseDelta(CrayonRestPose fromPose,
 
     const float sign = (fromPose == CrayonRestPose::TPose && toPose == CrayonRestPose::APose) ? 1.0f : -1.0f;
     if (bone == HumanBone::LeftUpperArm)
-        return EulerZ(sign * kAPoseArmAngleDeg);
+        return LeftArmDrop(sign * kAPoseArmAngleDeg);
     if (bone == HumanBone::RightUpperArm)
-        return EulerZ(-sign * kAPoseArmAngleDeg);
+        return RightArmDrop(sign * kAPoseArmAngleDeg);
     return Quaternion::Identity();
 }
 
@@ -1065,16 +1076,16 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
     const float s2 = std::sin(phase * 2.0f);
     const float breath = std::sin(t * kTwoPi * 0.35f);
 
-    // Upright neutral baseline (identical to legacy Idle baseline).
+    // Upright neutral baseline (glTF right-handed: Left=+X, Right=-X, +Y up, +Z forward).
     outPose.Reset();
     outPose.SetRotation(HumanBone::Hips, Quaternion::Identity());
     outPose.SetRotation(HumanBone::Spine, EulerX(1.5f * breath));
     outPose.SetRotation(HumanBone::Chest, EulerX(2.0f * breath));
     outPose.SetRotation(HumanBone::Head, EulerX(-1.0f * breath));
-    outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(62.0f));
-    outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-62.0f));
-    outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-12.0f));
-    outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-12.0f));
+    outPose.SetRotation(HumanBone::LeftUpperArm, LeftArmDrop(62.0f));
+    outPose.SetRotation(HumanBone::RightUpperArm, RightArmDrop(62.0f));
+    outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(12.0f));
+    outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(12.0f));
     outPose.SetRotation(HumanBone::LeftUpperLeg, Quaternion::Identity());
     outPose.SetRotation(HumanBone::RightUpperLeg, Quaternion::Identity());
     outPose.SetRotation(HumanBone::LeftLowerLeg, Quaternion::Identity());
@@ -1087,22 +1098,22 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
 
     case 1u: // Hero Stand
         outPose.SetRotation(HumanBone::Chest, EulerX(-6.0f + 1.5f * breath));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(36.0f) * EulerX(12.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-36.0f) * EulerX(12.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerZ(-54.0f) * EulerX(-24.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerZ(54.0f) * EulerX(-24.0f));
-        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerZ(-8.0f));
-        outPose.SetRotation(HumanBone::RightUpperLeg, EulerZ(8.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-12.0f) * LeftArmDrop(42.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-12.0f) * RightArmDrop(42.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftArmDrop(46.0f) * LeftElbowBend(34.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightArmDrop(46.0f) * RightElbowBend(34.0f));
+        outPose.SetRotation(HumanBone::LeftUpperLeg, LeftLegSpread(8.0f));
+        outPose.SetRotation(HumanBone::RightUpperLeg, RightLegSpread(8.0f));
         outPose.SetRotation(HumanBone::Head, EulerY(-8.0f));
         break;
 
     case 2u: // Casual Wave
     {
         const float wave = std::sin(t * kTwoPi * 1.15f);
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-126.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerZ(-32.0f + 22.0f * wave));
-        outPose.SetRotation(HumanBone::RightHand, EulerZ(16.0f * wave));
-        outPose.SetRotation(HumanBone::Head, EulerY(10.0f) * EulerZ(-5.0f * wave));
+        outPose.SetRotation(HumanBone::RightUpperArm, RightArmDrop(-54.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightArmDrop(-24.0f + 22.0f * wave));
+        outPose.SetRotation(HumanBone::RightHand, EulerZ(-16.0f * wave));
+        outPose.SetRotation(HumanBone::Head, EulerY(10.0f) * EulerZ(5.0f * wave));
         break;
     }
 
@@ -1116,10 +1127,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(26.0f * ws));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(42.0f * std::max(0.0f, wc) + 5.0f));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(42.0f * std::max(0.0f, -wc) + 5.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(24.0f * ws) * EulerZ(66.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-24.0f * ws) * EulerZ(-66.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-22.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-22.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(24.0f * ws) * LeftArmDrop(66.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-24.0f * ws) * RightArmDrop(66.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(22.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(22.0f));
         break;
     }
 
@@ -1127,10 +1138,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
     {
         const float bounce = std::sin(t * kTwoPi * 0.9f);
         outPose.SetRotation(HumanBone::Chest, EulerX(-8.0f + 2.0f * bounce));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(148.0f + 6.0f * bounce));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-148.0f - 6.0f * bounce));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerZ(-18.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerZ(18.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, LeftArmDrop(-58.0f - 6.0f * bounce));
+        outPose.SetRotation(HumanBone::RightUpperArm, RightArmDrop(-58.0f - 6.0f * bounce));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftArmDrop(-18.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightArmDrop(-18.0f));
         outPose.SetRotation(HumanBone::Head, EulerX(-8.0f));
         break;
     }
@@ -1139,8 +1150,8 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::Hips, EulerZ(4.5f * s) * EulerY(5.0f * s));
         outPose.SetRotation(HumanBone::Spine, EulerZ(-3.5f * s));
         outPose.SetRotation(HumanBone::Head, EulerY(14.0f * c) * EulerX(-2.0f * s));
-        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerZ(-5.0f - 3.0f * s));
-        outPose.SetRotation(HumanBone::RightUpperLeg, EulerZ(5.0f - 3.0f * s));
+        outPose.SetRotation(HumanBone::LeftUpperLeg, LeftLegSpread(5.0f + 3.0f * s));
+        outPose.SetRotation(HumanBone::RightUpperLeg, RightLegSpread(5.0f - 3.0f * s));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(8.0f * std::max(0.0f, s)));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(8.0f * std::max(0.0f, -s)));
         break;
@@ -1151,23 +1162,23 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(16.0f * s));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(24.0f * std::max(0.0f, c) + 4.0f));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(24.0f * std::max(0.0f, -c) + 4.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(14.0f * s) * EulerZ(68.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-14.0f * s) * EulerZ(-68.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-16.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-16.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(14.0f * s) * LeftArmDrop(68.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-14.0f * s) * RightArmDrop(68.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(16.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(16.0f));
         break;
 
     case 7u: // Strut Walk
         outPose.SetRotation(HumanBone::Hips, EulerY(10.0f * s) * EulerZ(4.0f * s));
         outPose.SetRotation(HumanBone::Chest, EulerY(-12.0f * s) * EulerX(-4.0f));
-        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-32.0f * s) * EulerZ(4.0f));
-        outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(32.0f * s) * EulerZ(-4.0f));
+        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-32.0f * s) * LeftLegSpread(-4.0f));
+        outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(32.0f * s) * RightLegSpread(-4.0f));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(48.0f * std::max(0.0f, c) + 6.0f));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(48.0f * std::max(0.0f, -c) + 6.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(34.0f * s) * EulerZ(58.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-34.0f * s) * EulerZ(-58.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-26.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-26.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(34.0f * s) * LeftArmDrop(58.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-34.0f * s) * RightArmDrop(58.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(26.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(26.0f));
         break;
 
     case 8u: // Jog
@@ -1177,10 +1188,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(42.0f * s - 8.0f));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(74.0f * std::max(0.0f, c) + 18.0f));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(74.0f * std::max(0.0f, -c) + 18.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(42.0f * s) * EulerZ(62.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-42.0f * s) * EulerZ(-62.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-76.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-76.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(42.0f * s) * LeftArmDrop(62.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-42.0f * s) * RightArmDrop(62.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(76.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(76.0f));
         break;
 
     case 9u: // Sprint
@@ -1191,10 +1202,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(62.0f * s - 12.0f));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(98.0f * std::max(0.0f, c) + 22.0f));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(98.0f * std::max(0.0f, -c) + 22.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(64.0f * s) * EulerZ(56.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-64.0f * s) * EulerZ(-56.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-94.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-94.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(64.0f * s) * LeftArmDrop(56.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-64.0f * s) * RightArmDrop(56.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(94.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(94.0f));
         break;
 
     case 10u: // Vertical Jump
@@ -1206,10 +1217,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-48.0f * crouch - 28.0f * air));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(82.0f * crouch + 56.0f * air));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(82.0f * crouch + 56.0f * air));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(62.0f + 86.0f * air - 20.0f * crouch));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-62.0f - 86.0f * air + 20.0f * crouch));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-28.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-28.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, LeftArmDrop(56.0f - 114.0f * air + 16.0f * crouch));
+        outPose.SetRotation(HumanBone::RightUpperArm, RightArmDrop(56.0f - 114.0f * air + 16.0f * crouch));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(28.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(28.0f));
         break;
     }
 
@@ -1217,10 +1228,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
     {
         const float open = 0.5f + 0.5f * s;
         outPose.SetRotation(HumanBone::Chest, EulerX(-6.0f * open));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(54.0f + 98.0f * open));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-54.0f - 98.0f * open));
-        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerZ(-26.0f * open));
-        outPose.SetRotation(HumanBone::RightUpperLeg, EulerZ(26.0f * open));
+        outPose.SetRotation(HumanBone::LeftUpperArm, LeftArmDrop(54.0f - 110.0f * open));
+        outPose.SetRotation(HumanBone::RightUpperArm, RightArmDrop(54.0f - 110.0f * open));
+        outPose.SetRotation(HumanBone::LeftUpperLeg, LeftLegSpread(26.0f * open));
+        outPose.SetRotation(HumanBone::RightUpperLeg, RightLegSpread(26.0f * open));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(18.0f * (1.0f - open)));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(18.0f * (1.0f - open)));
         break;
@@ -1231,10 +1242,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::Spine, EulerZ(-8.0f * s) * EulerX(6.0f * s2));
         outPose.SetRotation(HumanBone::Chest, EulerY(-14.0f * c) * EulerZ(6.0f * s));
         outPose.SetRotation(HumanBone::Head, EulerZ(-8.0f * s) * EulerX(6.0f * s2));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(82.0f + 24.0f * s) * EulerX(-18.0f * c));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-82.0f + 24.0f * s) * EulerX(18.0f * c));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-62.0f) * EulerZ(-16.0f * s));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-62.0f) * EulerZ(-16.0f * s));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-18.0f * c) * LeftArmDrop(32.0f - 24.0f * s));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(18.0f * c) * RightArmDrop(32.0f - 24.0f * s));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(62.0f) * LeftArmDrop(-16.0f * s));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(62.0f) * RightArmDrop(-16.0f * s));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-16.0f - 10.0f * s2));
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-16.0f + 10.0f * s2));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(30.0f + 16.0f * s2));
@@ -1245,10 +1256,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::Hips, EulerY(34.0f * s));
         outPose.SetRotation(HumanBone::Spine, EulerY(-24.0f * s));
         outPose.SetRotation(HumanBone::Chest, EulerY(-22.0f * s));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(42.0f) * EulerX(-38.0f * s));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-42.0f) * EulerX(38.0f * s));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-82.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-82.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-38.0f * s) * LeftArmDrop(42.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(38.0f * s) * RightArmDrop(42.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(82.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(82.0f));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-24.0f) * EulerY(-18.0f * s));
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-24.0f) * EulerY(-18.0f * s));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(44.0f));
@@ -1258,24 +1269,24 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
     case 14u: // Dance Flourish
         outPose.SetRotation(HumanBone::Hips, EulerY(28.0f * s));
         outPose.SetRotation(HumanBone::Chest, EulerY(20.0f * c) * EulerX(-8.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(126.0f + 18.0f * s) * EulerX(-24.0f * c));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-76.0f - 28.0f * c) * EulerX(24.0f * s));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerZ(-32.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-58.0f));
-        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-14.0f * s) * EulerZ(-8.0f));
-        outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(14.0f * s) * EulerZ(8.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-24.0f * c) * LeftArmDrop(-36.0f - 18.0f * s));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(24.0f * s) * RightArmDrop(32.0f + 22.0f * c));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftArmDrop(-24.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(58.0f));
+        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-14.0f * s) * LeftLegSpread(8.0f));
+        outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(14.0f * s) * RightLegSpread(8.0f));
         break;
 
     case 15u: // Boxing Guard
         outPose.SetRotation(HumanBone::Hips, EulerY(-24.0f) * EulerZ(6.0f * s));
         outPose.SetRotation(HumanBone::Spine, EulerX(12.0f) * EulerZ(-4.0f * s));
         outPose.SetRotation(HumanBone::Head, EulerY(22.0f) * EulerX(6.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-58.0f) * EulerZ(42.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-66.0f) * EulerZ(-46.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-98.0f) * EulerZ(-22.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-108.0f) * EulerZ(26.0f));
-        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-24.0f) * EulerZ(-8.0f));
-        outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(10.0f) * EulerZ(10.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-58.0f) * LeftArmDrop(42.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-66.0f) * RightArmDrop(46.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(98.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(108.0f));
+        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-24.0f) * LeftLegSpread(8.0f));
+        outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(10.0f) * RightLegSpread(10.0f));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(38.0f));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(26.0f));
         break;
@@ -1286,10 +1297,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         const float rightCross = std::max(0.0f, -s);
         outPose.SetRotation(HumanBone::Hips, EulerY(-18.0f + 24.0f * rightCross));
         outPose.SetRotation(HumanBone::Chest, EulerY(22.0f * rightCross - 18.0f * leftJab) * EulerX(10.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-64.0f - 28.0f * leftJab) * EulerZ(44.0f - 24.0f * leftJab));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-102.0f * (1.0f - 0.85f * leftJab)));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-64.0f - 30.0f * rightCross) * EulerZ(-44.0f + 24.0f * rightCross));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-106.0f * (1.0f - 0.88f * rightCross)));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-64.0f - 28.0f * leftJab) * LeftArmDrop(44.0f - 24.0f * leftJab));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(102.0f * (1.0f - 0.85f * leftJab)));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-64.0f - 30.0f * rightCross) * RightArmDrop(44.0f - 24.0f * rightCross));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(106.0f * (1.0f - 0.88f * rightCross)));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-22.0f));
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(12.0f));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(32.0f));
@@ -1305,10 +1316,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(88.0f * std::max(0.0f, c) * (1.0f - 0.7f * kick)));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-12.0f * kick));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(20.0f * kick));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-48.0f) * EulerZ(46.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-34.0f) * EulerZ(-54.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-86.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-80.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-48.0f) * LeftArmDrop(46.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-34.0f) * RightArmDrop(54.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(86.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(80.0f));
         break;
     }
 
@@ -1317,8 +1328,8 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         const float tuck = 0.5f + 0.5f * s;
         outPose.SetRotation(HumanBone::Spine, EulerX(26.0f * tuck));
         outPose.SetRotation(HumanBone::Chest, EulerX(14.0f * tuck) * EulerY(-16.0f * tuck));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-76.0f * tuck) * EulerZ(32.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-24.0f * tuck) * EulerZ(-88.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-76.0f * tuck) * LeftArmDrop(32.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-24.0f * tuck) * RightArmDrop(42.0f));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-72.0f * tuck));
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-58.0f * tuck));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(112.0f * tuck));
@@ -1331,9 +1342,9 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         const float drop = 0.5f + 0.5f * std::cos(phase);
         outPose.SetRotation(HumanBone::Spine, EulerX(38.0f * drop));
         outPose.SetRotation(HumanBone::Head, EulerX(-28.0f * drop));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-68.0f * drop) * EulerZ(-22.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(28.0f * drop) * EulerZ(42.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-52.0f * drop));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-68.0f * drop) * RightArmDrop(22.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(28.0f * drop) * LeftArmDrop(42.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(52.0f * drop));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-74.0f * drop));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(104.0f * drop));
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-26.0f * drop));
@@ -1343,14 +1354,14 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
 
     case 20u: // Sit Relaxed
         outPose.SetRotation(HumanBone::Spine, EulerX(-4.0f + 1.5f * breath));
-        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-86.0f) * EulerZ(-6.0f));
-        outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-86.0f) * EulerZ(6.0f));
+        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-86.0f) * LeftLegSpread(6.0f));
+        outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-86.0f) * RightLegSpread(6.0f));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(84.0f));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(84.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-24.0f) * EulerZ(58.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-24.0f) * EulerZ(-58.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-48.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-48.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-24.0f) * LeftArmDrop(58.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-24.0f) * RightArmDrop(58.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(48.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(48.0f));
         break;
 
     case 21u: // Sit Typing
@@ -1360,10 +1371,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-88.0f));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(88.0f));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(88.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-36.0f) * EulerZ(56.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-36.0f) * EulerZ(-56.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-76.0f + 8.0f * s2));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-76.0f - 8.0f * s2));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-36.0f) * LeftArmDrop(56.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-36.0f) * RightArmDrop(56.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(76.0f - 8.0f * s2));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(76.0f + 8.0f * s2));
         break;
 
     case 22u: // Polite Bow
@@ -1372,8 +1383,8 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::Spine, EulerX(26.0f * bow));
         outPose.SetRotation(HumanBone::Chest, EulerX(16.0f * bow));
         outPose.SetRotation(HumanBone::Head, EulerX(12.0f * bow));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(68.0f) * EulerX(10.0f * bow));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-68.0f) * EulerX(10.0f * bow));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(10.0f * bow) * LeftArmDrop(68.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(10.0f * bow) * RightArmDrop(68.0f));
         break;
     }
 
@@ -1381,31 +1392,31 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
     {
         const float clap = 0.5f + 0.5f * std::sin(t * kTwoPi * 2.4f);
         outPose.SetRotation(HumanBone::Chest, EulerX(-4.0f + 2.0f * clap));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-42.0f) * EulerZ(46.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-42.0f) * EulerZ(-46.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-68.0f) * EulerZ(-26.0f - 22.0f * clap));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-68.0f) * EulerZ(26.0f + 22.0f * clap));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-42.0f) * LeftArmDrop(46.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-42.0f) * RightArmDrop(46.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(68.0f + 22.0f * clap));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(68.0f + 22.0f * clap));
         break;
     }
 
     case 24u: // Phone Call
         outPose.SetRotation(HumanBone::Head, EulerZ(-8.0f) * EulerX(5.0f * s));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-66.0f) * EulerZ(-46.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-118.0f) * EulerZ(22.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(58.0f) * EulerX(-10.0f * s));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-34.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-66.0f) * RightArmDrop(46.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(118.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-10.0f * s) * LeftArmDrop(58.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(34.0f));
         break;
 
     case 25u: // Stretch Warmup
     {
         const float reach = 0.5f - 0.5f * c;
         outPose.SetRotation(HumanBone::Spine, EulerZ(14.0f * s) * EulerX(-6.0f * reach));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(70.0f + 88.0f * reach));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(-70.0f - 88.0f * reach));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerZ(-12.0f * reach));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerZ(12.0f * reach));
-        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerZ(-10.0f));
-        outPose.SetRotation(HumanBone::RightUpperLeg, EulerZ(10.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, LeftArmDrop(68.0f - 128.0f * reach));
+        outPose.SetRotation(HumanBone::RightUpperArm, RightArmDrop(68.0f - 128.0f * reach));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftArmDrop(-12.0f * reach));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightArmDrop(-12.0f * reach));
+        outPose.SetRotation(HumanBone::LeftUpperLeg, LeftLegSpread(10.0f));
+        outPose.SetRotation(HumanBone::RightUpperLeg, RightLegSpread(10.0f));
         break;
     }
 
@@ -1416,32 +1427,32 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-44.0f + 22.0f * s));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(74.0f + 24.0f * std::max(0.0f, c)));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(74.0f + 24.0f * std::max(0.0f, -c)));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-22.0f + 16.0f * s) * EulerZ(52.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-22.0f - 16.0f * s) * EulerZ(-52.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-56.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-56.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-22.0f + 16.0f * s) * LeftArmDrop(52.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-22.0f - 16.0f * s) * RightArmDrop(52.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(56.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(56.0f));
         break;
 
     case 27u: // Low Stalk
         outPose.SetRotation(HumanBone::Spine, EulerX(30.0f));
         outPose.SetRotation(HumanBone::Head, EulerX(-22.0f) * EulerY(24.0f * s));
-        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-58.0f) * EulerZ(-8.0f));
-        outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-42.0f) * EulerZ(8.0f));
+        outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-58.0f) * LeftLegSpread(8.0f));
+        outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-42.0f) * RightLegSpread(8.0f));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(94.0f));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(78.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-44.0f) * EulerZ(48.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-34.0f) * EulerZ(-48.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-72.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-68.0f));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-44.0f) * LeftArmDrop(48.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-34.0f) * RightArmDrop(48.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(72.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(68.0f));
         break;
 
     case 28u: // Ladder Climb
         outPose.SetRotation(HumanBone::Spine, EulerX(8.0f) * EulerY(8.0f * s));
         outPose.SetRotation(HumanBone::Head, EulerX(-14.0f));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-108.0f - 32.0f * s) * EulerZ(26.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-108.0f + 32.0f * s) * EulerZ(-26.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-52.0f + 22.0f * s));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-52.0f - 22.0f * s));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-108.0f - 32.0f * s) * LeftArmDrop(26.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-108.0f + 32.0f * s) * RightArmDrop(26.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(52.0f - 22.0f * s));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(52.0f + 22.0f * s));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-38.0f + 30.0f * s));
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-38.0f - 30.0f * s));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(56.0f - 34.0f * s));
@@ -1452,10 +1463,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
     {
         const float pull = 0.5f + 0.5f * s;
         outPose.SetRotation(HumanBone::Spine, EulerX(12.0f * pull));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-146.0f + 54.0f * pull) * EulerZ(24.0f));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-146.0f + 54.0f * pull) * EulerZ(-24.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-16.0f - 96.0f * pull));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-16.0f - 96.0f * pull));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-146.0f + 54.0f * pull) * LeftArmDrop(24.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-146.0f + 54.0f * pull) * RightArmDrop(24.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(16.0f + 96.0f * pull));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(16.0f + 96.0f * pull));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-26.0f * pull));
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(-26.0f * pull));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(52.0f * pull));
@@ -1481,10 +1492,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
         const float raise = std::max(0.0f, swing);
         const float strike = std::max(0.0f, -swing);
         outPose.SetRotation(HumanBone::Spine, EulerX(16.0f * strike - 10.0f * raise) * EulerY(14.0f * swing));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-138.0f * raise - 34.0f * strike) * EulerZ(-32.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-72.0f * raise - 24.0f * strike));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-38.0f) * EulerZ(52.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-62.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-138.0f * raise - 34.0f * strike) * RightArmDrop(32.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(72.0f * raise + 24.0f * strike));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-38.0f) * LeftArmDrop(52.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(62.0f));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-16.0f));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(22.0f));
         break;
@@ -1492,10 +1503,10 @@ void BuildCrayonMotionPose(std::uint8_t clipIndex,
 
     case 32u: // Sawing Motion
         outPose.SetRotation(HumanBone::Spine, EulerX(24.0f) * EulerY(10.0f * s));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-48.0f - 26.0f * s) * EulerZ(-44.0f));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(-56.0f + 34.0f * s));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-44.0f) * EulerZ(50.0f));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(-48.0f));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(-48.0f - 26.0f * s) * RightArmDrop(44.0f));
+        outPose.SetRotation(HumanBone::RightLowerArm, RightElbowBend(56.0f - 34.0f * s));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(-44.0f) * LeftArmDrop(50.0f));
+        outPose.SetRotation(HumanBone::LeftLowerArm, LeftElbowBend(48.0f));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(-26.0f));
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(14.0f));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(36.0f));

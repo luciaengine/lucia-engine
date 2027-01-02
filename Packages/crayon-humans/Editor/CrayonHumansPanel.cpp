@@ -847,7 +847,7 @@ void CrayonHumansPanel::BuildBodyTab(UIElement* host)
         AddFloatSlider(body, "Limb Bulk", m_Draft.LimbBulk, 0.65f, 1.55f, 1.0f, "x", "Limb cross-section thickness.", [](Comp& c, float v) { c.LimbBulk = v; });
         AddFloatSlider(body, "Hand / Foot Scale", m_Draft.HandFootScale, 0.70f, 1.65f, 1.0f, "x", "Hand and foot scale.", [](Comp& c, float v) { c.HandFootScale = v; });
 
-        InspectorUI::AddActionRowButtons(body, "crayon-action-row", {
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(body, "crayon-action-row", {
             {"Reset Body", "Restore default Stylized Adult body proportions.", [this] {
                 ApplyParamEdit("Reset Body Sculpt", [](Comp& c) {
                     c.BaseBuild = 0u;
@@ -858,7 +858,8 @@ void CrayonHumansPanel::BuildBodyTab(UIElement* host)
                 SetStatus("Reset body proportions to Stylized Adult.");
                 ScheduleRebuildControls();
             }},
-        });
+        }))
+            cell->AddClass("crayon-button-group");
     }
 
     if (Foldout* sec = AddSectionFoldout(host, "body_rest_pose", "A / T Rest Pose Normalization", false))
@@ -883,14 +884,15 @@ void CrayonHumansPanel::BuildBodyTab(UIElement* host)
                 ApplyParamEdit("Change Target Rest Pose", [rp](Comp& c) { c.TargetRestPose = rp; }, true);
             });
         }
-        InspectorUI::AddActionRowButtons(body, "crayon-action-row", {
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(body, "crayon-action-row", {
             {"Toggle A / T Pose", "Switch target rest pose between A-Pose and T-Pose.", [this] {
                 const std::uint8_t next = (m_Draft.TargetRestPose == 0u) ? 1u : 0u;
                 ApplyParamEdit("Toggle A/T Rest Pose", [next](Comp& c) { c.TargetRestPose = next; }, true);
                 SetStatus(next == 0u ? "Target rest pose set to A-Pose." : "Target rest pose set to T-Pose.");
                 ScheduleRebuildControls();
             }},
-        });
+        }))
+            cell->AddClass("crayon-button-group");
     }
 }
 
@@ -962,7 +964,7 @@ void CrayonHumansPanel::BuildFaceTab(UIElement* host)
         AddFloatSlider(body, "Mouth Smile", m_Draft.MouthSmile, -1.0f, 1.0f, 0.0f, "", "Blend mouth corners from frown (-1) to smile (+1).", [](Comp& c, float v) { c.MouthSmile = v; });
         AddFloatSlider(body, "Tongue Out", m_Draft.TongueOut, 0.0f, 1.0f, 0.0f, "", "Extend tongue blendshape channel.", [](Comp& c, float v) { c.TongueOut = v; });
 
-        InspectorUI::AddActionRowButtons(body, "crayon-action-row", {
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(body, "crayon-action-row", {
             {"Reset Face", "Reset all face region sliders and expression preset to Neutral.", [this] {
                 ApplyParamEdit("Reset Face", [](Comp& c) {
                     c.ExpressionPreset = 0u;
@@ -982,7 +984,8 @@ void CrayonHumansPanel::BuildFaceTab(UIElement* host)
                 SetStatus("Reset face regions and expression to Neutral.");
                 ScheduleRebuildControls();
             }},
-        });
+        }))
+            cell->AddClass("crayon-button-group");
     }
 }
 
@@ -1232,7 +1235,7 @@ void CrayonHumansPanel::BuildAnimateTab(UIElement* host)
                 CrayonMotionCategoryToString(currentClip.Category) + ")",
             nullptr);
 
-        InspectorUI::AddActionRowButtons(body, "crayon-action-row", {
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(body, "crayon-action-row", {
             {m_Draft.AnimatePreview ? "Pause" : "Play", "Play or pause procedural motion preview.", [this] {
                 const bool next = !m_Draft.AnimatePreview;
                 ApplyParamEdit(next ? "Play Motion" : "Pause Motion", [next](Comp& c) { c.AnimatePreview = next; }, true);
@@ -1247,7 +1250,8 @@ void CrayonHumansPanel::BuildAnimateTab(UIElement* host)
                 SetStatus("Reset motion to Idle Relaxed.");
                 ScheduleRebuildControls();
             }},
-        });
+        }))
+            cell->AddClass("crayon-button-group");
 
         InspectorDrag::AddToggleRow(
             body, "Loop", m_Draft.LoopAnimation,
@@ -1433,14 +1437,15 @@ void CrayonHumansPanel::BuildExportTab(UIElement* host)
             body, "Credit Preview", nullptr,
             FormatAttributionNotice(m_Attribution) + " — " + m_Attribution.Notes, nullptr);
 
-        InspectorUI::AddActionRowButtons(body, "crayon-action-row", {
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(body, "crayon-action-row", {
             {"Export CC BY 4.0 Sidecar",
              "Write the CC BY 4.0 attribution JSON sidecar to Assets/Exports/CrayonHumans/.",
              [this] { ExportAttributionSidecar(); }},
             {std::string("Export ") + CrayonExportFormatToString(format),
              "Export the selected format along with its CC BY 4.0 attribution sidecar.",
              [this] { ExportSelectedAsset(); }},
-        });
+        }))
+            cell->AddClass("crayon-button-group");
     }
 }
 

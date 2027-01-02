@@ -442,13 +442,13 @@ void ModelThumbnailHandler::RunAnimationClipManagement(RenderLane& lane, Slot& s
             while (slot.animTime >= dur)
                 slot.animTime -= dur;
         }
-        else if (slot.needsOrbitRerender)
+        else if (slot.needsOrbitRerender && !s_FocusedAnimationPaused)
         {
             // Advance by real elapsed time (kThumbFrameDt * s_PreviewFrameScale
             // resolves to seconds) so playback runs at a constant speed across
             // render frame rates.
             constexpr float kThumbFrameDt = 1.0f / 60.0f;
-            slot.animTime += kThumbFrameDt * s_PreviewFrameScale;
+            slot.animTime += kThumbFrameDt * s_PreviewFrameScale * s_FocusedAnimationSpeed;
             const float dur = slot.animClip->GetDuration();
             while (slot.animTime >= dur)
                 slot.animTime -= dur;

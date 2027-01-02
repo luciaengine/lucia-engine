@@ -31,7 +31,7 @@ using History = Editor::UndoRedoService;
 using Snapshot = History::SnapshotTarget::Snapshot;
 
 constexpr const char* kInfoCardText =
-    "Clean-room local two-stage kinematic synthesis (Stage 1 root trajectory planning, Stage 2 constraint-conditioned "
+    "Local two-stage kinematic synthesis (Stage 1 root trajectory planning, Stage 2 constraint-conditioned "
     "full-body articulation) runs out of the box for SOMA-77, SOMA-30 Core, and G1-34 skeletons. Switch Model Version "
     "to Remote PyTorch Server and configure External Endpoint to delegate to a user-run inference server. "
     "SMPL-X, Llama-3, and neural checkpoints are never bundled.";

@@ -40,6 +40,7 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
             FOLDER "Tests/Packages")
         target_include_directories(AjianMotionTests PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/Native"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Editor"
             "${CMAKE_SOURCE_DIR}/Engine/Tests"
             "${CMAKE_SOURCE_DIR}/Tests")
         target_link_libraries(AjianMotionTests PRIVATE Engine GTest::gtest GTest::gtest_main)

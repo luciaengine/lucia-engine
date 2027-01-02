@@ -280,6 +280,13 @@ public:
      */
     void SetOnPrimaryPress(std::function<void()> fn) { m_OnPrimaryPress = std::move(fn); }
 
+    /** Supplies a cached low-res thumbnail path for culled placeholder cards during fast panning. */
+    using FastPanPreviewProvider = std::function<std::string(const Graph::Node&)>;
+    void SetFastPanPreviewProvider(FastPanPreviewProvider provider)
+    {
+        m_FastPanPreviewProvider = std::move(provider);
+    }
+
     /** Give every node in the model a widget, and drop the widgets of nodes it
         no longer has. A bare VisualDirty only repaints what already has a pooled
         slot, so a node the panel just added stays invisible until this runs. */
@@ -585,6 +592,7 @@ private:
     std::function<void()> m_OnNodeDragEnded;
     std::function<void(const std::string& nodeId)> m_OnNodeDoubleClicked;
     std::function<void()> m_OnPrimaryPress;
+    FastPanPreviewProvider m_FastPanPreviewProvider;
 
     struct EventTokens;
     std::unique_ptr<EventTokens> m_Tokens;

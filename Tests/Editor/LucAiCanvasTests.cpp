@@ -3364,6 +3364,58 @@ TEST(LucAiCanvasTests, MinimapDragSupportsSubPixelPanAndToolbarAnchorsInspectorT
     EXPECT_FALSE(canvas->IsFastPanning());
 }
 
+TEST(LucAiCanvasTests, FastPanningQueriesPreviewProviderOnlyForVisibleCulledNodes)
+{
+    Graph::Model model;
+    model.Viewport.Zoom = 1.0f;
+    for (int i = 0; i < 80; ++i)
+    {
+        Graph::Node node;
+        node.Id = "n-" + std::to_string(i);
+        node.TypeId = kGenerate;
+        node.PositionX = static_cast<float>(i * 400);
+        node.PositionY = 0.0f;
+        model.Nodes.push_back(std::move(node));
+    }
+
+    UIManager manager(nullptr, nullptr);
+    manager.SetRoot(std::make_unique<UIElement>());
+    auto canvasOwned = std::make_unique<GraphCanvas>(nullptr);
+    GraphCanvas* canvas = canvasOwned.get();
+    canvas->Style().Set(Style::Width, StyleLength::Px(800.0f));
+    canvas->Style().Set(Style::Height, StyleLength::Px(600.0f));
+    manager.GetRootElement()->AddChild(std::move(canvasOwned));
+    canvas->SetModel(&model);
+    canvas->SetPanZoom(-1.0f, 0.0f, 1.0f);
+    canvas->SetPanZoom(0.0f, 0.0f, 1.0f);
+    manager.Update(1.0f / 60.0f, /*interactive=*/false);
+
+    std::vector<std::string> queried;
+    canvas->SetFastPanPreviewProvider([&](const Graph::Node& node) -> std::string {
+        queried.push_back(node.Id);
+        return {};
+    });
+
+    std::vector<UI::UIPrimitive> prims;
+    UI::PrimitiveEmitContext ctx{prims, 0u, 1.0f, nullptr, &manager};
+    ResolvedStyle style;
+
+    // Not fast-panning: provider must not be queried.
+    canvas->OnGeneratePrimitives(ctx, style, 0.0f, 0.0f, 800.0f, 600.0f);
+    EXPECT_TRUE(queried.empty());
+
+    // Fast-panning with >64 nodes after jumping away from realized nodes:
+    // only newly visible culled placeholder nodes (around x=8000) are queried.
+    canvas->SetFastPanning(true);
+    canvas->SetPanZoom(-8000.0f, 0.0f, 1.0f);
+    canvas->OnGeneratePrimitives(ctx, style, 0.0f, 0.0f, 800.0f, 600.0f);
+    EXPECT_FALSE(queried.empty());
+    EXPECT_LT(queried.size(), 10u);
+    EXPECT_EQ(std::find(queried.begin(), queried.end(), "n-0"), queried.end());
+    EXPECT_EQ(std::find(queried.begin(), queried.end(), "n-79"), queried.end());
+    canvas->SetFastPanning(false);
+}
+
 } // namespace GameEngine::Editor::LucAi
 
 namespace GameEngine::Editor

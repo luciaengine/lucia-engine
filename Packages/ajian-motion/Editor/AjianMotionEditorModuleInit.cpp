@@ -3,6 +3,7 @@
 #include "AjianMotionGizmo.h"
 #include "AjianMotionInspector.h"
 #include "AjianMotionPanel.h"
+#include "AjianMotionVirtualLibrary.h"
 
 #include "Components/Hierarchy.h"
 #include "Components/HierarchyQueries.h"
@@ -13,6 +14,7 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Editor/Entities/EditorComponentTraits.h"
+#include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
@@ -35,6 +37,8 @@ namespace
 
 constexpr std::uint32_t kCreateAjianMotionRigCommand = 0x51A10002u;
 constexpr const char* kAjianMotionIconPath = "ajian-motion:Editor/Icons/ajian-motion.svg";
+
+std::shared_ptr<AjianMotionVirtualLibrary> s_AjianMotionLibrary;
 
 std::unique_ptr<UIElement> MakeAjianMotionPanel()
 {
@@ -133,6 +137,13 @@ class AjianMotionEditorPlugin final : public Editor::IEditorPlugin
 
     void OnEditorShutdown() override
     {
+        if (s_AjianMotionLibrary)
+        {
+            Editor::EditorAssetsVirtualLibraryRegistry::Get().UnregisterLibrary(
+                AjianMotionVirtualLibrary::kLibraryId);
+            s_AjianMotionLibrary->Shutdown();
+            s_AjianMotionLibrary.reset();
+        }
         Editor::SceneTools::ComponentGizmoRegistry::Get().Unregister(
             ECS::GetComponentTypeId<Components::AjianMotion>());
     }
@@ -207,6 +218,9 @@ struct AjianMotionEditorModuleRegistrar
             0,
             [] { Editor::EditorPanelRegistry::Get().OpenPanel(AjianMotionPanel::kPanelId); },
         });
+
+        s_AjianMotionLibrary = std::make_shared<AjianMotionVirtualLibrary>();
+        Editor::EditorAssetsVirtualLibraryRegistry::Get().RegisterLibrary(s_AjianMotionLibrary);
 
         Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }

@@ -3,12 +3,14 @@
 #include "AjianExport.h"
 #include "AjianGaitController.h"
 #include "AjianMotionComponent.h"
+#include "AjianMotionLibrary.h"
 
 #include "Assets/AssetManager.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Editor/Registries/EditorSceneCommands.h"
 #include "EditorChangeNotifications.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorDragHelpers.h"
@@ -282,7 +284,7 @@ std::string FormatMotionCardText(const Comp& comp)
         note = std::string("Procedural Gait (") + AjianGaitModeToString(mode) + ", " +
                AjianTravelDirectionToString(static_cast<AjianTravelDirection>(comp.TravelDirection)) + ").";
     }
-    return note + " Clean-room MIT character-free runtime; non-commercial character packs are not bundled.";
+    return note + " MIT character-free runtime; external character packs are not bundled.";
 }
 
 std::filesystem::path ResolveImportFilePath(std::string_view rawPath)
@@ -368,12 +370,15 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
     {
         EditorUI::CollapsibleInfoCard* TopCard = nullptr;
         Label* LibraryCount = nullptr;
+        Label* CatalogCount = nullptr;
         Label* Elapsed = nullptr;
         Label* MappedBones = nullptr;
         Label* PromptSummary = nullptr;
         Label* ExportStatus = nullptr;
         std::string SearchQuery;
         std::string CategoryFilter = "all";
+        std::string CatalogSearchQuery;
+        std::string CatalogCategoryFilter = "all";
         std::string PathDraft;
     };
     auto state = std::make_shared<Readouts>();
@@ -521,11 +526,147 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
         rebuildList();
     }
 
+    // 1b. Upstream 500-Motion MIT Library
+    if (Foldout* sec = AddSection(ctx.Parent, "catalog", "Motion Library (500 MIT Motions)", false))
+    {
+        sec->SetIconClass("ajian-sec-icon-library");
+        UIElement* body = sec->GetContentContainer();
+        InspectorUI::AddInfoCard(
+            body,
+            "All 500 standalone BVH clips are MIT-licensed (commercial use allowed). Clicking downloads once to Assets/Exports/AjianMotion/Library/ and plays immediately.");
+        auto search = std::make_unique<SearchFieldWithFilter>();
+        SearchFieldWithFilter* searchRaw = search.get();
+        searchRaw->AddClass("ajian-inspector-search");
+        searchRaw->SetPlaceholder("Search 500 MIT motions");
+        searchRaw->SetFilterOptions(BuildAjianCatalogCategoryOptions(), 0);
+        body->AddChild(std::move(search));
+
+        state->CatalogCount = InspectorUI::AddReadoutRow(
+            body, "Catalog Matches", nullptr,
+            std::to_string(GetAjianCatalogMotions().size()) + " motions", nullptr);
+
+        auto listScroll = std::make_unique<ScrollView>();
+        listScroll->AddClass("ajian-inspector-scroll");
+        auto listHost = std::make_unique<UIElement>();
+        listHost->AddClass("ajian-inspector-list");
+        UIElement* listRaw = listHost.get();
+        listScroll->AddContent(std::move(listHost));
+        body->AddChild(std::move(listScroll));
+
+        auto postTarget = ctx.Parent->GetPostHandle();
+        auto rebuildCatalog = std::make_shared<std::function<void()>>();
+        *rebuildCatalog = [ctx, state, listRaw, postTarget, refresh, rebuildCatalog]() {
+            if (!listRaw)
+                return;
+            listRaw->RemoveAllChildren();
+            const auto& catalog = GetAjianCatalogMotions();
+            constexpr std::size_t kMaxShown = 60u;
+            std::size_t matches = 0u;
+            std::size_t shown = 0u;
+            for (const AjianCatalogMotion& item : catalog)
+            {
+                if (!MatchesAjianCatalogFilter(item, state->CatalogSearchQuery, state->CatalogCategoryFilter))
+                    continue;
+                ++matches;
+                if (shown >= kMaxShown)
+                    continue;
+                ++shown;
+                const bool cached = IsAjianLibraryMotionCached(item);
+                auto btn = std::make_unique<Button>();
+                btn->AddClass("small");
+                btn->AddClass("secondary");
+                btn->AddClass("ajian-inspector-item");
+                std::string text = "[" + item.Category + "] " + item.Title + " · " +
+                                   FormatFixed(item.DurationSeconds, 1) + "s";
+                if (cached)
+                    text += " [Cached]";
+                btn->SetText(text);
+                btn->SetTooltip(item.Id + " (MIT) — " + item.Description);
+                btn->SetOnClick([ctx, state, item, postTarget, refresh, rebuildCatalog](UIEvent&) {
+                    auto activateFile = [ctx, state, item, refresh](const std::filesystem::path& filePath) {
+                        AjianMotionClip clip;
+                        std::string err;
+                        if (!LoadAjianClipFromFile(filePath, clip, &err))
+                        {
+                            if (state->ExportStatus)
+                                state->ExportStatus->SetText("Load failed: " + err);
+                            return;
+                        }
+                        std::string stored = filePath.generic_string();
+                        const std::filesystem::path assetRoot =
+                            EngineCore::GetInstance().GetAssetManager().GetAssetRoot();
+                        std::error_code relEc;
+                        const std::filesystem::path rel = std::filesystem::relative(filePath, assetRoot, relEc);
+                        if (!relEc && !rel.empty() && !rel.generic_string().starts_with(".."))
+                            stored = rel.generic_string();
+                        const float dur = std::max(0.25f, clip.GetDurationSeconds());
+                        ApplyImmediate(ctx, "Load MIT Motion " + item.Title, [stored, dur](Comp& c) {
+                            c.SetClipPath(stored);
+                            c.UseClipPlayback = true;
+                            c.UseSkillPreset = false;
+                            c.SparseReconstructionMode = false;
+                            c.DurationSeconds = dur;
+                            c.RequestSeek(0.0f);
+                        }, refresh);
+                        if (state->ExportStatus)
+                            state->ExportStatus->SetText("Loaded " + item.Title);
+                    };
+
+                    if (IsAjianLibraryMotionCached(item))
+                    {
+                        activateFile(GetAjianLibraryCachePath(item));
+                        return;
+                    }
+                    if (state->CatalogCount)
+                        state->CatalogCount->SetText("Downloading " + item.Title + "…");
+                    FetchAjianLibraryMotionAsync(
+                        item,
+                        [postTarget, activateFile, state, rebuildCatalog](
+                            bool ok, const std::filesystem::path& localPath, const std::string& error) {
+                            postTarget.Post([ok, localPath, error, activateFile, state, rebuildCatalog] {
+                                if (!ok)
+                                {
+                                    if (state->CatalogCount)
+                                        state->CatalogCount->SetText("Download failed: " + error);
+                                    return;
+                                }
+                                Editor::EditorSceneCommands::Get().RegisterImportedAssets({localPath});
+                                activateFile(localPath);
+                                (*rebuildCatalog)();
+                            });
+                        });
+                });
+                listRaw->AddChild(std::move(btn));
+            }
+            if (state->CatalogCount)
+            {
+                std::string label = std::to_string(matches) + " / " + std::to_string(catalog.size()) + " motions";
+                if (matches > kMaxShown)
+                    label += " (showing first " + std::to_string(kMaxShown) + ")";
+                state->CatalogCount->SetText(label);
+            }
+        };
+
+        searchRaw->SetOnQueryChanging([state, rebuildCatalog](const std::string& q) {
+            state->CatalogSearchQuery = q;
+            (*rebuildCatalog)();
+        });
+        searchRaw->SetOnQueryChanged([state, rebuildCatalog](const std::string& q) {
+            state->CatalogSearchQuery = q;
+            (*rebuildCatalog)();
+        });
+        searchRaw->SetOnFilterChanged([state, rebuildCatalog](const std::string& cat) {
+            state->CatalogCategoryFilter = cat.empty() ? "all" : cat;
+            (*rebuildCatalog)();
+        });
+        (*rebuildCatalog)();
+    }
+
     // 2. Transport & Playback
     if (Foldout* sec = AddSection(ctx.Parent, "playback", "Transport & Playback", true))
     {
         UIElement* body = sec->GetContentContainer();
-        InspectorUI::AddActionRowButtons(
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(
             body, "ajian-transport-row",
             {
                 {"Restart", "Seek playback back to 0.00 s", [ctx, refresh] {
@@ -559,7 +700,8 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
                         c.ElapsedSeconds = t;
                     }, refresh);
                 }},
-            });
+            }))
+            cell->AddClass("ajian-button-group");
 
         const std::vector<Dropdown::Option> speedOptions = {
             {"0.25", "0.25x"},
@@ -824,7 +966,7 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
             pathField->SetOnValueChanged([state](const std::string& v) { state->PathDraft = v; });
         }
 
-        InspectorUI::AddActionRowButtons(
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(
             body, "ajian-import-row",
             {
                 {"Load Motion", "Import the specified .json or .bvh motion clip", [ctx, state, refresh] {
@@ -865,13 +1007,14 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
                     if (state->ExportStatus)
                         state->ExportStatus->SetText("Cleared imported clip.");
                 }},
-            });
+            }))
+            cell->AddClass("ajian-button-group");
 
         AddFloatSlider(body, ctx, "Export FPS", comp.ExportFps, 12.0f, 120.0f, 30.0f,
                        "Sampling rate used when exporting BVH or 51-joint JSON.", "fps",
                        [](Comp& c, float v) { c.ExportFps = v; }, refresh);
 
-        InspectorUI::AddActionRowButtons(
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(
             body, "ajian-export-row",
             {
                 {"Export 51-Joint JSON", "Write a 51-joint JSON clip under Assets/Exports/AjianMotion/", [ctx, state] {
@@ -901,7 +1044,8 @@ void BuildAjianMotionInspector(const InspectorContext& ctx)
                         }
                     }
                 }},
-            });
+            }))
+            cell->AddClass("ajian-button-group");
 
         state->PromptSummary = InspectorUI::AddReadoutRow(
             body, "Prompt Summary", nullptr, BuildAjianPromptSummary(comp), nullptr);

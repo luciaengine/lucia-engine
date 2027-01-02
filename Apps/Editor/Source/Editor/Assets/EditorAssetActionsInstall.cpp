@@ -40,6 +40,12 @@ void InstallEditorAssetActions(EditorAssetActionsHost host)
         actions.ShowImage = [thumbnails](UIElement& element, const std::filesystem::path& image) {
             ShowImage(*thumbnails, element, image);
         };
+        actions.RequestThumbnailPath = [thumbnails](UIElement& postTarget,
+                                                    const std::filesystem::path& asset,
+                                                    int sizePx,
+                                                    std::function<void(const std::string&)> onReady) {
+            return RequestThumbnailPath(*thumbnails, postTarget, asset, sizePx, std::move(onReady));
+        };
     }
     actions.Open = host.Open;
     actions.Preview = [host](const std::filesystem::path& image) { Preview(host, image); };

@@ -189,4 +189,22 @@ void ShowImage(IThumbnailProvider& thumbnails, UIElement& element, const std::fi
         });
 }
 
+std::string RequestThumbnailPath(IThumbnailProvider& thumbnails,
+                                 UIElement& postTarget,
+                                 const std::filesystem::path& asset,
+                                 int sizePx,
+                                 std::function<void(const std::string&)> onReady)
+{
+    const std::string immediate = thumbnails.GetOrRequest(
+        asset, sizePx,
+        [post = postTarget.GetPostHandle(), onReady = std::move(onReady)](const std::string& image) mutable {
+            if (!onReady || image.empty() || IsLive(image))
+                return;
+            post.Post([cb = std::move(onReady), image]() mutable { cb(image); });
+        });
+    if (!immediate.empty() && !IsLive(immediate) && !IsSourceItself(immediate, asset))
+        return immediate;
+    return {};
+}
+
 } // namespace GameEngine::Editor

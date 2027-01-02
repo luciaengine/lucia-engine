@@ -126,6 +126,16 @@ public:
         return *this;
     }
 
+    bool HasPrefix(std::string_view prefix) const
+    {
+        for (const auto& item : m_Items)
+        {
+            if (item.Path.starts_with(prefix))
+                return true;
+        }
+        return false;
+    }
+
     void Build(INativeContextMenu* menu,
                bool SortByPriorityThenPath = true) const
     {

@@ -82,13 +82,13 @@ void ApplyWaveGesture(Animation::CanonicalHumanoidPose& pose, float gestureTime,
     const float osc = std::sin(gestureTime * kTwoPi * std::max(0.1f, speed));
     BlendBoneRotation(pose, HumanBone::RightShoulder, EulerZ(Mathematics::ToRadians(-14.0f)), weight);
     BlendBoneRotation(pose, HumanBone::RightUpperArm,
-                      EulerZ(Mathematics::ToRadians(-125.0f)) * EulerX(Mathematics::ToRadians(-18.0f)), weight);
+                      EulerZ(Mathematics::ToRadians(-55.0f)) * EulerX(Mathematics::ToRadians(-18.0f)), weight);
     BlendBoneRotation(pose, HumanBone::RightLowerArm,
-                      EulerZ(Mathematics::ToRadians(-36.0f + 22.0f * osc)), weight);
+                      EulerZ(Mathematics::ToRadians(-28.0f + 22.0f * osc)), weight);
     BlendBoneRotation(pose, HumanBone::RightHand,
-                      EulerZ(Mathematics::ToRadians(18.0f * osc)), weight);
+                      EulerZ(Mathematics::ToRadians(-18.0f * osc)), weight);
     BlendBoneRotation(pose, HumanBone::Head,
-                      EulerY(Mathematics::ToRadians(8.0f)) * EulerZ(Mathematics::ToRadians(-4.0f * osc)), weight * 0.5f);
+                      EulerY(Mathematics::ToRadians(8.0f)) * EulerZ(Mathematics::ToRadians(4.0f * osc)), weight * 0.5f);
 }
 
 void ApplyPointGesture(Animation::CanonicalHumanoidPose& pose, float gestureTime, float weight, float speed)
@@ -100,7 +100,7 @@ void ApplyPointGesture(Animation::CanonicalHumanoidPose& pose, float gestureTime
     BlendBoneRotation(pose, HumanBone::RightShoulder, EulerY(Mathematics::ToRadians(-12.0f * aim)), weight);
     BlendBoneRotation(pose, HumanBone::RightUpperArm,
                       EulerX(Mathematics::ToRadians(-84.0f * aim)) * EulerY(Mathematics::ToRadians(8.0f)), weight);
-    BlendBoneRotation(pose, HumanBone::RightLowerArm, EulerX(Mathematics::ToRadians(-8.0f)), weight);
+    BlendBoneRotation(pose, HumanBone::RightLowerArm, EulerY(Mathematics::ToRadians(8.0f)), weight);
     BlendBoneRotation(pose, HumanBone::RightHand, EulerX(Mathematics::ToRadians(4.0f * pulse)), weight);
     CurlRightFingers(pose, 68.0f, /*keepIndexStraight=*/true, weight);
 }
@@ -110,9 +110,9 @@ void ApplyBeckonGesture(Animation::CanonicalHumanoidPose& pose, float gestureTim
     const float wave = 0.5f + 0.5f * std::sin(gestureTime * kTwoPi * 1.15f * std::max(0.1f, speed));
     BlendBoneRotation(pose, HumanBone::RightShoulder, EulerY(Mathematics::ToRadians(-10.0f)), weight);
     BlendBoneRotation(pose, HumanBone::RightUpperArm,
-                      EulerX(Mathematics::ToRadians(-52.0f)) * EulerZ(Mathematics::ToRadians(-22.0f)), weight);
+                      EulerX(Mathematics::ToRadians(-52.0f)) * EulerZ(Mathematics::ToRadians(22.0f)), weight);
     BlendBoneRotation(pose, HumanBone::RightLowerArm,
-                      EulerX(Mathematics::ToRadians(-56.0f - 28.0f * wave)), weight);
+                      EulerY(Mathematics::ToRadians(56.0f + 28.0f * wave)), weight);
     BlendBoneRotation(pose, HumanBone::RightHand,
                       EulerX(Mathematics::ToRadians(24.0f - 36.0f * wave)), weight);
     CurlRightFingers(pose, 20.0f + 50.0f * wave, /*keepIndexStraight=*/false, weight);
@@ -126,9 +126,9 @@ void ApplySaluteGesture(Animation::CanonicalHumanoidPose& pose, float gestureTim
     BlendBoneRotation(pose, HumanBone::Chest, EulerX(Mathematics::ToRadians(-3.0f * hold)), weight * 0.5f);
     BlendBoneRotation(pose, HumanBone::RightShoulder, EulerZ(Mathematics::ToRadians(-16.0f * hold)), weight);
     BlendBoneRotation(pose, HumanBone::RightUpperArm,
-                      EulerZ(Mathematics::ToRadians(-88.0f * hold)) * EulerX(Mathematics::ToRadians(-34.0f * hold)), weight);
+                      EulerZ(Mathematics::ToRadians(18.0f * hold)) * EulerX(Mathematics::ToRadians(-34.0f * hold)), weight);
     BlendBoneRotation(pose, HumanBone::RightLowerArm,
-                      EulerZ(Mathematics::ToRadians(-112.0f * hold)) * EulerY(Mathematics::ToRadians(24.0f * hold)), weight);
+                      EulerY(Mathematics::ToRadians(112.0f * hold)) * EulerZ(Mathematics::ToRadians(-24.0f * hold)), weight);
     BlendBoneRotation(pose, HumanBone::RightHand, EulerY(Mathematics::ToRadians(-14.0f * hold)), weight);
 }
 
@@ -146,16 +146,16 @@ void ApplyChopCutGesture(Animation::CanonicalHumanoidPose& pose, float gestureTi
 
     // Stabilizer left arm holding item on worktop.
     BlendBoneRotation(pose, HumanBone::LeftUpperArm,
-                      EulerX(Mathematics::ToRadians(-44.0f)) * EulerZ(Mathematics::ToRadians(28.0f)), weight);
+                      EulerX(Mathematics::ToRadians(-44.0f)) * EulerZ(Mathematics::ToRadians(-28.0f)), weight);
     BlendBoneRotation(pose, HumanBone::LeftLowerArm,
-                      EulerX(Mathematics::ToRadians(-68.0f)) * EulerY(Mathematics::ToRadians(-18.0f)), weight);
+                      EulerY(Mathematics::ToRadians(-68.0f)), weight);
 
     // Right wrist-led chopping arm.
     BlendBoneRotation(pose, HumanBone::RightShoulder, EulerX(Mathematics::ToRadians(-8.0f * lift)), weight);
     BlendBoneRotation(pose, HumanBone::RightUpperArm,
-                      EulerX(Mathematics::ToRadians(-38.0f - 18.0f * lift)) * EulerZ(Mathematics::ToRadians(-22.0f + 5.0f * sweep)), weight);
+                      EulerX(Mathematics::ToRadians(-38.0f - 18.0f * lift)) * EulerZ(Mathematics::ToRadians(22.0f - 5.0f * sweep)), weight);
     BlendBoneRotation(pose, HumanBone::RightLowerArm,
-                      EulerX(Mathematics::ToRadians(-66.0f - 28.0f * lift)), weight);
+                      EulerY(Mathematics::ToRadians(66.0f + 28.0f * lift)), weight);
     BlendBoneRotation(pose, HumanBone::RightHand,
                       EulerX(Mathematics::ToRadians(16.0f - 34.0f * lift)), weight);
     CurlRightFingers(pose, 76.0f, /*keepIndexStraight=*/false, weight);
@@ -169,9 +169,9 @@ void ApplyCheerGesture(Animation::CanonicalHumanoidPose& pose, float gestureTime
     BlendBoneRotation(pose, HumanBone::LeftShoulder, EulerZ(Mathematics::ToRadians(22.0f)), weight);
     BlendBoneRotation(pose, HumanBone::RightShoulder, EulerZ(Mathematics::ToRadians(-22.0f)), weight);
     BlendBoneRotation(pose, HumanBone::LeftUpperArm,
-                      EulerZ(Mathematics::ToRadians(142.0f + 10.0f * pump)) * EulerX(Mathematics::ToRadians(-14.0f)), weight);
+                      EulerZ(Mathematics::ToRadians(52.0f + 10.0f * pump)) * EulerX(Mathematics::ToRadians(-14.0f)), weight);
     BlendBoneRotation(pose, HumanBone::RightUpperArm,
-                      EulerZ(Mathematics::ToRadians(-142.0f - 10.0f * pump)) * EulerX(Mathematics::ToRadians(-14.0f)), weight);
+                      EulerZ(Mathematics::ToRadians(-52.0f - 10.0f * pump)) * EulerX(Mathematics::ToRadians(-14.0f)), weight);
     BlendBoneRotation(pose, HumanBone::LeftLowerArm, EulerZ(Mathematics::ToRadians(22.0f + 18.0f * pump)), weight);
     BlendBoneRotation(pose, HumanBone::RightLowerArm, EulerZ(Mathematics::ToRadians(-22.0f - 18.0f * pump)), weight);
 }
@@ -184,14 +184,14 @@ void ApplyThinkGesture(Animation::CanonicalHumanoidPose& pose, float gestureTime
                       EulerX(Mathematics::ToRadians(10.0f + 4.0f * nod)) * EulerZ(Mathematics::ToRadians(7.0f)), weight * 0.85f);
     // Left forearm across torso supporting right elbow.
     BlendBoneRotation(pose, HumanBone::LeftUpperArm,
-                      EulerX(Mathematics::ToRadians(-28.0f)) * EulerZ(Mathematics::ToRadians(44.0f)), weight);
+                      EulerX(Mathematics::ToRadians(-28.0f)) * EulerZ(Mathematics::ToRadians(-44.0f)), weight);
     BlendBoneRotation(pose, HumanBone::LeftLowerArm,
-                      EulerX(Mathematics::ToRadians(-84.0f)) * EulerY(Mathematics::ToRadians(-38.0f)), weight);
+                      EulerY(Mathematics::ToRadians(-84.0f)), weight);
     // Right hand raised to chin.
     BlendBoneRotation(pose, HumanBone::RightUpperArm,
-                      EulerX(Mathematics::ToRadians(-56.0f)) * EulerZ(Mathematics::ToRadians(-26.0f)), weight);
+                      EulerX(Mathematics::ToRadians(-56.0f)) * EulerZ(Mathematics::ToRadians(26.0f)), weight);
     BlendBoneRotation(pose, HumanBone::RightLowerArm,
-                      EulerX(Mathematics::ToRadians(-108.0f)) * EulerY(Mathematics::ToRadians(26.0f)), weight);
+                      EulerY(Mathematics::ToRadians(108.0f)), weight);
     BlendBoneRotation(pose, HumanBone::RightHand, EulerX(Mathematics::ToRadians(-14.0f)), weight);
 }
 
@@ -207,10 +207,10 @@ void ApplyReachOverlay(Animation::CanonicalHumanoidPose& pose, float gestureTime
     BlendBoneRotation(pose, HumanBone::RightUpperArm,
                       EulerX(Mathematics::ToRadians(-72.0f * reach)) * EulerY(Mathematics::ToRadians(10.0f)), w);
     BlendBoneRotation(pose, HumanBone::RightLowerArm,
-                      EulerX(Mathematics::ToRadians(-24.0f * (1.0f - 0.6f * reach))), w);
+                      EulerY(Mathematics::ToRadians(24.0f * (1.0f - 0.6f * reach))), w);
     BlendBoneRotation(pose, HumanBone::RightHand, EulerX(Mathematics::ToRadians(10.0f * reach)), w);
     BlendBoneRotation(pose, HumanBone::LeftUpperArm,
-                      EulerX(Mathematics::ToRadians(-18.0f * reach)) * EulerZ(Mathematics::ToRadians(12.0f)), w * 0.5f);
+                      EulerX(Mathematics::ToRadians(-18.0f * reach)) * EulerZ(Mathematics::ToRadians(-12.0f)), w * 0.5f);
 }
 
 float ModeCadenceScale(AjianGaitMode mode)
@@ -652,10 +652,10 @@ void AjianGaitController::Evaluate(AjianGaitMode mode,
     outPose.SetRotation(HumanBone::Head, EulerX(Mathematics::ToRadians(-1.0f * breath)));
     outPose.SetRotation(HumanBone::LeftShoulder, Quaternion::Identity());
     outPose.SetRotation(HumanBone::RightShoulder, Quaternion::Identity());
-    outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(Mathematics::ToRadians(74.0f)));
-    outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(Mathematics::ToRadians(-74.0f)));
-    outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(Mathematics::ToRadians(-10.0f)));
-    outPose.SetRotation(HumanBone::RightLowerArm, EulerX(Mathematics::ToRadians(-10.0f)));
+    outPose.SetRotation(HumanBone::LeftUpperArm, EulerZ(Mathematics::ToRadians(-74.0f)));
+    outPose.SetRotation(HumanBone::RightUpperArm, EulerZ(Mathematics::ToRadians(74.0f)));
+    outPose.SetRotation(HumanBone::LeftLowerArm, EulerY(Mathematics::ToRadians(-10.0f)));
+    outPose.SetRotation(HumanBone::RightLowerArm, EulerY(Mathematics::ToRadians(10.0f)));
     outPose.SetRotation(HumanBone::LeftHand, Quaternion::Identity());
     outPose.SetRotation(HumanBone::RightHand, Quaternion::Identity());
     outPose.SetRotation(HumanBone::LeftUpperLeg, Quaternion::Identity());
@@ -764,15 +764,15 @@ void AjianGaitController::Evaluate(AjianGaitMode mode,
         // Opposite-phase arm swing.
         const float lArmPitch = Mathematics::ToRadians(armSwingDeg * swingGain * sinP);
         const float rArmPitch = Mathematics::ToRadians(-armSwingDeg * swingGain * sinP);
-        const float lElbow = Mathematics::ToRadians(-elbowBendDeg - 14.0f * swingGain * std::max(0.0f, sinP));
-        const float rElbow = Mathematics::ToRadians(-elbowBendDeg - 14.0f * swingGain * std::max(0.0f, -sinP));
+        const float lElbow = Mathematics::ToRadians(elbowBendDeg + 14.0f * swingGain * std::max(0.0f, sinP));
+        const float rElbow = Mathematics::ToRadians(elbowBendDeg + 14.0f * swingGain * std::max(0.0f, -sinP));
 
         outPose.SetRotation(HumanBone::LeftUpperArm,
-                            EulerX(lArmPitch) * EulerZ(Mathematics::ToRadians(72.0f)));
+                            EulerX(lArmPitch) * EulerZ(Mathematics::ToRadians(-72.0f)));
         outPose.SetRotation(HumanBone::RightUpperArm,
-                            EulerX(rArmPitch) * EulerZ(Mathematics::ToRadians(-72.0f)));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(lElbow));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(rElbow));
+                            EulerX(rArmPitch) * EulerZ(Mathematics::ToRadians(72.0f)));
+        outPose.SetRotation(HumanBone::LeftLowerArm, EulerY(-lElbow));
+        outPose.SetRotation(HumanBone::RightLowerArm, EulerY(rElbow));
     }
 
     if (mode == AjianGaitMode::Wave)
@@ -888,7 +888,7 @@ void EvaluateSkillPreset(const AjianSkillPreset& preset,
         BlendBoneRotation(outPose, HumanBone::Spine, EulerX(Mathematics::ToRadians(22.0f * reachEnv)), 0.75f);
         BlendBoneRotation(outPose, HumanBone::RightUpperArm,
                           EulerX(Mathematics::ToRadians(-88.0f * reachEnv)) * EulerY(Mathematics::ToRadians(14.0f * reachEnv)), 0.85f);
-        BlendBoneRotation(outPose, HumanBone::RightLowerArm, EulerX(Mathematics::ToRadians(-28.0f * (1.0f - 0.5f * reachEnv))), 0.85f);
+        BlendBoneRotation(outPose, HumanBone::RightLowerArm, EulerY(Mathematics::ToRadians(28.0f * (1.0f - 0.5f * reachEnv))), 0.85f);
         CurlRightFingers(outPose, 70.0f * reachEnv, false, 0.85f);
     }
     else if (id == "counter/CounterCup14")
@@ -900,16 +900,16 @@ void EvaluateSkillPreset(const AjianSkillPreset& preset,
         BlendBoneRotation(outPose, HumanBone::Spine, EulerX(Mathematics::ToRadians(-7.0f * liftEnv)), 0.7f);
         BlendBoneRotation(outPose, HumanBone::RightShoulder, EulerZ(Mathematics::ToRadians(-20.0f * liftEnv)), 0.85f);
         BlendBoneRotation(outPose, HumanBone::RightUpperArm,
-                          EulerX(Mathematics::ToRadians(-138.0f * liftEnv)) * EulerZ(Mathematics::ToRadians(-18.0f * liftEnv)), 0.9f);
-        BlendBoneRotation(outPose, HumanBone::RightLowerArm, EulerX(Mathematics::ToRadians(-18.0f * liftEnv)), 0.8f);
+                          EulerX(Mathematics::ToRadians(-138.0f * liftEnv)) * EulerZ(Mathematics::ToRadians(18.0f * liftEnv)), 0.9f);
+        BlendBoneRotation(outPose, HumanBone::RightLowerArm, EulerY(Mathematics::ToRadians(18.0f * liftEnv)), 0.8f);
     }
     else if (id == "threshold/PressGate14")
     {
         const float openEnv = std::sin(u * kPi);
         BlendBoneRotation(outPose, HumanBone::Chest, EulerY(Mathematics::ToRadians(34.0f * openEnv)), 0.8f);
         BlendBoneRotation(outPose, HumanBone::LeftUpperArm,
-                          EulerX(Mathematics::ToRadians(-68.0f * openEnv)) * EulerZ(Mathematics::ToRadians(18.0f)), 0.9f);
-        BlendBoneRotation(outPose, HumanBone::LeftLowerArm, EulerX(Mathematics::ToRadians(-26.0f * openEnv)), 0.85f);
+                          EulerX(Mathematics::ToRadians(-68.0f * openEnv)) * EulerZ(Mathematics::ToRadians(-18.0f)), 0.9f);
+        BlendBoneRotation(outPose, HumanBone::LeftLowerArm, EulerY(Mathematics::ToRadians(-26.0f * openEnv)), 0.85f);
     }
     else if (id == "threshold/DrawSupport14")
     {
@@ -931,31 +931,31 @@ void EvaluateSkillPreset(const AjianSkillPreset& preset,
         const float sweepZ = std::cos(u * kTwoPi * 2.0f);
         BlendBoneRotation(outPose, HumanBone::Spine, EulerX(Mathematics::ToRadians(12.0f)), 0.75f);
         BlendBoneRotation(outPose, HumanBone::LeftUpperArm,
-                          EulerX(Mathematics::ToRadians(-46.0f)) * EulerZ(Mathematics::ToRadians(22.0f)), 0.85f);
-        BlendBoneRotation(outPose, HumanBone::LeftLowerArm, EulerX(Mathematics::ToRadians(-72.0f)), 0.85f);
+                          EulerX(Mathematics::ToRadians(-46.0f)) * EulerZ(Mathematics::ToRadians(-22.0f)), 0.85f);
+        BlendBoneRotation(outPose, HumanBone::LeftLowerArm, EulerY(Mathematics::ToRadians(-72.0f)), 0.85f);
         BlendBoneRotation(outPose, HumanBone::RightUpperArm,
                           EulerX(Mathematics::ToRadians(-48.0f + 16.0f * sweepZ)) * EulerY(Mathematics::ToRadians(22.0f * sweepX)), 0.9f);
         BlendBoneRotation(outPose, HumanBone::RightLowerArm,
-                          EulerX(Mathematics::ToRadians(-58.0f - 18.0f * sweepZ)), 0.9f);
+                          EulerY(Mathematics::ToRadians(58.0f + 18.0f * sweepZ)), 0.9f);
     }
     else if (id == "work/CarryCrate")
     {
         BlendBoneRotation(outPose, HumanBone::LeftUpperArm,
-                          EulerX(Mathematics::ToRadians(-42.0f)) * EulerZ(Mathematics::ToRadians(20.0f)), 0.95f);
-        BlendBoneRotation(outPose, HumanBone::RightUpperArm,
                           EulerX(Mathematics::ToRadians(-42.0f)) * EulerZ(Mathematics::ToRadians(-20.0f)), 0.95f);
-        BlendBoneRotation(outPose, HumanBone::LeftLowerArm, EulerX(Mathematics::ToRadians(-82.0f)), 0.95f);
-        BlendBoneRotation(outPose, HumanBone::RightLowerArm, EulerX(Mathematics::ToRadians(-82.0f)), 0.95f);
+        BlendBoneRotation(outPose, HumanBone::RightUpperArm,
+                          EulerX(Mathematics::ToRadians(-42.0f)) * EulerZ(Mathematics::ToRadians(20.0f)), 0.95f);
+        BlendBoneRotation(outPose, HumanBone::LeftLowerArm, EulerY(Mathematics::ToRadians(-82.0f)), 0.95f);
+        BlendBoneRotation(outPose, HumanBone::RightLowerArm, EulerY(Mathematics::ToRadians(82.0f)), 0.95f);
     }
     else if (id == "work/YardSweep")
     {
         const float sweep = std::sin(u * kTwoPi * 2.0f);
         BlendBoneRotation(outPose, HumanBone::Spine, EulerX(Mathematics::ToRadians(14.0f)) * EulerY(Mathematics::ToRadians(22.0f * sweep)), 0.85f);
         BlendBoneRotation(outPose, HumanBone::Chest, EulerY(Mathematics::ToRadians(18.0f * sweep)), 0.85f);
-        BlendBoneRotation(outPose, HumanBone::LeftUpperArm, EulerX(Mathematics::ToRadians(-48.0f + 14.0f * sweep)) * EulerZ(Mathematics::ToRadians(26.0f)), 0.9f);
-        BlendBoneRotation(outPose, HumanBone::RightUpperArm, EulerX(Mathematics::ToRadians(-58.0f - 18.0f * sweep)) * EulerZ(Mathematics::ToRadians(-24.0f)), 0.9f);
-        BlendBoneRotation(outPose, HumanBone::LeftLowerArm, EulerX(Mathematics::ToRadians(-56.0f)), 0.85f);
-        BlendBoneRotation(outPose, HumanBone::RightLowerArm, EulerX(Mathematics::ToRadians(-44.0f)), 0.85f);
+        BlendBoneRotation(outPose, HumanBone::LeftUpperArm, EulerX(Mathematics::ToRadians(-48.0f + 14.0f * sweep)) * EulerZ(Mathematics::ToRadians(-26.0f)), 0.9f);
+        BlendBoneRotation(outPose, HumanBone::RightUpperArm, EulerX(Mathematics::ToRadians(-58.0f - 18.0f * sweep)) * EulerZ(Mathematics::ToRadians(24.0f)), 0.9f);
+        BlendBoneRotation(outPose, HumanBone::LeftLowerArm, EulerY(Mathematics::ToRadians(-56.0f)), 0.85f);
+        BlendBoneRotation(outPose, HumanBone::RightLowerArm, EulerY(Mathematics::ToRadians(44.0f)), 0.85f);
     }
     else if (id == "work/EarthDig")
     {
@@ -981,7 +981,7 @@ void EvaluateSkillPreset(const AjianSkillPreset& preset,
         BlendBoneRotation(outPose, HumanBone::RightUpperLeg, EulerX(Mathematics::ToRadians(-54.0f * vaultEnv)), 0.85f);
         BlendBoneRotation(outPose, HumanBone::LeftLowerLeg, EulerX(Mathematics::ToRadians(88.0f * vaultEnv)), 0.85f);
         BlendBoneRotation(outPose, HumanBone::RightLowerLeg, EulerX(Mathematics::ToRadians(72.0f * vaultEnv)), 0.85f);
-        BlendBoneRotation(outPose, HumanBone::RightUpperArm, EulerX(Mathematics::ToRadians(-90.0f * vaultEnv)) * EulerZ(Mathematics::ToRadians(-25.0f * vaultEnv)), 0.9f);
+        BlendBoneRotation(outPose, HumanBone::RightUpperArm, EulerX(Mathematics::ToRadians(-90.0f * vaultEnv)) * EulerZ(Mathematics::ToRadians(25.0f * vaultEnv)), 0.9f);
     }
     else if (id == "jump/Spring")
     {
@@ -995,8 +995,8 @@ void EvaluateSkillPreset(const AjianSkillPreset& preset,
         BlendBoneRotation(outPose, HumanBone::RightUpperLeg, EulerX(Mathematics::ToRadians(-56.0f * airEnv - 32.0f * crouchEnv)), 0.85f);
         BlendBoneRotation(outPose, HumanBone::LeftLowerLeg, EulerX(Mathematics::ToRadians(95.0f * airEnv + 58.0f * crouchEnv)), 0.85f);
         BlendBoneRotation(outPose, HumanBone::RightLowerLeg, EulerX(Mathematics::ToRadians(88.0f * airEnv + 58.0f * crouchEnv)), 0.85f);
-        BlendBoneRotation(outPose, HumanBone::LeftUpperArm, EulerZ(Mathematics::ToRadians(125.0f * airEnv)), 0.75f);
-        BlendBoneRotation(outPose, HumanBone::RightUpperArm, EulerZ(Mathematics::ToRadians(-125.0f * airEnv)), 0.75f);
+        BlendBoneRotation(outPose, HumanBone::LeftUpperArm, EulerZ(Mathematics::ToRadians(55.0f * airEnv)), 0.75f);
+        BlendBoneRotation(outPose, HumanBone::RightUpperArm, EulerZ(Mathematics::ToRadians(-55.0f * airEnv)), 0.75f);
     }
     else if (id == "climb/LadderWalk")
     {
@@ -1005,10 +1005,10 @@ void EvaluateSkillPreset(const AjianSkillPreset& preset,
         Vector3 root = outPose.RootTranslation;
         root.y = kBaseHipHeight + 0.06f * std::abs(climbSin);
         outPose.SetRootTranslation(root);
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(Mathematics::ToRadians(-118.0f + 42.0f * climbSin)) * EulerZ(Mathematics::ToRadians(18.0f)));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(Mathematics::ToRadians(-118.0f - 42.0f * climbSin)) * EulerZ(Mathematics::ToRadians(-18.0f)));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(Mathematics::ToRadians(-45.0f - 35.0f * std::max(0.0f, -climbSin))));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(Mathematics::ToRadians(-45.0f - 35.0f * std::max(0.0f, climbSin))));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(Mathematics::ToRadians(-118.0f + 42.0f * climbSin)) * EulerZ(Mathematics::ToRadians(-18.0f)));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(Mathematics::ToRadians(-118.0f - 42.0f * climbSin)) * EulerZ(Mathematics::ToRadians(18.0f)));
+        outPose.SetRotation(HumanBone::LeftLowerArm, EulerY(Mathematics::ToRadians(-45.0f - 35.0f * std::max(0.0f, -climbSin))));
+        outPose.SetRotation(HumanBone::RightLowerArm, EulerY(Mathematics::ToRadians(45.0f + 35.0f * std::max(0.0f, climbSin))));
         outPose.SetRotation(HumanBone::LeftUpperLeg, EulerX(Mathematics::ToRadians(-48.0f - 34.0f * climbCos)));
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(Mathematics::ToRadians(-48.0f + 34.0f * climbCos)));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(Mathematics::ToRadians(62.0f + 36.0f * std::max(0.0f, climbCos))));
@@ -1018,8 +1018,8 @@ void EvaluateSkillPreset(const AjianSkillPreset& preset,
     {
         const float stumble = std::sin(Math::Clamp01((u - 0.15f) / 0.55f) * kPi);
         BlendBoneRotation(outPose, HumanBone::Spine, EulerX(Mathematics::ToRadians(26.0f * stumble)) * EulerZ(Mathematics::ToRadians(14.0f * stumble)), 0.85f);
-        BlendBoneRotation(outPose, HumanBone::LeftUpperArm, EulerZ(Mathematics::ToRadians(28.0f)) * EulerX(Mathematics::ToRadians(-38.0f * stumble)), 0.85f);
-        BlendBoneRotation(outPose, HumanBone::RightUpperArm, EulerZ(Mathematics::ToRadians(-28.0f)) * EulerX(Mathematics::ToRadians(32.0f * stumble)), 0.85f);
+        BlendBoneRotation(outPose, HumanBone::LeftUpperArm, EulerZ(Mathematics::ToRadians(-28.0f)) * EulerX(Mathematics::ToRadians(-38.0f * stumble)), 0.85f);
+        BlendBoneRotation(outPose, HumanBone::RightUpperArm, EulerZ(Mathematics::ToRadians(28.0f)) * EulerX(Mathematics::ToRadians(32.0f * stumble)), 0.85f);
     }
     else if (id == "move/shift")
     {
@@ -1053,10 +1053,10 @@ void EvaluateSkillPreset(const AjianSkillPreset& preset,
         outPose.SetRotation(HumanBone::RightUpperLeg, EulerX(Mathematics::ToRadians(-86.0f)));
         outPose.SetRotation(HumanBone::LeftLowerLeg, EulerX(Mathematics::ToRadians(88.0f)));
         outPose.SetRotation(HumanBone::RightLowerLeg, EulerX(Mathematics::ToRadians(88.0f)));
-        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(Mathematics::ToRadians(-28.0f)) * EulerZ(Mathematics::ToRadians(58.0f)));
-        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(Mathematics::ToRadians(-28.0f)) * EulerZ(Mathematics::ToRadians(-58.0f)));
-        outPose.SetRotation(HumanBone::LeftLowerArm, EulerX(Mathematics::ToRadians(-52.0f)));
-        outPose.SetRotation(HumanBone::RightLowerArm, EulerX(Mathematics::ToRadians(-52.0f)));
+        outPose.SetRotation(HumanBone::LeftUpperArm, EulerX(Mathematics::ToRadians(-28.0f)) * EulerZ(Mathematics::ToRadians(-58.0f)));
+        outPose.SetRotation(HumanBone::RightUpperArm, EulerX(Mathematics::ToRadians(-28.0f)) * EulerZ(Mathematics::ToRadians(58.0f)));
+        outPose.SetRotation(HumanBone::LeftLowerArm, EulerY(Mathematics::ToRadians(-52.0f)));
+        outPose.SetRotation(HumanBone::RightLowerArm, EulerY(Mathematics::ToRadians(52.0f)));
         BlendBoneRotation(outPose, HumanBone::Head, EulerY(Mathematics::ToRadians(12.0f * sway)), 0.7f);
     }
 

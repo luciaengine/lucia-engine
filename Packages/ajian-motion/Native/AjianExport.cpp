@@ -1,5 +1,6 @@
 #include "AjianExport.h"
 
+#include "Animation/Humanoid/HumanoidNameMatcher.h"
 #include "Mathematics/Angle.h"
 #include "Mathematics/Quaternion.h"
 #include "Types/StringUtils.h"
@@ -39,58 +40,58 @@ const std::array<AjianJointDescriptor, kJointCount51>& JointTable51()
         {HumanBone::Neck, 3, {0.0f, 0.15f, 0.0f}},
         {HumanBone::Head, 4, {0.0f, 0.10f, 0.0f}},
 
-        {HumanBone::LeftShoulder, 3, {-0.05f, 0.10f, 0.0f}},
-        {HumanBone::LeftUpperArm, 6, {-0.13f, 0.0f, 0.0f}},
-        {HumanBone::LeftLowerArm, 7, {-0.28f, 0.0f, 0.0f}},
-        {HumanBone::LeftHand, 8, {-0.27f, 0.0f, 0.0f}},
+        {HumanBone::LeftShoulder, 3, {0.05f, 0.10f, 0.0f}},
+        {HumanBone::LeftUpperArm, 6, {0.13f, 0.0f, 0.0f}},
+        {HumanBone::LeftLowerArm, 7, {0.28f, 0.0f, 0.0f}},
+        {HumanBone::LeftHand, 8, {0.27f, 0.0f, 0.0f}},
 
-        {HumanBone::RightShoulder, 3, {0.05f, 0.10f, 0.0f}},
-        {HumanBone::RightUpperArm, 10, {0.13f, 0.0f, 0.0f}},
-        {HumanBone::RightLowerArm, 11, {0.28f, 0.0f, 0.0f}},
-        {HumanBone::RightHand, 12, {0.27f, 0.0f, 0.0f}},
+        {HumanBone::RightShoulder, 3, {-0.05f, 0.10f, 0.0f}},
+        {HumanBone::RightUpperArm, 10, {-0.13f, 0.0f, 0.0f}},
+        {HumanBone::RightLowerArm, 11, {-0.28f, 0.0f, 0.0f}},
+        {HumanBone::RightHand, 12, {-0.27f, 0.0f, 0.0f}},
 
-        {HumanBone::LeftUpperLeg, 0, {-0.10f, 0.0f, 0.0f}},
+        {HumanBone::LeftUpperLeg, 0, {0.10f, 0.0f, 0.0f}},
         {HumanBone::LeftLowerLeg, 14, {0.0f, -0.45f, 0.0f}},
         {HumanBone::LeftFoot, 15, {0.0f, -0.45f, 0.0f}},
         {HumanBone::LeftToes, 16, {0.0f, -0.05f, 0.10f}},
 
-        {HumanBone::RightUpperLeg, 0, {0.10f, 0.0f, 0.0f}},
+        {HumanBone::RightUpperLeg, 0, {-0.10f, 0.0f, 0.0f}},
         {HumanBone::RightLowerLeg, 18, {0.0f, -0.45f, 0.0f}},
         {HumanBone::RightFoot, 19, {0.0f, -0.45f, 0.0f}},
 
         // 21..35: Left fingers (15)
-        {HumanBone::LeftThumbProximal, 9, {-0.03f, -0.01f, 0.04f}},
-        {HumanBone::LeftThumbIntermediate, 21, {-0.025f, 0.0f, 0.01f}},
-        {HumanBone::LeftThumbDistal, 22, {-0.02f, 0.0f, 0.0f}},
-        {HumanBone::LeftIndexProximal, 9, {-0.08f, 0.0f, 0.025f}},
-        {HumanBone::LeftIndexIntermediate, 24, {-0.03f, 0.0f, 0.0f}},
-        {HumanBone::LeftIndexDistal, 25, {-0.02f, 0.0f, 0.0f}},
-        {HumanBone::LeftMiddleProximal, 9, {-0.085f, 0.0f, 0.005f}},
-        {HumanBone::LeftMiddleIntermediate, 27, {-0.035f, 0.0f, 0.0f}},
-        {HumanBone::LeftMiddleDistal, 28, {-0.022f, 0.0f, 0.0f}},
-        {HumanBone::LeftRingProximal, 9, {-0.08f, 0.0f, -0.015f}},
-        {HumanBone::LeftRingIntermediate, 30, {-0.03f, 0.0f, 0.0f}},
-        {HumanBone::LeftRingDistal, 31, {-0.02f, 0.0f, 0.0f}},
-        {HumanBone::LeftLittleProximal, 9, {-0.072f, 0.0f, -0.032f}},
-        {HumanBone::LeftLittleIntermediate, 33, {-0.024f, 0.0f, 0.0f}},
-        {HumanBone::LeftLittleDistal, 34, {-0.018f, 0.0f, 0.0f}},
+        {HumanBone::LeftThumbProximal, 9, {0.03f, -0.01f, 0.04f}},
+        {HumanBone::LeftThumbIntermediate, 21, {0.025f, 0.0f, 0.01f}},
+        {HumanBone::LeftThumbDistal, 22, {0.02f, 0.0f, 0.0f}},
+        {HumanBone::LeftIndexProximal, 9, {0.08f, 0.0f, 0.025f}},
+        {HumanBone::LeftIndexIntermediate, 24, {0.03f, 0.0f, 0.0f}},
+        {HumanBone::LeftIndexDistal, 25, {0.02f, 0.0f, 0.0f}},
+        {HumanBone::LeftMiddleProximal, 9, {0.085f, 0.0f, 0.005f}},
+        {HumanBone::LeftMiddleIntermediate, 27, {0.035f, 0.0f, 0.0f}},
+        {HumanBone::LeftMiddleDistal, 28, {0.022f, 0.0f, 0.0f}},
+        {HumanBone::LeftRingProximal, 9, {0.08f, 0.0f, -0.015f}},
+        {HumanBone::LeftRingIntermediate, 30, {0.03f, 0.0f, 0.0f}},
+        {HumanBone::LeftRingDistal, 31, {0.02f, 0.0f, 0.0f}},
+        {HumanBone::LeftLittleProximal, 9, {0.072f, 0.0f, -0.032f}},
+        {HumanBone::LeftLittleIntermediate, 33, {0.024f, 0.0f, 0.0f}},
+        {HumanBone::LeftLittleDistal, 34, {0.018f, 0.0f, 0.0f}},
 
         // 36..50: Right fingers (15)
-        {HumanBone::RightThumbProximal, 13, {0.03f, -0.01f, 0.04f}},
-        {HumanBone::RightThumbIntermediate, 36, {0.025f, 0.0f, 0.01f}},
-        {HumanBone::RightThumbDistal, 37, {0.02f, 0.0f, 0.0f}},
-        {HumanBone::RightIndexProximal, 13, {0.08f, 0.0f, 0.025f}},
-        {HumanBone::RightIndexIntermediate, 39, {0.03f, 0.0f, 0.0f}},
-        {HumanBone::RightIndexDistal, 40, {0.02f, 0.0f, 0.0f}},
-        {HumanBone::RightMiddleProximal, 13, {0.085f, 0.0f, 0.005f}},
-        {HumanBone::RightMiddleIntermediate, 42, {0.035f, 0.0f, 0.0f}},
-        {HumanBone::RightMiddleDistal, 43, {0.022f, 0.0f, 0.0f}},
-        {HumanBone::RightRingProximal, 13, {0.08f, 0.0f, -0.015f}},
-        {HumanBone::RightRingIntermediate, 45, {0.03f, 0.0f, 0.0f}},
-        {HumanBone::RightRingDistal, 46, {0.02f, 0.0f, 0.0f}},
-        {HumanBone::RightLittleProximal, 13, {0.072f, 0.0f, -0.032f}},
-        {HumanBone::RightLittleIntermediate, 48, {0.024f, 0.0f, 0.0f}},
-        {HumanBone::RightLittleDistal, 49, {0.018f, 0.0f, 0.0f}},
+        {HumanBone::RightThumbProximal, 13, {-0.03f, -0.01f, 0.04f}},
+        {HumanBone::RightThumbIntermediate, 36, {-0.025f, 0.0f, 0.01f}},
+        {HumanBone::RightThumbDistal, 37, {-0.02f, 0.0f, 0.0f}},
+        {HumanBone::RightIndexProximal, 13, {-0.08f, 0.0f, 0.025f}},
+        {HumanBone::RightIndexIntermediate, 39, {-0.03f, 0.0f, 0.0f}},
+        {HumanBone::RightIndexDistal, 40, {-0.02f, 0.0f, 0.0f}},
+        {HumanBone::RightMiddleProximal, 13, {-0.085f, 0.0f, 0.005f}},
+        {HumanBone::RightMiddleIntermediate, 42, {-0.035f, 0.0f, 0.0f}},
+        {HumanBone::RightMiddleDistal, 43, {-0.022f, 0.0f, 0.0f}},
+        {HumanBone::RightRingProximal, 13, {-0.08f, 0.0f, -0.015f}},
+        {HumanBone::RightRingIntermediate, 45, {-0.03f, 0.0f, 0.0f}},
+        {HumanBone::RightRingDistal, 46, {-0.02f, 0.0f, 0.0f}},
+        {HumanBone::RightLittleProximal, 13, {-0.072f, 0.0f, -0.032f}},
+        {HumanBone::RightLittleIntermediate, 48, {-0.024f, 0.0f, 0.0f}},
+        {HumanBone::RightLittleDistal, 49, {-0.018f, 0.0f, 0.0f}},
     }};
     return table;
 }
@@ -175,8 +176,98 @@ void WriteBvhJoint(std::ostringstream& out,
 struct ParsedBvhJoint
 {
     HumanBone Bone = HumanBone::None;
+    Vector3 Offset{0.0f, 0.0f, 0.0f};
     std::vector<std::string> Channels;
 };
+
+HumanBone ResolveBvhBone(std::string_view name, Animation::HumanoidNameMatcher& matcher)
+{
+    HumanBone bone = Animation::HumanBoneFromString(name);
+    if (bone != HumanBone::None)
+        return bone;
+    // Exact case-insensitive match before fuzzy matching so camelCase "leftLowerArm" / "rightLowerArm"
+    // do not get claimed by LeftUpperArm / RightUpperArm's generic "arm" alias.
+    for (std::size_t i = 1u; i < static_cast<std::size_t>(HumanBone::Count); ++i)
+    {
+        const auto candidate = static_cast<HumanBone>(i);
+        if (EqualsIgnoreCase(name, Animation::HumanBoneToString(candidate)))
+            return candidate;
+    }
+    return matcher.Match(name);
+}
+
+std::string SplitCamelCaseTitle(std::string_view raw)
+{
+    std::string out;
+    out.reserve(raw.size() + 6u);
+    for (std::size_t i = 0; i < raw.size(); ++i)
+    {
+        const unsigned char c = static_cast<unsigned char>(raw[i]);
+        if (c == '_' || c == '-')
+        {
+            if (!out.empty() && out.back() != ' ')
+                out.push_back(' ');
+            continue;
+        }
+        if (i > 0u && !out.empty() && out.back() != ' ')
+        {
+            const unsigned char prev = static_cast<unsigned char>(raw[i - 1u]);
+            const bool isUpper = (c >= 'A' && c <= 'Z');
+            const bool prevLower = (prev >= 'a' && prev <= 'z');
+            const bool isDigit = (c >= '0' && c <= '9');
+            const bool prevAlpha = (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z');
+            if ((isUpper && prevLower) || (isDigit && prevAlpha))
+                out.push_back(' ');
+        }
+        out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+
+std::vector<std::string> ParseCsvRow(std::string_view line)
+{
+    std::vector<std::string> cols;
+    std::string cur;
+    bool inQuotes = false;
+    for (std::size_t i = 0; i < line.size(); ++i)
+    {
+        const char ch = line[i];
+        if (inQuotes)
+        {
+            if (ch == '"')
+            {
+                if (i + 1u < line.size() && line[i + 1u] == '"')
+                {
+                    cur.push_back('"');
+                    ++i;
+                }
+                else
+                {
+                    inQuotes = false;
+                }
+            }
+            else
+            {
+                cur.push_back(ch);
+            }
+        }
+        else if (ch == '"')
+        {
+            inQuotes = true;
+        }
+        else if (ch == ',')
+        {
+            cols.push_back(std::move(cur));
+            cur.clear();
+        }
+        else
+        {
+            cur.push_back(ch);
+        }
+    }
+    cols.push_back(std::move(cur));
+    return cols;
+}
 
 bool ImportUpstreamPosesJson(const Json& doc, AjianMotionClip& outClip, std::string* outError)
 {
@@ -309,6 +400,11 @@ bool ImportClipFromBvh(std::string_view bvhText,
     }
 
     std::vector<ParsedBvhJoint> joints;
+    Animation::HumanoidNameMatcher matcher;
+    float maxOffsetMag = 0.0f;
+    bool mirrorX = false;
+    float leftRestDropRad = 0.0f;
+    float rightRestDropRad = 0.0f;
     int braceDepth = 0;
     bool inEndSite = false;
     int endSiteDepth = -1;
@@ -326,8 +422,21 @@ bool ImportClipFromBvh(std::string_view bvhText,
                 return false;
             }
             ParsedBvhJoint pj;
-            pj.Bone = Animation::HumanBoneFromString(jointName);
+            pj.Bone = ResolveBvhBone(jointName, matcher);
             joints.push_back(std::move(pj));
+        }
+        else if (token == "OFFSET" && !inEndSite && !joints.empty())
+        {
+            float ox = 0.0f, oy = 0.0f, oz = 0.0f;
+            if (!(in >> ox >> oy >> oz))
+            {
+                if (outError) *outError = "Invalid BVH OFFSET vector.";
+                return false;
+            }
+            joints.back().Offset = Vector3(ox, oy, oz);
+            maxOffsetMag = std::max(maxOffsetMag, std::max({std::abs(ox), std::abs(oy), std::abs(oz)}));
+            if (joints.back().Bone == HumanBone::LeftUpperArm && ox < -1e-4f)
+                mirrorX = true;
         }
         else if (token == "End")
         {
@@ -394,6 +503,17 @@ bool ImportClipFromBvh(std::string_view bvhText,
     if (!std::isfinite(frameTime) || frameTime <= 0.0f)
         frameTime = 1.0f / 30.0f;
 
+    const float posScale = (maxOffsetMag > 5.0f) ? 0.01f : 1.0f;
+    // Detect A-pose upper-arm rest slope so imported BVH poses map cleanly onto T-pose rigs.
+    for (const ParsedBvhJoint& pj : joints)
+    {
+        const float horiz = std::abs(pj.Offset.x);
+        if (pj.Bone == HumanBone::LeftLowerArm && horiz > 1e-4f && pj.Offset.y < -1e-4f)
+            leftRestDropRad = std::atan2(-pj.Offset.y, horiz);
+        else if (pj.Bone == HumanBone::RightLowerArm && horiz > 1e-4f && pj.Offset.y < -1e-4f)
+            rightRestDropRad = std::atan2(-pj.Offset.y, horiz);
+    }
+
     outClip.Name = "ImportedBvh";
     outClip.Looping = true;
     outClip.Frames.reserve(frameCount);
@@ -428,9 +548,24 @@ bool ImportClipFromBvh(std::string_view bvhText,
                 else if (ch == "Yrotation") { ry = value; hasRot = true; }
             }
             if (pj.Bone == HumanBone::Hips && hasPos)
-                frame.Pose.SetRootTranslation(pos);
+            {
+                const float sx = mirrorX ? -pos.x * posScale : pos.x * posScale;
+                frame.Pose.SetRootTranslation(Vector3(sx, pos.y * posScale, pos.z * posScale));
+            }
             if (pj.Bone != HumanBone::None && hasRot)
-                frame.Pose.SetRotation(pj.Bone, ZxyDegreesToQuaternion(rz, rx, ry));
+            {
+                Quaternion q = ZxyDegreesToQuaternion(rz, rx, ry);
+                if (mirrorX)
+                {
+                    const glm::quat g = q.GetGLM();
+                    q = Quaternion(g.w, g.x, -g.y, -g.z).Normalized();
+                }
+                if (pj.Bone == HumanBone::LeftUpperArm && leftRestDropRad > 1e-4f)
+                    q = (Quaternion::FromAxisAngle(Vector3(0.0f, 0.0f, 1.0f), -leftRestDropRad) * q).Normalized();
+                else if (pj.Bone == HumanBone::RightUpperArm && rightRestDropRad > 1e-4f)
+                    q = (Quaternion::FromAxisAngle(Vector3(0.0f, 0.0f, 1.0f), rightRestDropRad) * q).Normalized();
+                frame.Pose.SetRotation(pj.Bone, q);
+            }
         }
 
         frame.Pose.Sanitize();
@@ -657,6 +792,85 @@ bool SaveAjianClipToFile(const AjianMotionClip& clip,
         return false;
     }
     return true;
+}
+
+std::vector<AjianCatalogMotion> ParseAjianCatalogCsv(std::string_view csvText)
+{
+    if (csvText.starts_with("\xEF\xBB\xBF"))
+        csvText.remove_prefix(3);
+
+    std::vector<AjianCatalogMotion> entries;
+    std::size_t lineStart = 0;
+    bool sawHeader = false;
+    while (lineStart < csvText.size())
+    {
+        const std::size_t nl = csvText.find('\n', lineStart);
+        std::string_view line = (nl == std::string_view::npos)
+                                    ? csvText.substr(lineStart)
+                                    : csvText.substr(lineStart, nl - lineStart);
+        lineStart = (nl == std::string_view::npos) ? csvText.size() : (nl + 1u);
+        if (!line.empty() && line.back() == '\r')
+            line.remove_suffix(1);
+        if (line.empty())
+            continue;
+        if (!sawHeader)
+        {
+            sawHeader = true;
+            continue;
+        }
+        const std::vector<std::string> cols = ParseCsvRow(line);
+        if (cols.size() < 10u || cols[0].empty())
+            continue;
+        AjianCatalogMotion item;
+        item.Id = cols[0];
+        const std::size_t slash = item.Id.find('/');
+        if (slash != std::string::npos)
+        {
+            item.Category = item.Id.substr(0, slash);
+            item.Title = SplitCamelCaseTitle(item.Id.substr(slash + 1u));
+        }
+        else
+        {
+            item.Category = "general";
+            item.Title = SplitCamelCaseTitle(item.Id);
+        }
+        item.Description = cols[1];
+        if (!cols[4].empty())
+        {
+            try { item.FeaturedRank = std::stoi(cols[4]); } catch (...) { item.FeaturedRank = 0; }
+        }
+        if (!cols[5].empty())
+        {
+            try { item.Frames = std::stoi(cols[5]); } catch (...) { item.Frames = 0; }
+        }
+        if (!cols[6].empty())
+        {
+            try { item.DurationSeconds = std::stof(cols[6]); } catch (...) { item.DurationSeconds = 0.0f; }
+        }
+        item.JsonRelPath = cols[8];
+        item.BvhRelPath = cols[9];
+        entries.push_back(std::move(item));
+    }
+    return entries;
+}
+
+std::vector<AjianCatalogMotion> LoadAjianCatalogFromFile(const std::filesystem::path& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open())
+        return {};
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return ParseAjianCatalogCsv(buffer.str());
+}
+
+std::string BuildAjianUpstreamRawUrl(std::string_view relPath)
+{
+    if (relPath.empty() || relPath.starts_with('/') || relPath.find("..") != std::string_view::npos ||
+        relPath.find('\\') != std::string_view::npos)
+        return {};
+    return std::string("https://raw.githubusercontent.com/Ajian-Motion/ajian-motion/main/Motions/") +
+           std::string(relPath);
 }
 
 } // namespace GameEngine::AjianMotion

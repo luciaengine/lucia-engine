@@ -77,3 +77,10 @@
     border-color: var(--ui_color_accent_blue);
     color: var(--ui_color_text_bright);
 }
+.ajian-button-group {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}

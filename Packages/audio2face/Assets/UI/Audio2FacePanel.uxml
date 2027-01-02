@@ -7,7 +7,7 @@
       <Button id="A2fSpawnDemoButton" class="small secondary a2f-action-btn" text="Spawn Talking Face Demo" tooltip="Spawn an articulated talking face rig driven by Audio2Face and 52 MorphTargetWeights channels." />
     </UIElement>
   </UIElement>
-  <CollapsibleInfoCard text="Runs a clean-room local formant analyzer, 10-emotion post-processor, and PGD 52-channel blendshape solver with no bundled neural weights. Configure External Endpoint to route frames to an external NVIDIA Audio2Face-3D CUDA microservice bridge." />
+  <CollapsibleInfoCard text="Runs a local formant analyzer, 10-emotion post-processor, and PGD 52-channel blendshape solver with no bundled neural weights. Configure External Endpoint to route frames to an external NVIDIA Audio2Face-3D CUDA microservice bridge." />
   <Label id="A2fStatusLabel" class="a2f-status" text="Ready. Enable Test Speech or select a 16 kHz WAV file." />
   <UIElement class="a2f-toolbar-row">
     <Button id="A2fSampleButton" class="small secondary a2f-action-btn" text="Evaluate Preview Frame" tooltip="Step the formant analyzer, 10-emotion post-processor, and PGD solver on the active audio input." />

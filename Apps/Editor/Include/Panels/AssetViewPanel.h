@@ -81,6 +81,8 @@ private:
     void ReleasePreviewStagingView();
     void ShowPreviewViewport(bool show);
     void UpdateAnimationBadge(const std::string& text);
+    void UpdateAnimationPlaybackControls();
+    void CycleAnimationSpeed();
     void StepAnimation(float deltaSteps);
     void UpdateLensFlareNamePill(bool visible);
     void ToggleImageFilterMode();
@@ -98,9 +100,15 @@ private:
     UIElement* m_Image = nullptr;
     UIElement* m_AnimBadgeRow = nullptr;
     UIElement* m_AnimBadgeBubble = nullptr;
+    Button* m_AnimPlayPauseButton = nullptr;
+    Button* m_AnimRestartButton = nullptr;
     Button* m_AnimPrevButton = nullptr;
     Label* m_AnimLabel = nullptr;
     Button* m_AnimNextButton = nullptr;
+    Button* m_AnimSpeedButton = nullptr;
+    std::string m_AnimBaseLabel;
+    bool m_AnimLastPausedState = false;
+    float m_AnimLastSpeedValue = 1.0f;
     UIElement* m_HdriExposureBadgeRow = nullptr;
     UIElement* m_HdriExposureBadgeBubble = nullptr;
     Button* m_HdriExposurePrevButton = nullptr;

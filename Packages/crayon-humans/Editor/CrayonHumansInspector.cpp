@@ -367,11 +367,14 @@ void BuildCrayonHumansInspector(const InspectorContext& ctx)
         });
     }
 
-    InspectorUI::AddActionRowButtons(ctx.Parent, "crayon-inspector-studio-row", {
+    if (UIElement* cell = InspectorUI::AddActionRowButtons(ctx.Parent, "crayon-inspector-studio-row", {
         {"Open Crayon Humans Studio", "Open the full Crayon Humans dockable character studio panel.", [] {
             Editor::EditorPanelRegistry::Get().OpenPanel(CrayonHumansPanel::kPanelId);
         }},
-    });
+    }))
+    {
+        cell->AddClass("crayon-button-group");
+    }
 
     if (Foldout* sec = AddSection(ctx.Parent, "sculpt", "Body Sculpt & Proportions", true))
     {
@@ -684,7 +687,7 @@ void BuildCrayonHumansInspector(const InspectorContext& ctx)
         info.Modified = true;
         Label* status = InspectorUI::AddReadoutRow(body, "License Notice", nullptr, FormatAttributionNotice(info), nullptr);
 
-        InspectorUI::AddActionRowButtons(body, "crayon-sidecar-row", {
+        if (UIElement* cell = InspectorUI::AddActionRowButtons(body, "crayon-sidecar-row", {
             {"Export Sidecar", "Write a CC BY 4.0 attribution JSON sidecar.", [ctx, status] {
                 ECS::World* w = ResolveWorld(ctx);
                 if (w && ctx.Entity.IsValid() && w->IsValid(ctx.Entity))
@@ -697,7 +700,10 @@ void BuildCrayonHumansInspector(const InspectorContext& ctx)
                     if (const Comp* c = w->GetComponent<Comp>(ctx.Entity); c && status)
                         status->SetText(WriteSidecarFile(*c, true));
             }},
-        });
+        }))
+        {
+            cell->AddClass("crayon-button-group");
+        }
     }
 }
 
