@@ -74,6 +74,18 @@
 
 .vpm-header-left {
 	justify-content: flex-start;
+	gap: 8px;
+}
+
+.vpm-header-left-spacer {
+	flex-grow: 1;
+	flex-shrink: 1;
+	flex-basis: 0;
+	min-width: 4px;
+}
+
+.vpm-split-btn {
+	flex-shrink: 0;
 }
 
 .vpm-header-right {
@@ -368,15 +380,27 @@
 	border-radius: 4px;
 }
 
-.vpm-pen-icon {
+.vpm-pen-icon,
+.vpm-marker-icon {
 	width: 15px;
 	height: 15px;
-	background-image: url("editor:Icons/draw_curve.svg");
 	background-size: contain;
 	background-position: center;
 	background-repeat: no-repeat;
 	background-image-tint: var(--ui_icon_tint_standard);
 	pointer-events: none;
+}
+
+.vpm-pen-icon {
+	background-image: url("editor:Icons/draw_curve.svg");
+}
+
+.vpm-marker-icon {
+	background-image: url("editor:Icons/marker.svg");
+}
+
+.vpm-marker-btn:hover .vpm-marker-icon {
+	background-image-tint: #ffb84d;
 }
 
 .vpm-annotate-btn.active .vpm-pen-icon {
@@ -397,9 +421,24 @@
 	text-align: left;
 }
 
-.vpm-controls-right-spacer {
-	flex: 1;
-	min-width: 6px;
+.vpm-controls-left,
+.vpm-controls-right {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex-grow: 1;
+	flex-shrink: 1;
+	flex-basis: 0;
+	min-width: 0px;
+	gap: 6px;
+}
+
+.vpm-controls-left {
+	justify-content: flex-start;
+}
+
+.vpm-controls-right {
+	justify-content: flex-end;
 }
 
 /* The identity movie is a flame on black; the letterbox area matches it. */

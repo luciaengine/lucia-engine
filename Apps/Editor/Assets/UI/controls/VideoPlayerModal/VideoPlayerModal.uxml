@@ -7,6 +7,8 @@
     <UIElement id="vpm-header" class="vpm-header">
       <UIElement class="vpm-header-left">
         <Label id="vpm-title" class="vpm-title vpm-title-action" text="Video" />
+        <UIElement class="vpm-header-left-spacer" />
+        <Button id="vpm-split" class="small secondary vpm-review-btn vpm-split-btn hidden" text="Split" tooltip="Toggle side-by-side comparison with the next revision" />
       </UIElement>
       <UIElement id="vpm-revisions" class="vpm-revisions hidden" />
       <UIElement class="vpm-header-right">
@@ -22,7 +24,9 @@
           </Button>
           <Button id="vpm-annotate-scope" class="small secondary vpm-review-btn hidden" text="Shot" tooltip="Toggle between shot-wide and frame-by-frame annotations" />
           <Button id="vpm-annotate-clear" class="small secondary vpm-review-btn hidden" text="Clear" tooltip="Clear annotations for the active shot or current frame" />
-          <Button id="vpm-add-marker" class="small secondary vpm-review-btn" text="Mark" tooltip="Add a marker at the playhead. Press again at a marker to add a comment." />
+          <Button id="vpm-add-marker" class="vpm-ctrl-btn icon-button vpm-marker-btn" tooltip="Add a marker at the playhead. Press again at a marker to add a comment.">
+            <UIElement class="vpm-marker-icon" />
+          </Button>
         </UIElement>
         <Button id="vpm-close" class="vpm-close-btn icon-button xclose-icon" />
       </UIElement>
@@ -45,18 +49,20 @@
       <Button id="vpm-marker-comment-close" class="small secondary vpm-review-btn" text="×" />
     </UIElement>
     <UIElement class="vpm-controls">
-      <Label id="vpm-time" class="vpm-time-label" text="0:00 / 0:00" />
-      <UIElement class="vpm-control-group">
-        <Button id="vpm-stop" class="vpm-ctrl-btn icon-button stop-icon" />
-        <Button id="vpm-play-pause" class="vpm-ctrl-btn icon-button play-icon" />
+      <UIElement class="vpm-controls-left">
+        <Label id="vpm-time" class="vpm-time-label" text="0:00 / 0:00" />
+        <UIElement class="vpm-control-group">
+          <Button id="vpm-stop" class="vpm-ctrl-btn icon-button stop-icon" />
+          <Button id="vpm-play-pause" class="vpm-ctrl-btn icon-button play-icon" />
+        </UIElement>
       </UIElement>
       <UIElement class="vpm-action-group">
-        <Button id="vpm-split" class="small secondary vpm-review-btn hidden" text="Split" tooltip="Toggle side-by-side comparison with the next revision" />
         <Button id="vpm-send-editroom" class="small secondary vpm-review-btn" text="To Editroom" tooltip="Open this clip in Editroom and save annotations/markers sidecar" />
       </UIElement>
-      <UIElement class="vpm-controls-right-spacer" />
-      <Dropdown id="vpm-subtitle-lang" class="vpm-subtitle-lang hidden" tooltip="Subtitle language" />
-      <Button id="vpm-fullscreen" class="vpm-ctrl-btn icon-button fullscreen-icon" />
+      <UIElement class="vpm-controls-right">
+        <Dropdown id="vpm-subtitle-lang" class="vpm-subtitle-lang hidden" tooltip="Subtitle language" />
+        <Button id="vpm-fullscreen" class="vpm-ctrl-btn icon-button fullscreen-icon" />
+      </UIElement>
     </UIElement>
   </UIElement>
 </UIElement>

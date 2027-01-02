@@ -1,6 +1,7 @@
 #include "Panels/LucAiCanvas/BoardLayout.h"
 #include "Panels/VideoPlayerModal.h"
 
+#include "Core/Engine.h"
 #include "Editor/Assets/EditorAssetActions.h"
 #include "FileSystem/FileSystem.h"
 #include "Input/InputSystem.h"
@@ -274,9 +275,24 @@ void VideoPlayerModal::BuildUI()
             }
             return;
         }
-        if (e.Key == Input::kKeyCode_Space)
+        if (e.Key == Input::kKeyCode_Space || e.Key == Input::kKeyCode_Down)
         {
             TogglePlayback();
+            e.Stop();
+        }
+        else if (e.Key == Input::kKeyCode_Left)
+        {
+            StepFrame(-1);
+            e.Stop();
+        }
+        else if (e.Key == Input::kKeyCode_Right)
+        {
+            StepFrame(1);
+            e.Stop();
+        }
+        else if (e.Key == Input::kKeyCode_Up)
+        {
+            JumpToStart();
             e.Stop();
         }
         else if (e.Key == Input::kKeyCode_Escape)
@@ -586,6 +602,34 @@ void VideoPlayerModal::BuildUI()
         {
             if (!m_Player.IsLoaded())
                 return;
+            if (e.Button == 1 && !m_Review.Markers.empty())
+            {
+                const float barW = m_SeekBar->GetLayoutWidth();
+                const float dur = m_Player.GetDuration();
+                if (barW > 0.0f && dur > 0.0f)
+                {
+                    const float targetTime = Math::Clamp01((e.X - m_SeekBar->GetLayoutX()) / barW) * dur;
+                    size_t bestIdx = 0;
+                    float bestDist = std::abs(m_Review.Markers[0].Time - targetTime);
+                    for (size_t i = 1; i < m_Review.Markers.size(); ++i)
+                    {
+                        const float dist = std::abs(m_Review.Markers[i].Time - targetTime);
+                        if (dist < bestDist)
+                        {
+                            bestDist = dist;
+                            bestIdx = i;
+                        }
+                    }
+                    m_DraggingMarkerIndex = static_cast<int>(bestIdx);
+                    m_Review.Markers[bestIdx].Time = targetTime;
+                    RefreshMarkerTicks();
+                    e.Capture(m_SeekBar);
+                    e.Stop();
+                    return;
+                }
+            }
+            if (e.Button != 0)
+                return;
             m_SeekDragging = true;
             e.Capture(m_SeekBar);
             scrubSeekBar(e.X);
@@ -594,6 +638,20 @@ void VideoPlayerModal::BuildUI()
 
         m_SeekBar->RegisterEventHandler(kEventMouseMove, [this, scrubSeekBar](UIEvent& e)
         {
+            if (m_DraggingMarkerIndex >= 0 &&
+                static_cast<size_t>(m_DraggingMarkerIndex) < m_Review.Markers.size())
+            {
+                const float barW = m_SeekBar->GetLayoutWidth();
+                const float dur = m_Player.GetDuration();
+                if (barW > 0.0f && dur > 0.0f)
+                {
+                    m_Review.Markers[static_cast<size_t>(m_DraggingMarkerIndex)].Time =
+                        Math::Clamp01((e.X - m_SeekBar->GetLayoutX()) / barW) * dur;
+                    RefreshMarkerTicks();
+                }
+                e.Stop();
+                return;
+            }
             if (!m_SeekDragging)
                 return;
             scrubSeekBar(e.X);
@@ -602,6 +660,14 @@ void VideoPlayerModal::BuildUI()
 
         m_SeekBar->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e)
         {
+            if (m_DraggingMarkerIndex >= 0)
+            {
+                m_DraggingMarkerIndex = -1;
+                PersistReviewState();
+                RefreshMarkerTicks();
+                e.Stop();
+                return;
+            }
             m_SeekDragging = false;
             e.Stop();
         });
@@ -705,7 +771,66 @@ void VideoPlayerModal::BuildUI()
         }
         m_AddMarkerBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-add-marker"_sid));
         if (m_AddMarkerBtn)
-            m_AddMarkerBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { HandleMarkerButton(); });
+        {
+            m_AddMarkerBtn->SetTooltip("Click to mark at playhead (press again to comment), or drag onto the timeline");
+            m_AddMarkerBtn->RegisterEventHandler(kEventMouseDown, [this](UIEvent& e) {
+                if (!m_Open || e.Button != 0)
+                    return;
+                m_MarkerDragDown = true;
+                m_MarkerDragged = false;
+                m_MarkerDragStartX = e.X;
+                m_MarkerDragStartY = e.Y;
+                e.Capture(m_AddMarkerBtn);
+                e.Stop();
+            });
+            m_AddMarkerBtn->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e) {
+                if (!m_MarkerDragDown)
+                    return;
+                if (!m_MarkerDragged && std::hypot(e.X - m_MarkerDragStartX, e.Y - m_MarkerDragStartY) >= 4.0f)
+                    m_MarkerDragged = true;
+                if (m_MarkerDragged && m_SeekBar && m_Player.IsLoaded())
+                {
+                    const float barW = m_SeekBar->GetLayoutWidth();
+                    if (barW > 0.0f)
+                    {
+                        const float ratio = Math::Clamp01((e.X - m_SeekBar->GetLayoutX()) / barW);
+                        if (m_SeekFill)
+                            m_SeekFill->Style().Set(Style::Width, StyleLength::Percent(ratio * 100.0f));
+                    }
+                }
+                e.Stop();
+            });
+            m_AddMarkerBtn->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
+                if (e.Button != 0 || !m_MarkerDragDown)
+                    return;
+                const bool dragged = m_MarkerDragged;
+                m_MarkerDragDown = false;
+                m_MarkerDragged = false;
+                if (!dragged)
+                {
+                    HandleMarkerButton();
+                }
+                else if (m_Open && m_SeekBar && m_Player.IsLoaded())
+                {
+                    const float barX = m_SeekBar->GetLayoutX();
+                    const float barW = m_SeekBar->GetLayoutWidth();
+                    const float dur = m_Player.GetDuration();
+                    const float areaTop = m_VideoArea ? m_VideoArea->GetLayoutY() : m_SeekBar->GetLayoutY() - 40.0f;
+                    if (barW > 0.0f && dur > 0.0f && e.X >= barX && e.X <= barX + barW && e.Y >= areaTop)
+                    {
+                        const float ratio = Math::Clamp01((e.X - barX) / barW);
+                        const float dropTime = ratio * dur;
+                        Seek(dropTime);
+                        m_Review.Markers.push_back({dropTime, {}});
+                        PersistReviewState();
+                        RefreshMarkerTicks();
+                        UpdateSubtitleText(dropTime);
+                        UpdateControlState();
+                    }
+                }
+                e.Stop();
+            });
+        }
         m_SplitBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-split"_sid));
         if (m_SplitBtn)
             m_SplitBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { SetSplitMode(!m_SplitMode); });
@@ -1249,6 +1374,9 @@ void VideoPlayerModal::Close()
     m_SplitMode = false;
     m_AnnotateMode = false;
     m_DrawingStroke = false;
+    m_MarkerDragDown = false;
+    m_MarkerDragged = false;
+    m_DraggingMarkerIndex = -1;
     m_VideoScrubDown = false;
     m_VideoScrubDragged = false;
     m_VideoScrubSide = -1;
@@ -1331,10 +1459,137 @@ void VideoPlayerModal::ScrubPreview(const std::string& path, UIElement* image, B
     UpdateControlState();
 }
 
+void VideoPlayerModal::StepFrame(int deltaFrames)
+{
+    if (!m_Open || !m_Player.IsLoaded())
+        return;
+    if (m_Player.IsPlaying())
+        m_Player.Pause();
+    if (m_SplitMode && m_SplitPlayer.IsLoaded() && m_SplitPlayer.IsPlaying())
+        m_SplitPlayer.Pause();
+    constexpr float kFrameStepSeconds = 1.0f / kReviewFrameRate;
+    const float duration = std::max(0.0f, m_Player.GetDuration());
+    const float targetTime = std::clamp(m_Player.GetCurrentTime() + static_cast<float>(deltaFrames) * kFrameStepSeconds, 0.0f, duration);
+    Seek(targetTime);
+    UpdateSubtitleText(targetTime);
+    UpdateControlState();
+}
+
+void VideoPlayerModal::JumpToStart()
+{
+    if (!m_Open || !m_Player.IsLoaded())
+        return;
+    Seek(0.0f);
+    UpdateSubtitleText(0.0f);
+    UpdateControlState();
+}
+
+void VideoPlayerModal::PollGamepadInput()
+{
+    const auto now = std::chrono::steady_clock::now();
+    float dt = 0.016f;
+    if (m_LastGamepadPollTime != std::chrono::steady_clock::time_point{})
+        dt = std::clamp(std::chrono::duration<float>(now - m_LastGamepadPollTime).count(), 0.0f, 0.1f);
+    m_LastGamepadPollTime = now;
+
+    if (!m_Open || m_Inline || !m_Player.IsLoaded() ||
+        (m_MarkerCommentRow && !m_MarkerCommentRow->HasClass("hidden")))
+    {
+        m_PrevGamepadButtons.fill(false);
+        return;
+    }
+    if (!EngineCore::GetInstance().IsInitialized())
+        return;
+    Input::InputSystem* input = EngineCore::GetInstance().GetInputSystem();
+    if (!input || !input->IsGamepadConnected(0))
+    {
+        m_PrevGamepadButtons.fill(false);
+        return;
+    }
+
+    auto pressed = [&](Input::GamepadButton btn) -> bool {
+        const size_t idx = static_cast<size_t>(btn);
+        if (idx >= m_PrevGamepadButtons.size())
+            return false;
+        const bool down = input->IsGamepadButtonDown(0, btn);
+        const bool edge = down && !m_PrevGamepadButtons[idx];
+        m_PrevGamepadButtons[idx] = down;
+        return edge;
+    };
+
+    if (pressed(Input::GamepadButton::A) || pressed(Input::GamepadButton::DpadDown))
+        TogglePlayback();
+    if (pressed(Input::GamepadButton::B))
+    {
+        if (m_Fullscreen)
+            SetFullscreen(false);
+        else
+            Close();
+        return;
+    }
+    if (pressed(Input::GamepadButton::DpadLeft))
+        StepFrame(-1);
+    if (pressed(Input::GamepadButton::DpadRight))
+        StepFrame(1);
+    if (pressed(Input::GamepadButton::DpadUp))
+        JumpToStart();
+    if (pressed(Input::GamepadButton::X))
+        HandleMarkerButton();
+    if (pressed(Input::GamepadButton::Y))
+        ToggleFullscreen();
+
+    auto switchRev = [&](int step) {
+        if (m_Revisions.size() < 2)
+            return;
+        size_t cur = 0;
+        for (size_t i = 0; i < m_Revisions.size(); ++i)
+        {
+            if (m_Revisions[i] == m_VideoPath)
+            {
+                cur = i;
+                break;
+            }
+        }
+        const size_t next = step < 0
+            ? (cur + m_Revisions.size() - 1u) % m_Revisions.size()
+            : (cur + 1u) % m_Revisions.size();
+        OpenRevision(m_Revisions[next], false);
+    };
+    if (pressed(Input::GamepadButton::LeftBumper))
+        switchRev(-1);
+    if (pressed(Input::GamepadButton::RightBumper))
+        switchRev(1);
+
+    const float stickX = input->GetGamepadAxis(0, Input::GamepadAxis::LeftX);
+    const float triggerDelta = input->GetGamepadAxis(0, Input::GamepadAxis::RightTrigger) -
+                               input->GetGamepadAxis(0, Input::GamepadAxis::LeftTrigger);
+    float scrubAxis = 0.0f;
+    if (std::abs(stickX) > 0.20f)
+        scrubAxis = stickX;
+    else if (std::abs(triggerDelta) > 0.15f)
+        scrubAxis = triggerDelta;
+    if (scrubAxis != 0.0f)
+    {
+        const float dur = std::max(0.0f, m_Player.GetDuration());
+        if (dur > 0.0f)
+        {
+            if (m_Player.IsPlaying())
+                m_Player.Pause();
+            if (m_SplitMode && m_SplitPlayer.IsLoaded() && m_SplitPlayer.IsPlaying())
+                m_SplitPlayer.Pause();
+            const float target = std::clamp(m_Player.GetCurrentTime() + scrubAxis * std::max(1.0f, dur * 0.5f) * dt, 0.0f, dur);
+            Seek(target);
+            UpdateSubtitleText(target);
+            UpdateControlState();
+        }
+    }
+}
+
 void VideoPlayerModal::Update()
 {
     if (m_Inline && !m_PreviewImage.Get())
         Close();
+    PollGamepadInput();
     if (auto* play = m_PreviewPlay.Get())
     {
         const bool playing = m_Player.IsPlaying();
@@ -1648,7 +1903,7 @@ void VideoPlayerModal::UpdateControlState()
 
     const float cur = m_Player.GetCurrentTime();
     const float dur = m_Player.GetDuration();
-    const bool scrubbingLeft = m_SeekDragging || (m_VideoScrubDragged && m_VideoScrubSide == 0);
+    const bool scrubbingLeft = m_SeekDragging || m_MarkerDragged || (m_VideoScrubDragged && m_VideoScrubSide == 0);
 
     if (!scrubbingLeft)
     {

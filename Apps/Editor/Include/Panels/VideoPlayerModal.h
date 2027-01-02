@@ -190,6 +190,9 @@ private:
     void LoadSubtitles(const std::string& path, const std::string& preferredLang);
     void RefreshSubtitleControls();
     void UpdateSubtitleText(float timeSeconds);
+    void StepFrame(int deltaFrames);
+    void JumpToStart();
+    void PollGamepadInput();
     std::string m_Title;
     std::string m_VideoPath;
     std::string m_SplitVideoPath;
@@ -229,6 +232,11 @@ private:
     Label*     m_TimeLabel  = nullptr;
 
     bool m_SeekDragging = false;
+    bool m_MarkerDragDown = false;
+    bool m_MarkerDragged = false;
+    int m_DraggingMarkerIndex = -1;
+    float m_MarkerDragStartX = 0.0f;
+    float m_MarkerDragStartY = 0.0f;
     bool m_VideoScrubDown = false;
     bool m_VideoScrubDragged = false;
     int m_VideoScrubSide = -1;
@@ -249,6 +257,8 @@ private:
     std::chrono::steady_clock::time_point m_LastVideoClickTime{};
     float m_LastVideoClickX = 0.0f;
     float m_LastVideoClickY = 0.0f;
+    std::array<bool, 15> m_PrevGamepadButtons{};
+    std::chrono::steady_clock::time_point m_LastGamepadPollTime{};
 
     std::function<void()> m_OnClose;
 };
