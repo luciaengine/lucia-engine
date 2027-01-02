@@ -1,0 +1,10 @@
+/* Inspector and hierarchy row icons for NeDO Cloth Baker. */
+.nedo-baker-inspector-icon {
+    background-image: url("nedo-baker:Icons/nedo-baker.svg");
+    background-image-tint: var(--menu-icon-violet);
+}
+
+.entity-icon.hierarchy-entity-nedo-baker {
+    background-image: url("nedo-baker:Icons/nedo-baker.svg");
+    background-image-tint: var(--menu-icon-violet);
+}

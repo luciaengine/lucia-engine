@@ -186,10 +186,15 @@ struct TreadmarksEditorModuleRegistrar
 {
     TreadmarksEditorModuleRegistrar()
     {
+        Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
+            {"treadmarks-js", "UI/TreadmarksJsChrome.css"});
+
         const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::TreadmarksSurface>();
         Editor::EditorComponentTraits traits;
         traits.DisplayName = "Treadmarks Surface";
         traits.InspectorCategory = "Environment";
+        traits.InspectorIconClass = "treadmarks-js-inspector-icon";
+        traits.HierarchyRowClass = "hierarchy-entity-treadmarks-js";
         traits.IsPickInstanceRoot = true;
         traits.GizmoPivotAtEntityOrigin = true;
         traits.InspectorTooltip =

@@ -186,10 +186,15 @@ struct NedoBakerEditorModuleRegistrar
 {
     NedoBakerEditorModuleRegistrar()
     {
+        Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
+            {"nedo-baker", "UI/NedoBakerChrome.css"});
+
         const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::NedoBaker>();
         Editor::EditorComponentTraits traits;
         traits.DisplayName = "NeDO Cloth Baker";
         traits.InspectorCategory = "Physics";
+        traits.InspectorIconClass = "nedo-baker-inspector-icon";
+        traits.HierarchyRowClass = "hierarchy-entity-nedo-baker";
         traits.IsPickInstanceRoot = true;
         traits.GizmoPivotAtEntityOrigin = true;
         traits.InspectorTooltip =

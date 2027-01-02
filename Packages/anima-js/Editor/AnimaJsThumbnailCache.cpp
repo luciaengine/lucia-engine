@@ -73,7 +73,7 @@ std::string SanitizeKey(const char* key)
 
 std::filesystem::path CacheDirectory()
 {
-    return std::filesystem::temp_directory_path() / "lucia-anima-species-thumbs-v1";
+    return std::filesystem::temp_directory_path() / "lucia-anima-species-thumbs-v2";
 }
 
 std::filesystem::path ThumbnailPathFor(const SpeciesInfo& sp)
@@ -117,17 +117,45 @@ void RasterizeSpeciesThumbnail(uint16_t speciesIndex, const std::filesystem::pat
     if (built.CpuMesh && !built.CpuMesh->Vertices.empty() && built.CpuMesh->Indices.size() >= 3u)
     {
         const Vec3 center{built.LocalBounds.center.x, built.LocalBounds.center.y, built.LocalBounds.center.z};
-        const float radius = std::max(0.02f, built.LocalBounds.Radius());
+        const float radius = std::max(1e-4f, built.LocalBounds.Radius());
 
         // Classic 3/4 view framing the creature's side silhouette, legs, wings, and tail.
         const Vec3 viewDir = Normalize({0.78f, 0.40f, 0.88f});
         const Vec3 worldUp{0.0f, 1.0f, 0.0f};
         const Vec3 right = Normalize(Cross(worldUp, viewDir), {1.0f, 0.0f, 0.0f});
         const Vec3 up = Normalize(Cross(viewDir, right), worldUp);
-        const float camDist = radius * 3.1f;
+        const float camDist = radius * 2.5f;
         const Vec3 eye = Add(center, Mul(viewDir, camDist));
-        const float fovScale = 1.85f;
-        const float aspect = static_cast<float>(kThumbW) / static_cast<float>(kThumbH);
+
+        const auto& verts = built.CpuMesh->Vertices;
+        const auto& indices = built.CpuMesh->Indices;
+
+        float minPx = std::numeric_limits<float>::infinity();
+        float maxPx = -std::numeric_limits<float>::infinity();
+        float minPy = std::numeric_limits<float>::infinity();
+        float maxPy = -std::numeric_limits<float>::infinity();
+        for (const auto& v : verts)
+        {
+            const Vec3 p{v.Position[0], v.Position[1], v.Position[2]};
+            const Vec3 rel = Sub(p, eye);
+            const float cz = -Dot(rel, viewDir);
+            if (cz <= 1e-6f)
+                continue;
+            const float px = Dot(rel, right) / cz;
+            const float py = Dot(rel, up) / cz;
+            minPx = std::min(minPx, px);
+            maxPx = std::max(maxPx, px);
+            minPy = std::min(minPy, py);
+            maxPy = std::max(maxPy, py);
+        }
+        const bool validBounds = std::isfinite(minPx) && std::isfinite(maxPx) &&
+                                 std::isfinite(minPy) && std::isfinite(maxPy);
+        const float midPx = validBounds ? 0.5f * (minPx + maxPx) : 0.0f;
+        const float midPy = validBounds ? 0.5f * (minPy + maxPy) : 0.0f;
+        const float spanPx = validBounds ? std::max(1e-5f, maxPx - minPx) : 1.0f;
+        const float spanPy = validBounds ? std::max(1e-5f, maxPy - minPy) : 1.0f;
+        const float scale = std::min((0.82f * static_cast<float>(kThumbW)) / spanPx,
+                                     (0.82f * static_cast<float>(kThumbH)) / spanPy);
 
         const Vec3 keyDir = Normalize({0.58f, 0.72f, 0.48f});
         const Vec3 fillDir = Normalize({-0.65f, 0.25f, -0.30f});
@@ -136,21 +164,16 @@ void RasterizeSpeciesThumbnail(uint16_t speciesIndex, const std::filesystem::pat
 
         auto project = [&](Vec3 p, float& sx, float& sy, float& sz) -> bool {
             const Vec3 rel = Sub(p, eye);
-            const float cx = Dot(rel, right);
-            const float cy = Dot(rel, up);
             const float cz = -Dot(rel, viewDir);
-            if (cz <= 1e-4f)
+            if (cz <= 1e-6f)
                 return false;
-            const float ndcX = (cx * fovScale) / (cz * aspect);
-            const float ndcY = (cy * fovScale) / cz;
-            sx = (ndcX * 0.5f + 0.5f) * static_cast<float>(kThumbW);
-            sy = (0.5f - ndcY * 0.5f) * static_cast<float>(kThumbH);
+            const float px = Dot(rel, right) / cz;
+            const float py = Dot(rel, up) / cz;
+            sx = 0.5f * static_cast<float>(kThumbW) + (px - midPx) * scale;
+            sy = 0.48f * static_cast<float>(kThumbH) - (py - midPy) * scale;
             sz = cz;
             return true;
         };
-
-        const auto& verts = built.CpuMesh->Vertices;
-        const auto& indices = built.CpuMesh->Indices;
 
         for (std::size_t i = 0u; i + 2u < indices.size(); i += 3u)
         {

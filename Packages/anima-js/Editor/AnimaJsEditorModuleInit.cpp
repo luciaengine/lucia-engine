@@ -199,6 +199,7 @@ struct AnimaJsEditorRegistrar
         traits.DisplayName = "Anima Creature";
         traits.InspectorCategory = "Procedural";
         traits.InspectorIconClass = "anima-js-inspector-icon";
+        traits.HierarchyRowClass = "hierarchy-entity-anima-js";
         traits.IsPickInstanceRoot = true;
         traits.GizmoPivotAtEntityOrigin = true;
         Editor::EditorComponentTraitsRegistry::Get().Register(typeId, std::move(traits));

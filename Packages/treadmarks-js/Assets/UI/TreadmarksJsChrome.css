@@ -1,0 +1,10 @@
+/* Inspector and hierarchy row icons for TreadmarksJS. */
+.treadmarks-js-inspector-icon {
+    background-image: url("treadmarks-js:Icons/treadmarks-js.svg");
+    background-image-tint: var(--menu-icon-orange);
+}
+
+.entity-icon.hierarchy-entity-treadmarks-js {
+    background-image: url("treadmarks-js:Icons/treadmarks-js.svg");
+    background-image-tint: var(--menu-icon-orange);
+}

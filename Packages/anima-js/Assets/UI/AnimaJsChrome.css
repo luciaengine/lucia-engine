@@ -1,5 +1,10 @@
-/* Inspector icon for AnimaJS Wildlife. */
+/* Inspector and hierarchy row icons for AnimaJS Wildlife. */
 .anima-js-inspector-icon {
+    background-image: url("anima-js:Icons/anima-creature.svg");
+    background-image-tint: var(--menu-icon-green);
+}
+
+.entity-icon.hierarchy-entity-anima-js {
     background-image: url("anima-js:Icons/anima-creature.svg");
     background-image-tint: var(--menu-icon-green);
 }
