@@ -219,6 +219,7 @@ struct CrayonHumansEditorModuleRegistrar
         traits.DisplayName = "Crayon Character";
         traits.InspectorCategory = "Animation";
         traits.InspectorIconClass = "crayon-humans-inspector-icon";
+        traits.HierarchyRowClass = "hierarchy-entity-crayon-humans";
         traits.InspectorTooltip =
             "Stylized humanoid character creator: archetypes, body/face sculpting, skin/hair/wardrobe, cloth physics, motion library, and CC BY 4.0 export.";
         Editor::EditorComponentTraitsRegistry::Get().Register(typeId, std::move(traits));

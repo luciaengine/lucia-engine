@@ -965,7 +965,7 @@ button.flare-element-header-menu,
 	background-size: 16px 16px;
 	background-repeat: no-repeat;
 	background-position: center;
-	background-image-tint: var(--ui_color_icon) !important;
+	background-image-tint: var(--ui_color_icon);
 	background-image-saturation: 1.0;
 	opacity: 1.0;
 }

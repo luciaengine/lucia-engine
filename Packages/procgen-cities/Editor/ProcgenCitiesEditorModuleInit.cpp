@@ -128,6 +128,7 @@ struct ProcgenCitiesEditorRegistrar
         traits.DisplayName = "Procedural City";
         traits.InspectorCategory = "Procedural";
         traits.InspectorIconClass = "procgen-cities-inspector-icon";
+        traits.HierarchyRowClass = "hierarchy-entity-procgen-cities";
         traits.IsPickInstanceRoot = true;
         traits.GizmoPivotAtEntityOrigin = true;
         Editor::EditorComponentTraitsRegistry::Get().Register(typeId, std::move(traits));

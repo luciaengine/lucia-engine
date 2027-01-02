@@ -178,3 +178,52 @@ TEST(ComponentPickerIcon, SurfaceAgingOverrideRegistersDedicatedWhiteInspectorIc
     EXPECT_NE(css.find(".inspector-section-icon.inspector-section-icon-surface-aging-override"), std::string::npos);
     EXPECT_NE(css.find("editor:Icons/surface-aging-override.svg"), std::string::npos);
 }
+
+TEST(ComponentPickerIcon, PackageInspectorIconClassTintsSectionIcon)
+{
+    using GameEngine::Label;
+    using GameEngine::UIElement;
+    auto root = std::make_unique<UIElement>();
+
+    auto sectionIcon = std::make_unique<UIElement>();
+    sectionIcon->AddClass("inspector-section-icon");
+    sectionIcon->AddClass("test-pkg-inspector-icon");
+    UIElement* sectionIconPtr = sectionIcon.get();
+    root->AddChild(std::move(sectionIcon));
+
+    auto dialog = MakeOpenSearchDialog();
+    auto row = std::make_unique<UIElement>();
+    row->AddClass("search-result-row");
+    row->AddClass("selected");
+    auto pickerIcon = std::make_unique<UIElement>();
+    pickerIcon->AddClass("search-result-icon");
+    pickerIcon->AddClass("inspector-section-icon");
+    pickerIcon->AddClass("test-pkg-inspector-icon");
+    UIElement* pickerIconPtr = pickerIcon.get();
+    auto label = std::make_unique<Label>();
+    label->AddClass("search-result-label");
+    label->SetText("Package Component");
+    Label* labelPtr = label.get();
+    row->AddChild(std::move(pickerIcon));
+    row->AddChild(std::move(label));
+    dialog->AddChild(std::move(row));
+    root->AddChild(std::move(dialog));
+
+    InspectorLayoutTesting::InspectorLayoutFixture fixture;
+    fixture.ExtraSheets = {GE_UI_MODULE_SOURCE_DIR "/Assets/UI/controls/SearchDialog.css"};
+    if (!fixture.Build(std::move(root)))
+        GTEST_SKIP() << fixture.Diagnostic;
+
+    GameEngine::Stylesheet pkgSheet{};
+    ASSERT_TRUE(GameEngine::UIParsing::CSSParser::ParseStylesFromString(
+        ".test-pkg-inspector-icon { background-image-tint: var(--menu-icon-violet); }", pkgSheet));
+    pkgSheet.SourceName = "test-pkg";
+    pkgSheet.Origin = GameEngine::StyleOrigin::Author;
+    fixture.Ui->AddStylesheet(std::make_shared<const GameEngine::Stylesheet>(std::move(pkgSheet)));
+    fixture.SolveAtWidth(fixture.ViewportW);
+
+    constexpr uint32_t kMenuIconViolet = 0xFFC09DF6u; // --menu-icon-violet
+    EXPECT_EQ(sectionIconPtr->GetResolvedStyle().Visual.BackgroundImage.Tint, kMenuIconViolet);
+    EXPECT_EQ(pickerIconPtr->GetResolvedStyle().Visual.BackgroundImage.Tint,
+              labelPtr->GetResolvedStyle().Visual.Color);
+}

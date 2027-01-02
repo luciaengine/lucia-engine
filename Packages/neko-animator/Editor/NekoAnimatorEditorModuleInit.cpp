@@ -184,6 +184,7 @@ struct NekoAnimatorEditorModuleRegistrar
         traits.DisplayName = "Neko Animator";
         traits.InspectorCategory = "Animation";
         traits.InspectorIconClass = "neko-animator-inspector-icon";
+        traits.HierarchyRowClass = "hierarchy-entity-neko-animator";
         traits.InspectorTooltip =
             "Multi-keyframe pose timeline, analytical 2-bone limb IK, world-space spatial pinning, "
             "per-bone joint limits, hand shapes, springs, helper bones, and clip action tools.";

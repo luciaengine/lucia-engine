@@ -169,6 +169,7 @@ struct KimodoMotionEditorRegistrar
         traits.DisplayName = "Kimodo Motion";
         traits.InspectorCategory = "Animation";
         traits.InspectorIconClass = "kimodo-motion-inspector-icon";
+        traits.HierarchyRowClass = "hierarchy-entity-kimodo-motion";
         traits.InspectorTooltip =
             "Two-stage clean-room kinematic motion synthesis for SOMA (77/30-joint) and G1 (34-joint) skeletons.";
         Editor::EditorComponentTraitsRegistry::Get().Register(typeId, std::move(traits));

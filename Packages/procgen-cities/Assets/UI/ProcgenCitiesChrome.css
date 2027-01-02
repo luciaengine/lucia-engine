@@ -14,6 +14,10 @@
     background-image-tint: var(--ui_color_icon);
 }
 
+.entity-icon.hierarchy-entity-procgen-cities {
+    background-image: url("procgen-cities:UI/procgen-cities-icon.svg");
+}
+
 .city-preset-Road0 {
     background-image: url("procgen-cities:UI/Presets/Road0.png");
 }

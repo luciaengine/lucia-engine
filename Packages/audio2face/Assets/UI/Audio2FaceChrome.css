@@ -3,6 +3,10 @@
     background-image: url("audio2face:Editor/Icons/audio2face.svg");
     background-image-tint: var(--menu-icon-green);
 }
+.entity-icon.hierarchy-entity-audio2face {
+    background-image: url("audio2face:Editor/Icons/audio2face.svg");
+    background-image-tint: var(--menu-icon-green);
+}
 .audio2face-tab-icon {
     background-image: url("audio2face:Editor/Icons/audio2face.svg");
     background-size: 16px 16px;

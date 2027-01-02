@@ -195,6 +195,7 @@ struct AjianMotionEditorModuleRegistrar
         traits.DisplayName = "Ajian Motion";
         traits.InspectorCategory = "Animation";
         traits.InspectorIconClass = "ajian-motion-inspector-icon";
+        traits.HierarchyRowClass = "hierarchy-entity-ajian-motion";
         traits.InspectorTooltip =
             "MIT character-free locomotion studio, 35 Skills65 presets, sparse 7/13/21-pose reconstruction, editable gestures, and 51-joint JSON / BVH export.";
         Editor::EditorComponentTraitsRegistry::Get().Register(typeId, std::move(traits));

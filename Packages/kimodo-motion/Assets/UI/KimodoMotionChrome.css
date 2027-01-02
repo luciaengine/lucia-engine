@@ -3,6 +3,10 @@
     background-image: url("kimodo-motion:Editor/Icons/kimodo-motion.svg");
     background-image-tint: var(--menu-icon-teal);
 }
+.entity-icon.hierarchy-entity-kimodo-motion {
+    background-image: url("kimodo-motion:Editor/Icons/kimodo-motion.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
 .kimodo-motion-tab-icon {
     background-image: url("kimodo-motion:Editor/Icons/kimodo-motion.svg");
     background-size: 16px 16px;

@@ -168,6 +168,7 @@ struct Audio2FaceEditorRegistrar
         traits.DisplayName = "Audio2Face";
         traits.InspectorCategory = "Animation";
         traits.InspectorIconClass = "audio2face-inspector-icon";
+        traits.HierarchyRowClass = "hierarchy-entity-audio2face";
         traits.InspectorTooltip =
             "Audio-driven 52-channel facial animation with formant viseme analysis, 10-axis Audio2Emotion post-processing, Skin/Eyes/Tongue/Teeth controls, and PGD blendshape solving.";
         Editor::EditorComponentTraitsRegistry::Get().Register(typeId, std::move(traits));

@@ -489,12 +489,15 @@
 
 /* Hierarchy entity preview icons use their own element so icon hover does not
    get conflated with the row-name hover state. */
-/* Fallback glyph for an entity with no kind class. Deliberately one class, so
-   the .entity-icon.hierarchy-entity-* rules (two) outrank it — the previous
-   .tree .tree-item .hierarchy-preview-icon spelling was three and beat every
-   kind rule, which is why those needed four-class selectors to win. */
+/* Fallback glyph and tint for an entity with no kind class. Deliberately one
+   class, so the .entity-icon.hierarchy-entity-* rules (two) outrank it for
+   both glyph and tint — the previous .tree .tree-item .hierarchy-preview-icon
+   spelling was three and beat every kind rule, which is why those needed
+   four-class selectors to win. */
 .hierarchy-preview-icon {
 	background-image: url("editor:Icons/EmptyEntity.svg");
+	/* A row class may set --hierarchy_row_glyph_color to tint its glyph (prefab rows). */
+	background-image-tint: var(--hierarchy_row_glyph_color, var(--ui_asset_icon_tint, rgba(200, 200, 200, 1.0)));
 }
 
 .tree .tree-item .hierarchy-preview-icon {
@@ -509,8 +512,6 @@
 	background-size: var(--ui_tree_icon_size) var(--ui_tree_icon_size);
 	background-position: center;
 	background-repeat: no-repeat;
-	/* A row class may set --hierarchy_row_glyph_color to tint its glyph (prefab rows). */
-	background-image-tint: var(--hierarchy_row_glyph_color, var(--ui_asset_icon_tint, rgba(200, 200, 200, 1.0)));
 	background-image-saturation: 0;
 	border-radius: var(--ui_radius_sm);
 }
@@ -755,7 +756,7 @@
 /* Prefab instance root glyph. In the Hierarchy its row sets the tint (teal, or red for a missing file). */
 .entity-icon.hierarchy-entity-prefab {
 	background-image: url("editor:Icons/Cube.svg");
-	background-image-tint: var(--ui_color_prefab);
+	background-image-tint: var(--hierarchy_row_glyph_color, var(--ui_color_prefab));
 }
 
 /* Scene hierarchy: mark-up */

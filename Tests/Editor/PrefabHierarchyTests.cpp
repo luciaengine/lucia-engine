@@ -341,6 +341,30 @@ TEST(PrefabHierarchyGlyphTint, TheRowClassTintsTheInstanceGlyph)
     EXPECT_EQ(ResolveHierarchyGlyphTint(ui, {}, "hierarchy-entity-empty"), kNeutralGlyph);
 }
 
+TEST(PrefabHierarchyGlyphTint, EntityKindRuleTintsHierarchyGlyph)
+{
+    GameEngine::Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no Vulkan device";
+    GameEngine::UIManager ui(device);
+    AddThemeSheets(ui);
+    if (HasFatalFailure())
+        return;
+
+    GameEngine::Stylesheet pkgSheet{};
+    ASSERT_TRUE(GameEngine::UIParsing::CSSParser::ParseStylesFromString(
+        ".entity-icon.hierarchy-entity-test-violet { background-image-tint: var(--menu-icon-violet); }", pkgSheet));
+    pkgSheet.SourceName = "test-pkg";
+    pkgSheet.Origin = GameEngine::StyleOrigin::Author;
+    ui.AddStylesheet(std::make_shared<const GameEngine::Stylesheet>(std::move(pkgSheet)));
+
+    constexpr uint32_t kMenuIconViolet = 0xFFC09DF6u; // --menu-icon-violet
+    EXPECT_EQ(ResolveHierarchyGlyphTint(ui, {}, "hierarchy-entity-test-violet"), kMenuIconViolet);
+    EXPECT_EQ(ResolveHierarchyGlyphTint(ui, {"hierarchy-prefab-root"}, "hierarchy-entity-prefab"), kPrefabTeal);
+    EXPECT_EQ(ResolveHierarchyGlyphTint(ui, {"hierarchy-prefab-missing"}, "hierarchy-entity-prefab"), kErrorRed);
+    EXPECT_EQ(ResolveHierarchyGlyphTint(ui, {}, "hierarchy-entity-empty"), kNeutralGlyph);
+}
+
 // A member rests in the full teal with the badge on its glyph, also when selected; the root has no badge.
 TEST(PrefabHierarchyGlyphTint, AMemberRowShowsAFullTealNameAndABadgeOnItsGlyph)
 {
