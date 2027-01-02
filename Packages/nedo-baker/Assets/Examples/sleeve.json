@@ -1,0 +1,40 @@
+{
+  "format": "nedo.scene/1",
+  "frames": 5,
+  "fps": 30,
+  "substeps": 6,
+  "iterations": 7,
+  "initialization": "inertial",
+  "scaleScope": "component",
+  "collisionBackend": "cached",
+  "meshes": [
+    {
+      "name": "skin",
+      "type": "animated",
+      "targetStiffness": 25,
+      "regularization": "membrane",
+      "membraneStiffness": 120,
+      "vertexStiffnessScale": [1, 1, 1, 1],
+      "positions": [[0,0,0], [0,0.12,0], [0,0,0.12], [0,0.12,0.12]],
+      "triangles": [[0,1,2], [1,3,2]],
+      "targets": [
+        [[0.006,0,0], [0.006,0.12,0], [0.006,0,0.12], [0.006,0.12,0.12]],
+        [[0.012,0,0], [0.012,0.12,0], [0.012,0,0.12], [0.012,0.12,0.12]],
+        [[0.018,0,0], [0.018,0.12,0], [0.018,0,0.12], [0.018,0.12,0.12]],
+        [[0.024,0,0], [0.024,0.12,0], [0.024,0,0.12], [0.024,0.12,0.12]]
+      ]
+    },
+    {
+      "name": "fabric",
+      "type": "cloth",
+      "positions": [[0.006,0.02,0.02], [0.006,0.10,0.02], [0.006,0.02,0.10], [0.006,0.10,0.10]],
+      "triangles": [[0,1,2], [1,3,2]],
+      "material": {"density": 0.21, "triKe": 75, "triKa": 120}
+    }
+  ],
+  "attachments": [
+    {"mesh":"fabric","vertex":1,"surface":"skin","face":0,"barycentric":[0,0.833333,0.166667],"offset":[0,0,0.006],"stiffness":250,"damping":0.1,"maxForce":3},
+    {"mesh":"fabric","vertex":3,"surface":"skin","face":1,"barycentric":[0.166667,0.666666,0.166667],"offset":[0,0,0.006],"stiffness":250,"damping":0.1,"maxForce":3}
+  ],
+  "colliders": [{"type":"plane","normal":[0,1,0],"offset":-0.05}]
+}

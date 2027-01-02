@@ -1,0 +1,113 @@
+NeDO.cpp
+A standalone C++ implementation of the cloth path from NeDO Web Sim 0.7.0.
+Source: https://github.com/scottstts/NeDO-Web-Sim
+Changes include native scene construction, collision mesh processing, model
+packing, compute dispatch, frame readback, file formats and terminal commands.
+The WGSL sources have been extracted from the Web Sim distribution. The
+included weights are the two dated deformable models in FP16 and FP32 NEDW formats.
+The other models identified in the upstream notice are not included.
+Version 0.2 adapts Web Sim's analytic contacts, animated body and surface
+attachment kernels. Changes include grouped neural reductions, repeated
+inertial projection, cached DAT bounds and triangle collider BVH refitting.
+Related NeDO revisions: a76da7a7e9, 7088be69f9 and c9134bfb43.
+Version 0.3 adds optional fixed-point force accumulation and ordered
+neural pooling to the native implementation and adapted WGSL kernels.
+
+Version 0.5 adapts the NeDO solver, body contact, collision topology and
+rollout conventions from https://github.com/zhojyu/nedo (Apache-2.0).
+The native GPU implementation changes contact planes, relative friction,
+prediction, the scale history limit and two-ring exclusions.
+
+Version 0.6 adapts the FP32 neural and analytic surface contact kernels
+from NeDO Web Sim 0.7.0. Changes include ordered pooling, per-face
+correction gathering, collision filters and native force tracks.
+
+Version 0.7.1 changes FP16 matrix multiplication, gradient normalization,
+cloth gradient gathering and collision bounds checks in the adapted WGSL
+kernels. The native solver also overlaps readback with simulation.
+
+Build dependencies
+Dawn and Tint: https://dawn.googlesource.com/dawn/ (BSD-3-Clause).
+nlohmann/json: https://github.com/nlohmann/json (MIT).
+Copyright 2024 The Dawn & Tint Authors
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+this list of conditions and the following disclaimer in the documentation
+and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+nedo-web-sim
+Licensed under the Apache License, Version 2.0.
+
+This product includes software algorithms and pretrained weights derived from:
+
+1. Neural Deformable Optimizer (NeDO)
+   Authors: Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, Anka He Chen
+   Source: https://github.com/zhojyu/nedo
+     - Base deformable optimizer & DAT: commit df8f8945dabcc45cb35e5b664cddb71f00b40c61
+     - Deformable animated character bodies & distance-bucketed contact culling:
+       commits 14a766475742df020e00b6a6bc626a9781d5d96f, 7fdfb8c074c44d8257089f992e37cb431ed58933
+   Checkpoints:
+     - checkpoints/2026-12-05.pt (SHA-256: 2be06733c735120e89ad008b1a79e216290a3026db9b83d5cb6389e06b3c498f)
+     - checkpoints/2026-12-08.pt (SHA-256: 5df65e05d5b5f9247aa3b35abc78bd22505d395375afcaa14f8263476f85762a)
+   License: Apache License, Version 2.0
+
+2. Newton Physics Engine (Divide and Truncate / DAT, separating-plane collision utilities,
+   and VBD rigid-body/joint penalty formulations)
+   Copyright (c) 2025-2026 The Newton Developers
+   Source: https://github.com/newton-physics/newton
+   License: Apache License, Version 2.0
+
+3. Newton Neural — SolverNeDO & NeDORigid / NeDODeformable Pretrained Weights
+   Copyright (c) 2026 The Newton Developers
+   Source: https://github.com/newton-physics/newton-neural/pull/8
+     - Base NeDORigid & contacts: commit 64911417bcb9b3fcd5105087c52ba47da4ac3733
+     - Selective rigid solver improvements (exact SO(3) rotational inertia, mimic joints,
+       non-finite scale checks, post-projection history commit):
+       commits 75fe894c5c, 0cbdd5d6952dec8c0f7e967678264ffc4ad3641e, c810b382e1151e0834ed2abfe5d3de81e566df05
+   Checkpoints:
+     - nedo_rigid.pt (SHA-256: 1fd90fe10844e9aa858500e9fa2243c9273fc727d7dcd8e10f8027f074fad4be)
+     - nedo_deformable.pt (SHA-256: 11fa281bfa2ab8ab1f95cc37f8f547c54a741297f90e9ccb58b104c077806005)
+   License: Apache License, Version 2.0
+
+
+JSON for Modern C++
+Copyright (c) 2013-2025 Niels Lohmann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

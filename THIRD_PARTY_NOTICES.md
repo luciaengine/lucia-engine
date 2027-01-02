@@ -728,6 +728,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### NeDO.cpp (`Packages/nedo-baker/`)
+
+`Packages/nedo-baker/` adapts **NeDO.cpp** v0.7.1
+([uraimo/NeDO.cpp](https://github.com/uraimo/NeDO.cpp), commit
+`9c7ebd77db4813e1cab2c1bc62444a0c8fe61644`), including its 44 WGSL compute shaders,
+4 pretrained checkpoints (`nedo-2026-12-{05,08}.{fp16,fp32}.nedw`), and CPU scene/BVH/bake/analysis/export
+sources, under the Apache License, Version 2.0. The full license text and upstream `NOTICE`
+(covering Umberto Raimondi, the NeDO authors, and Newton Physics Engine / Newton Neural) are
+bundled in `Packages/nedo-baker/Licenses/Apache-2.0.txt` and `Packages/nedo-baker/Licenses/NOTICE`.
+
 ## Trademarks
 
 All third-party product names, trademarks, and registered trademarks referenced in notices or

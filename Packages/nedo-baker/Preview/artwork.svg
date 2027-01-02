@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#1e2a3d"/>
+    </linearGradient>
+    <linearGradient id="cloth" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7eb6ff" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#355e99" stop-opacity="0.65"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#bg)"/>
+  <g stroke="#2f4362" stroke-width="1" opacity="0.55">
+    <path d="M80 280 H560M80 240 H560M120 80 V280M220 80 V280M320 80 V280M420 80 V280M520 80 V280"/>
+  </g>
+  <path d="M160 85 C220 135, 260 250, 320 262 C380 250, 420 135, 480 85 C460 155, 445 220, 420 268 C375 245, 345 280, 320 282 C295 280, 265 245, 220 268 C195 220, 180 155, 160 85 Z" fill="url(#cloth)" stroke="#b6d6ff" stroke-width="2"/>
+  <circle cx="160" cy="85" r="7" fill="#ffffff"/>
+  <circle cx="480" cy="85" r="7" fill="#ffffff"/>
+  <text x="32" y="42" fill="#e6eefc" font-family="system-ui, sans-serif" font-size="22" font-weight="600">NeDO Cloth Baker</text>
+  <text x="32" y="64" fill="#92a8c8" font-family="system-ui, sans-serif" font-size="13">WebGPU Compute · Metal FP16 · OBJ / PC2 / Rollout Bake</text>
+</svg>

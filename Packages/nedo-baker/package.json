@@ -1,0 +1,33 @@
+{
+  "name": "nedo-baker",
+  "version": "0.7.1",
+  "displayName": "NeDO Cloth Baker",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "NeDO.cpp",
+    "url": "https://github.com/uraimo/NeDO.cpp.git",
+    "ref": "HEAD",
+    "commit": "9c7ebd77db4813e1cab2c1bc62444a0c8fe61644",
+    "track": "ref"
+  },
+  "description": "Standalone WebGPU neural cloth baker and analyzer for macOS Metal FP16 and Vulkan/WebGPU compute. Includes 44 WGSL compute shaders, 4 Apache-2.0 checkpoints (05/08, FP16/FP32), scene/BVH solver, quality analysis, bake comparison, and OBJ/PC2/rollout export. Sibling baker package to tinynedo. Includes Apache-2.0 licensed code, shaders, and weights from NeDO.cpp; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "NedoBaker",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "NedoBaker.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}
