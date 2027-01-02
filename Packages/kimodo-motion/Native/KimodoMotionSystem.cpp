@@ -89,8 +89,12 @@ bool IsDescendantOf(ECS::World& world, ECS::EntityHandle candidate, ECS::EntityH
 void DriveChildBoneTransforms(ECS::World& world,
                               ECS::EntityHandle rootEntity,
                               const Animation::CanonicalHumanoidPose& pose,
-                              KimodoSkeletonKind kind)
+                              KimodoSkeletonKind kind,
+                              bool stripRootHeading,
+                              float headingRadians)
 {
+    const Mathematics::Quaternion invHeading = Mathematics::Quaternion::FromAxisAngle(
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f), -headingRadians);
     world.Query<ECS::Read<Components::Parent>, ECS::Read<Components::Name>, ECS::Write<Components::Transform>>().Each(
         [&](ECS::EntityHandle childEntity,
             const Components::Parent& /*parent*/,
@@ -112,12 +116,18 @@ void DriveChildBoneTransforms(ECS::World& world,
 
             const Mathematics::Vector3 scale = transform.GetScale();
             Mathematics::WorldPosition pos = transform.GetPosition();
-            if (bone == Animation::HumanBone::Hips && pose.HasRootTranslation)
+            Mathematics::Quaternion rot = pose.GetRotation(bone);
+            if (bone == Animation::HumanBone::Hips)
             {
-                pos = Mathematics::WorldPosition::FromVector3(
-                    Mathematics::Vector3(0.0f, pose.RootTranslation.y, 0.0f));
+                if (pose.HasRootTranslation)
+                {
+                    pos = Mathematics::WorldPosition::FromVector3(
+                        Mathematics::Vector3(0.0f, pose.RootTranslation.y, 0.0f));
+                }
+                if (stripRootHeading)
+                    rot = (invHeading * rot).Normalized();
             }
-            transform = Components::Transform::FromTRS(pos, pose.GetRotation(bone), scale);
+            transform = Components::Transform::FromTRS(pos, rot, scale);
         });
 }
 
@@ -175,6 +185,8 @@ void KimodoMotionSystem::Update(ECS::World& world, float32 deltaTime)
         ECS::EntityHandle Entity;
         Animation::CanonicalHumanoidPose Pose;
         KimodoSkeletonKind Kind;
+        bool StripRootHeading;
+        float HeadingRadians;
     };
     struct PendingMeshVisibility
     {
@@ -291,7 +303,7 @@ void KimodoMotionSystem::Update(ECS::World& world, float32 deltaTime)
             }
 
             if (comp.DriveChildTransforms)
-                childDrives.push_back({entity, pose, comp.SkeletonKind});
+                childDrives.push_back({entity, pose, comp.SkeletonKind, comp.ApplyRootMotion, rootSample.HeadingRadians});
 
             if (!entry.MeshVisibilityInitialized || entry.LastShowSkinnedMesh != comp.ShowSkinnedMesh)
             {
@@ -302,7 +314,8 @@ void KimodoMotionSystem::Update(ECS::World& world, float32 deltaTime)
         });
 
     for (const PendingChildDrive& drive : childDrives)
-        DriveChildBoneTransforms(world, drive.Entity, drive.Pose, drive.Kind);
+        DriveChildBoneTransforms(world, drive.Entity, drive.Pose, drive.Kind,
+                                 drive.StripRootHeading, drive.HeadingRadians);
 
     for (const PendingMeshVisibility& vis : meshVisibilityUpdates)
         ApplySkinnedMeshVisibility(world, vis.Entity, vis.Visible);

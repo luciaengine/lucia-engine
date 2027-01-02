@@ -1,11 +1,52 @@
 /* Inspector and tab icons for Kimodo Motion. */
 .kimodo-motion-inspector-icon {
     background-image: url("kimodo-motion:Editor/Icons/kimodo-motion.svg");
+    background-image-tint: var(--menu-icon-teal);
 }
 .kimodo-motion-tab-icon {
     background-image: url("kimodo-motion:Editor/Icons/kimodo-motion.svg");
     background-size: 16px 16px;
     background-repeat: no-repeat;
     background-position: center;
+    background-image-tint: var(--menu-icon-teal);
+}
+.km-sec-icon-model {
+    background-image: url("editor:Icons/hardware-chip.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.km-sec-icon-examples {
+    background-image: url("editor:Icons/book.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.km-sec-icon-generate {
+    background-image: url("editor:Icons/sparkles.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.km-sec-icon-params {
+    background-image: url("editor:Icons/settings.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.km-sec-icon-post {
+    background-image: url("editor:Icons/postfx.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.km-sec-icon-constraints {
+    background-image: url("editor:Icons/pin.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.km-sec-icon-root2d {
+    background-image: url("editor:Icons/GizmoSpline.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.km-sec-icon-playback {
+    background-image: url("editor:Icons/film.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.km-sec-icon-save {
+    background-image: url("editor:Icons/save.svg");
+    background-image-tint: var(--menu-icon-teal);
+}
+.km-sec-icon-diagnostics {
+    background-image: url("editor:Icons/stats.svg");
     background-image-tint: var(--menu-icon-teal);
 }

@@ -354,6 +354,53 @@ TEST(KimodoMotionTests, RealRobotRotationsClampsG1JointLimitsAndExportsStandardT
     EXPECT_EQ(parsedBvh.Frames.size(), clip.Frames.size());
 }
 
+TEST(KimodoMotionTests, WalkAndIdleKeepHandsBelowShouldersAndLegsSmooth)
+{
+    for (const char* prompt : {"walk forward", "idle breathing"})
+    {
+        KimodoMotionRequest req;
+        req.Dataset = KimodoDataset::BonesSeed;
+        req.SkeletonKind = KimodoSkeletonKind::Soma;
+        req.Prompt = prompt;
+        req.DurationSeconds = 2.0f;
+        req.Fps = 30.0f;
+        req.FootLockEnabled = true;
+
+        const KimodoMotionClip clip = GenerateKimodoMotion(req);
+        ASSERT_GE(clip.Frames.size(), 10u);
+
+        for (size_t i = 0u; i < clip.Frames.size(); ++i)
+        {
+            const Animation::CanonicalHumanoidPose& pose = clip.Frames[i];
+            const Mathematics::Vector3 lShoulder = ComputeCanonicalBoneWorldPosition(
+                pose, KimodoSkeletonKind::Soma, Animation::HumanBone::LeftUpperArm);
+            const Mathematics::Vector3 rShoulder = ComputeCanonicalBoneWorldPosition(
+                pose, KimodoSkeletonKind::Soma, Animation::HumanBone::RightUpperArm);
+            const Mathematics::Vector3 lHand = ComputeCanonicalBoneWorldPosition(
+                pose, KimodoSkeletonKind::Soma, Animation::HumanBone::LeftHand);
+            const Mathematics::Vector3 rHand = ComputeCanonicalBoneWorldPosition(
+                pose, KimodoSkeletonKind::Soma, Animation::HumanBone::RightHand);
+            EXPECT_LT(lHand.y, lShoulder.y) << prompt << " frame " << i;
+            EXPECT_LT(rHand.y, rShoulder.y) << prompt << " frame " << i;
+
+            if (i > 0u)
+            {
+                const Animation::CanonicalHumanoidPose& prev = clip.Frames[i - 1u];
+                for (Animation::HumanBone legBone : {Animation::HumanBone::LeftUpperLeg,
+                                                     Animation::HumanBone::RightUpperLeg,
+                                                     Animation::HumanBone::LeftLowerLeg,
+                                                     Animation::HumanBone::RightLowerLeg})
+                {
+                    const float dotVal = std::clamp(std::fabs(glm::dot(
+                        prev.GetRotation(legBone).GetGLM(), pose.GetRotation(legBone).GetGLM())), 0.0f, 1.0f);
+                    const float degStep = 2.0f * std::acos(dotVal) * (180.0f / 3.14159265f);
+                    EXPECT_LE(degStep, 25.0f) << prompt << " frame " << i;
+                }
+            }
+        }
+    }
+}
+
 TEST(KimodoMotionTests, ExportsValidBvhAndRoundTripsJson)
 {
     KimodoMotionRequest req;

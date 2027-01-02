@@ -306,8 +306,8 @@ void SynthesizeBasePose(KimodoMotionIntent intent,
     float leftAnklePitch = 0.0f;
     float rightAnklePitch = 0.0f;
 
-    float leftArmRoll = -1.25f;
-    float rightArmRoll = 1.25f;
+    float leftArmRoll = 1.25f;
+    float rightArmRoll = -1.25f;
     float leftArmPitch = 0.0f;
     float rightArmPitch = 0.0f;
     float leftElbowPitch = 0.0f;
@@ -347,8 +347,8 @@ void SynthesizeBasePose(KimodoMotionIntent intent,
         rightAnklePitch = 0.34f * s;
         leftArmPitch = 0.80f * s * variation.ArmAmplitudeScale;
         rightArmPitch = -0.80f * s * variation.ArmAmplitudeScale;
-        leftArmRoll = -1.18f;
-        rightArmRoll = 1.18f;
+        leftArmRoll = 1.18f;
+        rightArmRoll = -1.18f;
         leftElbowYaw = 1.15f;
         rightElbowYaw = -1.15f;
         headYaw = variation.HeadYawBias * 0.5f;
@@ -361,8 +361,8 @@ void SynthesizeBasePose(KimodoMotionIntent intent,
         rightHipPitch = 0.20f * s;
         leftKneePitch = 0.28f * std::max(0.0f, c);
         rightKneePitch = 0.28f * std::max(0.0f, -c);
-        leftArmRoll = -1.18f;
-        rightArmRoll = 1.18f;
+        leftArmRoll = 1.18f;
+        rightArmRoll = -1.18f;
         leftElbowYaw = 0.25f;
         rightElbowYaw = -0.25f;
         break;
@@ -372,7 +372,7 @@ void SynthesizeBasePose(KimodoMotionIntent intent,
         hipBob = -0.02f * reach;
         spinePitch = 0.14f * reach + variation.TorsoLeanBias * 0.5f;
         spineYaw = -0.18f * reach;
-        rightArmRoll = Math::Lerp(1.20f, 0.15f, reach);
+        rightArmRoll = Math::Lerp(-1.20f, -0.15f, reach);
         rightArmPitch = Math::Lerp(0.0f, -1.25f, reach);
         rightElbowYaw = Math::Lerp(-0.20f, -0.08f, reach);
         leftArmPitch = 0.16f * reach;
@@ -385,11 +385,11 @@ void SynthesizeBasePose(KimodoMotionIntent intent,
         const float waveOsc = std::sin(t * 7.5f * variation.CadenceScale + variation.PhaseOffset);
         hipBob = 0.01f * std::sin(t * 2.2f);
         headYaw = 0.12f * waveOsc * raise + variation.HeadYawBias * 0.5f;
-        rightArmRoll = Math::Lerp(1.22f, -0.32f, raise);
+        rightArmRoll = Math::Lerp(-1.22f, 0.32f, raise);
         rightArmPitch = -0.22f * raise;
         rightElbowPitch = -0.55f * raise + 0.35f * waveOsc * raise * variation.ArmAmplitudeScale;
         rightElbowYaw = -0.20f * raise;
-        leftArmRoll = -1.24f;
+        leftArmRoll = 1.24f;
         leftElbowYaw = 0.24f;
         break;
     }
@@ -405,8 +405,8 @@ void SynthesizeBasePose(KimodoMotionIntent intent,
         rightKneePitch = 1.48f * depth;
         leftAnklePitch = -0.52f * depth;
         rightAnklePitch = -0.52f * depth;
-        leftArmRoll = Math::Lerp(-1.24f, -0.95f, depth);
-        rightArmRoll = Math::Lerp(1.24f, 0.95f, depth);
+        leftArmRoll = Math::Lerp(1.24f, 0.95f, depth);
+        rightArmRoll = Math::Lerp(-1.24f, -0.95f, depth);
         leftElbowYaw = 0.55f * depth;
         rightElbowYaw = -0.55f * depth;
         break;
@@ -423,9 +423,9 @@ void SynthesizeBasePose(KimodoMotionIntent intent,
         rightKneePitch = 1.25f * dip;
         leftAnklePitch = -0.38f * dip;
         rightAnklePitch = -0.38f * dip;
-        rightArmRoll = Math::Lerp(1.22f, 0.25f, dip);
+        rightArmRoll = Math::Lerp(-1.22f, -0.25f, dip);
         rightArmPitch = -0.95f * dip;
-        leftArmRoll = Math::Lerp(-1.22f, -0.25f, dip);
+        leftArmRoll = Math::Lerp(1.22f, 0.25f, dip);
         leftArmPitch = -0.82f * dip;
         break;
     }
@@ -439,8 +439,8 @@ void SynthesizeBasePose(KimodoMotionIntent intent,
         rightHipPitch = 0.14f;
         leftKneePitch = 0.24f;
         rightKneePitch = 0.20f;
-        leftArmRoll = -0.35f + 0.14f * sway * variation.ArmAmplitudeScale;
-        rightArmRoll = 0.35f + 0.14f * sway * variation.ArmAmplitudeScale;
+        leftArmRoll = 0.35f - 0.14f * sway * variation.ArmAmplitudeScale;
+        rightArmRoll = -0.35f - 0.14f * sway * variation.ArmAmplitudeScale;
         leftElbowYaw = 0.22f;
         rightElbowYaw = -0.22f;
         break;
@@ -452,8 +452,8 @@ void SynthesizeBasePose(KimodoMotionIntent intent,
         hipBob = 0.012f * breath;
         spinePitch = 0.025f * breath + variation.TorsoLeanBias * 0.4f;
         headYaw = 0.08f * std::sin(t * 0.9f + variation.PhaseOffset) + variation.HeadYawBias;
-        leftArmRoll = -1.26f + 0.03f * breath;
-        rightArmRoll = 1.26f - 0.03f * breath;
+        leftArmRoll = 1.26f - 0.03f * breath;
+        rightArmRoll = -1.26f + 0.03f * breath;
         leftElbowYaw = 0.18f;
         rightElbowYaw = -0.18f;
         break;
@@ -1188,11 +1188,11 @@ void SolveRootTrajectory(const KimodoMotionRequest& request,
             stridePhase += 2.2f * variation.CadenceScale * dt;
         }
 
-        const float s = std::sin(stridePhase);
+        const float c = std::cos(stridePhase);
         const bool moving = (instSpeed > 0.08f) || (intent == KimodoMotionIntent::Walk) ||
                             (intent == KimodoMotionIntent::Run) || (intent == KimodoMotionIntent::Turn);
-        const bool leftContact = !moving || (s <= 0.15f);
-        const bool rightContact = !moving || (s >= -0.15f);
+        const bool leftContact = !moving || (c <= 0.12f);
+        const bool rightContact = !moving || (c >= -0.12f);
 
         KimodoTrajectorySample sample;
         sample.TimeSeconds = t;
@@ -1408,8 +1408,8 @@ void ApplyRealRobotJointLimits(CanonicalHumanoidPose& pose)
     clampBone(HumanBone::RightLowerLeg, 0.0f, 2.25f, 0.0f, 0.0f, 0.0f, 0.0f);
     clampBone(HumanBone::LeftFoot, -0.70f, 0.70f, 0.0f, 0.0f, -0.35f, 0.35f);
     clampBone(HumanBone::RightFoot, -0.70f, 0.70f, 0.0f, 0.0f, -0.35f, 0.35f);
-    clampBone(HumanBone::LeftUpperArm, -2.40f, 1.60f, -1.20f, 1.20f, -2.10f, 0.55f);
-    clampBone(HumanBone::RightUpperArm, -2.40f, 1.60f, -1.20f, 1.20f, -0.55f, 2.10f);
+    clampBone(HumanBone::LeftUpperArm, -2.40f, 1.60f, -1.20f, 1.20f, -0.55f, 2.10f);
+    clampBone(HumanBone::RightUpperArm, -2.40f, 1.60f, -1.20f, 1.20f, -2.10f, 0.55f);
     clampBone(HumanBone::LeftLowerArm, -0.95f, 0.95f, -0.10f, 2.15f, 0.0f, 0.0f);
     clampBone(HumanBone::RightLowerArm, -0.95f, 0.95f, -2.15f, 0.10f, 0.0f, 0.0f);
     pose.Sanitize();
@@ -1449,7 +1449,54 @@ KimodoMotionClip GenerateKimodoMotion(const KimodoMotionRequest& request)
     Vector3 latchedLeftFoot{};
     Vector3 latchedRightFoot{};
 
-    for (size_t i = 0u; i < clip.Trajectory.size(); ++i)
+    // Precompute smooth contact envelopes so heel-strike and toe-off ease in/out without snapping.
+    const size_t nFrames = clip.Trajectory.size();
+    auto buildContactWeights = [&](bool isLeft) {
+        std::vector<float> weights(nFrames, 0.0f);
+        constexpr size_t kRampFrames = 3u;
+        size_t i = 0u;
+        while (i < nFrames)
+        {
+            const bool active = isLeft ? clip.Trajectory[i].LeftFootContact : clip.Trajectory[i].RightFootContact;
+            if (!active)
+            {
+                ++i;
+                continue;
+            }
+            size_t end = i;
+            while (end < nFrames && (isLeft ? clip.Trajectory[end].LeftFootContact : clip.Trajectory[end].RightFootContact))
+                ++end;
+            const bool touchesStart = (i == 0u);
+            const bool touchesEnd = (end == nFrames);
+            for (size_t k = i; k < end; ++k)
+            {
+                const float dStart = touchesStart ? static_cast<float>(kRampFrames)
+                                                  : static_cast<float>(k - i);
+                const float dEnd = touchesEnd ? static_cast<float>(kRampFrames)
+                                              : static_cast<float>(end - 1u - k);
+                const float u = Math::Clamp01(std::min(dStart, dEnd) / static_cast<float>(kRampFrames));
+                weights[k] = u * u * (3.0f - 2.0f * u);
+            }
+            i = end;
+        }
+        return weights;
+    };
+    const std::vector<float> leftContactWeights = buildContactWeights(true);
+    const std::vector<float> rightContactWeights = buildContactWeights(false);
+
+    auto clampFootTargetToReach = [&](const CanonicalHumanoidPose& pose, const LimbSpec& spec, Vector3& target) {
+        const Vector3 hipPos = ComputeCanonicalBoneWorldPosition(pose, clip.SkeletonKind, spec.UpperBone);
+        Vector3 upperOffset{};
+        Vector3 lowerOffset{};
+        GetLimbSegments(clip.SkeletonKind, spec, upperOffset, lowerOffset);
+        const float maxReach = 0.96f * (upperOffset.Length() + lowerOffset.Length());
+        const Vector3 delta = target - hipPos;
+        const float dist = delta.Length();
+        if (dist > maxReach && dist > 1e-4f)
+            target = hipPos + delta * (maxReach / dist);
+    };
+
+    for (size_t i = 0u; i < nFrames; ++i)
     {
         const KimodoTrajectorySample& traj = clip.Trajectory[i];
         CanonicalHumanoidPose& pose = clip.Frames[i];
@@ -1489,7 +1536,7 @@ KimodoMotionClip GenerateKimodoMotion(const KimodoMotionRequest& request)
             }
         }
 
-        // Ground-contact foot locking to suppress stance foot sliding.
+        // Ground-contact foot locking to suppress stance foot sliding with smooth ease-in/out.
         if (request.FootLockEnabled)
         {
             LimbSpec leftLeg{};
@@ -1505,7 +1552,9 @@ KimodoMotionClip GenerateKimodoMotion(const KimodoMotionRequest& request)
                     latchedLeftFoot = ComputeCanonicalBoneWorldPosition(pose, clip.SkeletonKind, HumanBone::LeftFoot);
                     latchedLeftFoot.y = 0.06f;
                 }
-                ApplyLimbIK(pose, clip.SkeletonKind, leftLeg, latchedLeftFoot, pinStrength);
+                Vector3 target = latchedLeftFoot;
+                clampFootTargetToReach(pose, leftLeg, target);
+                ApplyLimbIK(pose, clip.SkeletonKind, leftLeg, target, pinStrength * leftContactWeights[i]);
             }
             if (traj.RightFootContact)
             {
@@ -1514,7 +1563,9 @@ KimodoMotionClip GenerateKimodoMotion(const KimodoMotionRequest& request)
                     latchedRightFoot = ComputeCanonicalBoneWorldPosition(pose, clip.SkeletonKind, HumanBone::RightFoot);
                     latchedRightFoot.y = 0.06f;
                 }
-                ApplyLimbIK(pose, clip.SkeletonKind, rightLeg, latchedRightFoot, pinStrength);
+                Vector3 target = latchedRightFoot;
+                clampFootTargetToReach(pose, rightLeg, target);
+                ApplyLimbIK(pose, clip.SkeletonKind, rightLeg, target, pinStrength * rightContactWeights[i]);
             }
             prevLeftContact = traj.LeftFootContact;
             prevRightContact = traj.RightFootContact;

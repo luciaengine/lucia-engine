@@ -50,6 +50,16 @@ Foldout* AddSection(UIElement* parent,
     raw->SetTitle(std::string(title));
     raw->AddClass("rp-foldout");
     raw->AddClass("inspector-component-section");
+    if (key == "model-selection") raw->SetIconClass("km-sec-icon-model");
+    else if (key == "examples") raw->SetIconClass("km-sec-icon-examples");
+    else if (key == "generate") raw->SetIconClass("km-sec-icon-generate");
+    else if (key == "model-parameters") raw->SetIconClass("km-sec-icon-params");
+    else if (key == "post-processing") raw->SetIconClass("km-sec-icon-post");
+    else if (key == "constraints") raw->SetIconClass("km-sec-icon-constraints");
+    else if (key == "root-2d-options") raw->SetIconClass("km-sec-icon-root2d");
+    else if (key == "playback-display") raw->SetIconClass("km-sec-icon-playback");
+    else if (key == "save-load-export") raw->SetIconClass("km-sec-icon-save");
+    else if (key == "diagnostics") raw->SetIconClass("km-sec-icon-diagnostics");
     if (UIElement* titleEl = InspectorDrag::FindChildByClass(raw->GetHeader(), "foldout-title"))
         titleEl->AddClass("inspector-component-section-title");
     raw->SetExpanded(expanded);
