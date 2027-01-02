@@ -352,159 +352,211 @@ void VideoPlayerModal::BuildUI()
                     Math::Clamp01((y - m_VideoArea->GetLayoutY()) / h)};
         };
 
-        m_VideoArea->RegisterEventHandler(kEventMouseDown, [this, toNorm](UIEvent& e)
-        {
-            if (!m_Open || e.Button != 0)
+        auto playerForSide = [this](int side) -> Video::VideoPlayer& {
+            return (side == 1 && m_SplitMode) ? m_SplitPlayer : m_Player;
+        };
+        auto focusSplitAudio = [this](int side) {
+            if (!m_SplitMode)
                 return;
-
-            if (m_AnnotateMode)
+            m_Player.SetMuted(side != 0);
+            m_SplitPlayer.SetMuted(side != 1);
+        };
+        auto toggleSidePlayback = [this, &playerForSide, &focusSplitAudio](int side) {
+            Video::VideoPlayer& target = playerForSide(side);
+            if (!target.IsLoaded())
+                return;
+            if (target.IsPlaying())
             {
-                m_DrawingStroke = true;
-                ReviewStroke stroke;
-                stroke.Points.push_back(toNorm(e.X, e.Y));
-                if (m_AnnotateFrameScope)
-                {
-                    const int frameIdx = CurrentFrameIndex();
-                    if (auto* existing = m_Review.FrameStrokes.Find(frameIdx))
-                        existing->push_back(std::move(stroke));
-                    else
-                        m_Review.FrameStrokes.InsertOrAssign(frameIdx, std::vector<ReviewStroke>{std::move(stroke)});
-                }
-                else
-                {
-                    m_Review.ShotStrokes.push_back(std::move(stroke));
-                }
-                SyncAnnotationOverlay();
-                e.Capture(m_VideoArea);
-                e.Stop();
-                return;
+                target.Pause();
             }
-
-            constexpr float kDoubleClickTolerancePx = 8.0f;
-            const auto now = std::chrono::steady_clock::now();
-            const auto elapsed = now - m_LastVideoClickTime;
-            const bool isDoubleClick =
-                elapsed >= std::chrono::steady_clock::duration::zero() &&
-                elapsed < GameEngine::Platform::GetDoubleClickInterval() &&
-                std::abs(e.X - m_LastVideoClickX) <= kDoubleClickTolerancePx &&
-                std::abs(e.Y - m_LastVideoClickY) <= kDoubleClickTolerancePx;
-
-            m_LastVideoClickTime = now;
-            m_LastVideoClickX = e.X;
-            m_LastVideoClickY = e.Y;
-
-            if (isDoubleClick)
+            else
             {
+                const float dur = target.GetDuration();
+                if (dur > 0.0f && target.GetCurrentTime() >= dur - 0.05f)
+                    target.Seek(0.0f);
+                focusSplitAudio(side);
+                target.Play();
+            }
+            if (side == 0)
+                UpdateControlState();
+        };
+
+        auto bindVideoArea = [this, toNorm, playerForSide, focusSplitAudio, toggleSidePlayback](UIElement* area, int side) {
+            if (!area)
+                return;
+            area->RegisterEventHandler(kEventMouseDown, [this, area, side, toNorm, playerForSide, focusSplitAudio](UIEvent& e)
+            {
+                if (!m_Open || e.Button != 0)
+                    return;
+
+                if (side == 0 && m_AnnotateMode)
+                {
+                    m_DrawingStroke = true;
+                    ReviewStroke stroke;
+                    stroke.Points.push_back(toNorm(e.X, e.Y));
+                    if (m_AnnotateFrameScope)
+                    {
+                        const int frameIdx = CurrentFrameIndex();
+                        if (auto* existing = m_Review.FrameStrokes.Find(frameIdx))
+                            existing->push_back(std::move(stroke));
+                        else
+                            m_Review.FrameStrokes.InsertOrAssign(frameIdx, std::vector<ReviewStroke>{std::move(stroke)});
+                    }
+                    else
+                    {
+                        m_Review.ShotStrokes.push_back(std::move(stroke));
+                    }
+                    SyncAnnotationOverlay();
+                    e.Capture(area);
+                    e.Stop();
+                    return;
+                }
+
+                constexpr float kDoubleClickTolerancePx = 8.0f;
+                const auto now = std::chrono::steady_clock::now();
+                const auto elapsed = now - m_LastVideoClickTime;
+                const bool isDoubleClick =
+                    elapsed >= std::chrono::steady_clock::duration::zero() &&
+                    elapsed < GameEngine::Platform::GetDoubleClickInterval() &&
+                    std::abs(e.X - m_LastVideoClickX) <= kDoubleClickTolerancePx &&
+                    std::abs(e.Y - m_LastVideoClickY) <= kDoubleClickTolerancePx;
+
+                m_LastVideoClickTime = now;
+                m_LastVideoClickX = e.X;
+                m_LastVideoClickY = e.Y;
+
+                if (isDoubleClick)
+                {
+                    m_VideoScrubDown = false;
+                    m_VideoScrubDragged = false;
+                    m_VideoScrubSide = -1;
+                    TriggerFullscreenButton();
+                    m_LastVideoClickTime = {};
+                    e.Stop();
+                    return;
+                }
+
+                focusSplitAudio(side);
+                Video::VideoPlayer& target = playerForSide(side);
+                m_VideoScrubDown = true;
+                m_VideoScrubDragged = false;
+                m_VideoScrubSide = side;
+                m_VideoScrubStartX = e.X;
+                m_VideoScrubStartTime = target.GetCurrentTime();
+                e.Capture(area);
+                e.Stop();
+            });
+            area->RegisterEventHandler(kEventMouseMove, [this, area, side, toNorm, playerForSide](UIEvent& e)
+            {
+                if (!m_Open)
+                    return;
+                if (side == 0 && m_DrawingStroke)
+                {
+                    const auto pt = toNorm(e.X, e.Y);
+                    auto appendPt = [&](std::vector<ReviewStroke>& list) {
+                        if (list.empty())
+                            return;
+                        auto& pts = list.back().Points;
+                        if (pts.empty() || std::hypot(pts.back().x - pt.x, pts.back().y - pt.y) > 0.002f)
+                            pts.push_back(pt);
+                    };
+                    if (m_AnnotateFrameScope)
+                    {
+                        if (auto* existing = m_Review.FrameStrokes.Find(CurrentFrameIndex()))
+                            appendPt(*existing);
+                    }
+                    else
+                    {
+                        appendPt(m_Review.ShotStrokes);
+                    }
+                    SyncAnnotationOverlay();
+                    e.Stop();
+                    return;
+                }
+                Video::VideoPlayer& target = playerForSide(side);
+                if (!m_VideoScrubDown || m_VideoScrubSide != side || !target.IsLoaded())
+                    return;
+                const float dx = e.X - m_VideoScrubStartX;
+                if (!m_VideoScrubDragged && std::abs(dx) < 4.0f)
+                    return;
+                if (!m_VideoScrubDragged)
+                {
+                    m_VideoScrubDragged = true;
+                    m_LastVideoClickTime = {};
+                    if (target.IsPlaying())
+                        target.Pause();
+                }
+                const float duration = std::max(0.0f, target.GetDuration());
+                const float areaW = std::max(1.0f, area->GetLayoutWidth());
+                if (duration <= 0.0f)
+                    return;
+                const float targetTime = std::clamp(m_VideoScrubStartTime + (dx / areaW) * duration, 0.0f, duration);
+                target.Seek(targetTime);
+                if (side == 0)
+                {
+                    if (m_SeekFill)
+                        m_SeekFill->Style().Set(Style::Width, StyleLength::Percent(Math::Clamp01(targetTime / duration) * 100.0f));
+                    if (m_TimeLabel)
+                        m_TimeLabel->SetText(FormatTime(targetTime) + " / " + FormatTime(duration));
+                    SyncAnnotationOverlay();
+                    UpdateSubtitleText(targetTime);
+                }
+                e.Stop();
+            });
+            area->RegisterEventHandler(kEventMouseUp, [this, side, toggleSidePlayback](UIEvent& e)
+            {
+                if (e.Button != 0)
+                    return;
+                if (side == 0 && m_DrawingStroke)
+                {
+                    m_DrawingStroke = false;
+                    PersistReviewState();
+                    e.Stop();
+                    return;
+                }
+                if (!m_VideoScrubDown || m_VideoScrubSide != side)
+                    return;
+                const bool dragged = m_VideoScrubDragged;
                 m_VideoScrubDown = false;
                 m_VideoScrubDragged = false;
-                TriggerFullscreenButton();
-                m_LastVideoClickTime = {};
+                m_VideoScrubSide = -1;
+                if (!dragged && m_Open)
+                {
+                    if (m_SplitMode)
+                        toggleSidePlayback(side);
+                    else
+                        TogglePlayback();
+                }
                 e.Stop();
-                return;
-            }
+            });
+            area->RegisterEventHandler(kEventScroll, [this, side, playerForSide, focusSplitAudio](UIEvent& e)
+            {
+                Video::VideoPlayer& target = playerForSide(side);
+                if (!m_Open || !target.IsLoaded())
+                    return;
+                const float wheel = e.ScrollY != 0.0f ? e.ScrollY : e.ScrollX;
+                if (wheel == 0.0f)
+                    return;
+                focusSplitAudio(side);
+                if (target.IsPlaying())
+                    target.Pause();
+                constexpr float kFrameStepSeconds = 1.0f / kReviewFrameRate;
+                const float duration = std::max(0.0f, target.GetDuration());
+                const float step = wheel > 0.0f ? kFrameStepSeconds : -kFrameStepSeconds;
+                const float targetTime = std::clamp(target.GetCurrentTime() + step, 0.0f, duration);
+                target.Seek(targetTime);
+                if (side == 0)
+                {
+                    SyncAnnotationOverlay();
+                    UpdateSubtitleText(targetTime);
+                    UpdateControlState();
+                }
+                e.Stop();
+            });
+        };
 
-            m_VideoScrubDown = true;
-            m_VideoScrubDragged = false;
-            m_VideoScrubStartX = e.X;
-            m_VideoScrubStartTime = m_Player.GetCurrentTime();
-            e.Capture(m_VideoArea);
-            e.Stop();
-        });
-        m_VideoArea->RegisterEventHandler(kEventMouseMove, [this, toNorm](UIEvent& e)
-        {
-            if (!m_Open)
-                return;
-            if (m_DrawingStroke)
-            {
-                const auto pt = toNorm(e.X, e.Y);
-                auto appendPt = [&](std::vector<ReviewStroke>& list) {
-                    if (list.empty())
-                        return;
-                    auto& pts = list.back().Points;
-                    if (pts.empty() || std::hypot(pts.back().x - pt.x, pts.back().y - pt.y) > 0.002f)
-                        pts.push_back(pt);
-                };
-                if (m_AnnotateFrameScope)
-                {
-                    if (auto* existing = m_Review.FrameStrokes.Find(CurrentFrameIndex()))
-                        appendPt(*existing);
-                }
-                else
-                {
-                    appendPt(m_Review.ShotStrokes);
-                }
-                SyncAnnotationOverlay();
-                e.Stop();
-                return;
-            }
-            if (!m_VideoScrubDown || !m_Player.IsLoaded())
-                return;
-            const float dx = e.X - m_VideoScrubStartX;
-            if (!m_VideoScrubDragged && std::abs(dx) < 4.0f)
-                return;
-            if (!m_VideoScrubDragged)
-            {
-                m_VideoScrubDragged = true;
-                m_LastVideoClickTime = {};
-                if (m_Player.IsPlaying())
-                {
-                    m_Player.Pause();
-                    if (m_SplitMode && m_SplitPlayer.IsLoaded())
-                        m_SplitPlayer.Pause();
-                }
-            }
-            const float duration = std::max(0.0f, m_Player.GetDuration());
-            const float areaW = std::max(1.0f, m_VideoArea->GetLayoutWidth());
-            if (duration <= 0.0f)
-                return;
-            const float target = std::clamp(m_VideoScrubStartTime + (dx / areaW) * duration, 0.0f, duration);
-            Seek(target);
-            UpdateSubtitleText(target);
-            UpdateControlState();
-            e.Stop();
-        });
-        m_VideoArea->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e)
-        {
-            if (e.Button != 0)
-                return;
-            if (m_DrawingStroke)
-            {
-                m_DrawingStroke = false;
-                PersistReviewState();
-                e.Stop();
-                return;
-            }
-            if (!m_VideoScrubDown)
-                return;
-            const bool dragged = m_VideoScrubDragged;
-            m_VideoScrubDown = false;
-            m_VideoScrubDragged = false;
-            if (!dragged && m_Open)
-                TogglePlayback();
-            e.Stop();
-        });
-        m_VideoArea->RegisterEventHandler(kEventScroll, [this](UIEvent& e)
-        {
-            if (!m_Open || !m_Player.IsLoaded())
-                return;
-            const float wheel = e.ScrollY != 0.0f ? e.ScrollY : e.ScrollX;
-            if (wheel == 0.0f)
-                return;
-            if (m_Player.IsPlaying())
-            {
-                m_Player.Pause();
-                if (m_SplitMode && m_SplitPlayer.IsLoaded())
-                    m_SplitPlayer.Pause();
-            }
-            constexpr float kFrameStepSeconds = 1.0f / kReviewFrameRate;
-            const float duration = std::max(0.0f, m_Player.GetDuration());
-            const float step = wheel > 0.0f ? kFrameStepSeconds : -kFrameStepSeconds;
-            const float target = std::clamp(m_Player.GetCurrentTime() + step, 0.0f, duration);
-            Seek(target);
-            UpdateSubtitleText(target);
-            UpdateControlState();
-            e.Stop();
-        });
+        bindVideoArea(m_VideoArea, 0);
+        bindVideoArea(m_VideoAreaB, 1);
     }
 
     // ── Seek bar + markers ───────────────────────────────────────
@@ -513,37 +565,45 @@ void VideoPlayerModal::BuildUI()
         m_SeekFill = backdrop->FindById("vpm-seek-fill"_sid);
         m_MarkersLayer = backdrop->FindById("vpm-markers"_sid);
 
-        m_SeekBar->RegisterEventHandler(kEventMouseDown, [this](UIEvent& e)
+        auto scrubSeekBar = [this](float pointerX) {
+            if (!m_SeekBar || !m_Player.IsLoaded())
+                return;
+            const float barW = m_SeekBar->GetLayoutWidth();
+            const float dur = m_Player.GetDuration();
+            if (barW <= 0.0f || dur <= 0.0f)
+                return;
+            const float ratio = Math::Clamp01((pointerX - m_SeekBar->GetLayoutX()) / barW);
+            const float targetTime = ratio * dur;
+            Seek(targetTime);
+            if (m_SeekFill)
+                m_SeekFill->Style().Set(Style::Width, StyleLength::Percent(ratio * 100.0f));
+            if (m_TimeLabel)
+                m_TimeLabel->SetText(FormatTime(targetTime) + " / " + FormatTime(dur));
+            UpdateSubtitleText(targetTime);
+        };
+
+        m_SeekBar->RegisterEventHandler(kEventMouseDown, [this, scrubSeekBar](UIEvent& e)
         {
             if (!m_Player.IsLoaded())
                 return;
             m_SeekDragging = true;
             e.Capture(m_SeekBar);
-            const float barW = m_SeekBar->GetLayoutWidth();
-            if (barW > 0.0f)
-            {
-                const float ratio = Math::Clamp01((e.X - m_SeekBar->GetLayoutX()) / barW);
-                Seek(ratio * m_Player.GetDuration());
-            }
+            scrubSeekBar(e.X);
             e.Stop();
         });
 
-        m_SeekBar->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e)
+        m_SeekBar->RegisterEventHandler(kEventMouseMove, [this, scrubSeekBar](UIEvent& e)
         {
             if (!m_SeekDragging)
                 return;
-            const float barW = m_SeekBar->GetLayoutWidth();
-            if (barW > 0.0f)
-            {
-                const float ratio = Math::Clamp01((e.X - m_SeekBar->GetLayoutX()) / barW);
-                Seek(ratio * m_Player.GetDuration());
-            }
+            scrubSeekBar(e.X);
+            e.Stop();
         });
 
         m_SeekBar->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e)
         {
             m_SeekDragging = false;
-            (void)e;
+            e.Stop();
         });
     }
 
@@ -903,6 +963,7 @@ void VideoPlayerModal::SetSplitMode(bool enabled)
     }
     if (enabled)
     {
+        m_Player.SetMuted(false);
         if (m_SplitVideoPath.empty() || m_SplitVideoPath == m_VideoPath)
         {
             for (const auto& rev : m_Revisions)
@@ -919,8 +980,13 @@ void VideoPlayerModal::SetSplitMode(bool enabled)
     }
     else
     {
+        m_VideoScrubDown = false;
+        m_VideoScrubDragged = false;
+        m_VideoScrubSide = -1;
+        m_Player.SetMuted(false);
         m_SplitPlayer.Stop();
         m_SplitPlayer.Unload();
+        m_SplitVideoPath.clear();
         ResetSplitFrameTextureBinding();
     }
     RefreshReviewControls();
@@ -1066,6 +1132,7 @@ void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button
             return;
         }
         m_Player.SetLoop(false);
+        m_Player.SetMuted(false);
         m_Player.Play();
         m_Open = true;
         LoadSubtitles(path, subtitleLang);
@@ -1140,6 +1207,7 @@ void VideoPlayerModal::Open(const std::string& videoPath, const std::string& tit
     m_Player.SetLoop(false);
     m_Player.Load(videoPath);
     m_Player.SetLoop(loop);
+    m_Player.SetMuted(false);
     m_Player.Play();
     m_Open = true;
     LoadSubtitles(videoPath, {});
@@ -1181,6 +1249,10 @@ void VideoPlayerModal::Close()
     m_SplitMode = false;
     m_AnnotateMode = false;
     m_DrawingStroke = false;
+    m_VideoScrubDown = false;
+    m_VideoScrubDragged = false;
+    m_VideoScrubSide = -1;
+    m_Player.SetMuted(false);
     CloseMarkerCommentEditor();
     SetFullscreen(false);
     m_Player.Stop();
@@ -1500,6 +1572,9 @@ void VideoPlayerModal::SetFullscreen(bool fullscreen)
         return;
 
     m_Fullscreen = fullscreen;
+    m_VideoScrubDown = false;
+    m_VideoScrubDragged = false;
+    m_VideoScrubSide = -1;
     if (fullscreen)
     {
         m_PreFullscreenOffsetX = m_WindowOffsetX;
@@ -1519,6 +1594,16 @@ void VideoPlayerModal::SetFullscreen(bool fullscreen)
         else
             m_Window->RemoveClass("fullscreen");
         m_Window->MarkDirty(UIElement::LayoutDirty | UIElement::StyleDirty | UIElement::VisualDirty);
+    }
+    if (m_VideoArea)
+    {
+        m_VideoArea->Style().Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName));
+        m_VideoArea->MarkDirty(UIElement::LayoutDirty | UIElement::StyleDirty | UIElement::VisualDirty);
+    }
+    if (m_VideoAreaB && m_SplitMode)
+    {
+        m_VideoAreaB->Style().Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerSplitFrameTextureName));
+        m_VideoAreaB->MarkDirty(UIElement::LayoutDirty | UIElement::StyleDirty | UIElement::VisualDirty);
     }
     if (m_FullscreenBtn)
     {
@@ -1563,16 +1648,20 @@ void VideoPlayerModal::UpdateControlState()
 
     const float cur = m_Player.GetCurrentTime();
     const float dur = m_Player.GetDuration();
+    const bool scrubbingLeft = m_SeekDragging || (m_VideoScrubDragged && m_VideoScrubSide == 0);
 
-    if (m_SeekFill && dur > 0.0f)
+    if (!scrubbingLeft)
     {
-        const float pct = Math::Clamp01(cur / dur) * 100.0f;
-        m_SeekFill->Style().Set(Style::Width, StyleLength::Percent(pct));
-    }
+        if (m_SeekFill && dur > 0.0f)
+        {
+            const float pct = Math::Clamp01(cur / dur) * 100.0f;
+            m_SeekFill->Style().Set(Style::Width, StyleLength::Percent(pct));
+        }
 
-    if (m_TimeLabel)
-        m_TimeLabel->SetText(FormatTime(cur) + " / " + FormatTime(dur));
-    UpdateSubtitleText(cur);
+        if (m_TimeLabel)
+            m_TimeLabel->SetText(FormatTime(cur) + " / " + FormatTime(dur));
+        UpdateSubtitleText(cur);
+    }
 }
 
 void VideoPlayerModal::ResetFrameTextureBinding()

@@ -61,21 +61,36 @@
 	cursor: default;
 }
 
+.vpm-header-left,
+.vpm-header-right {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex-grow: 1;
+	flex-shrink: 1;
+	flex-basis: 0;
+	min-width: 0px;
+}
+
+.vpm-header-left {
+	justify-content: flex-start;
+}
+
+.vpm-header-right {
+	justify-content: flex-end;
+	gap: 8px;
+}
+
 .vpm-title {
 	flex: 0 1 auto;
 	min-width: 0px;
-	max-width: 45%;
+	max-width: 100%;
 	color: #eee;
 	font-size: 14px;
 	font-weight: 500;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-.vpm-title-spacer {
-	flex: 1;
-	min-width: 8px;
 }
 
 .vpm-revisions {
@@ -131,19 +146,29 @@
 .vpm-stage {
 	display: flex;
 	flex-direction: row;
-	flex: 1;
+	flex-grow: 0;
+	flex-shrink: 0;
+	flex-basis: auto;
 	min-height: 0px;
 	width: 100%;
 	gap: 2px;
 	background-color: #000;
 }
 
+.vpm-window.fullscreen .vpm-stage {
+	flex-grow: 1;
+	flex-shrink: 1;
+	flex-basis: 0;
+	min-height: 0px;
+}
+
 .vpm-video-area {
 	position: relative;
-	flex: 1;
+	flex-grow: 1;
+	flex-shrink: 1;
+	flex-basis: 0;
 	min-width: 0px;
 	min-height: 0px;
-	width: 100%;
 	aspect-ratio: 16 / 9;
 	background-color: #000;
 	background-size: contain;
@@ -187,6 +212,8 @@
 	width: 100%;
 	height: 12px;
 	background-color: #333;
+	border-radius: 6px;
+	overflow: hidden;
 	cursor: pointer;
 }
 
@@ -197,6 +224,7 @@
 	height: 100%;
 	width: 0%;
 	background-color: #4a9eff;
+	border-radius: 6px;
 	pointer-events: none;
 }
 
@@ -259,7 +287,8 @@
 }
 
 .vpm-control-group,
-.vpm-review-group {
+.vpm-review-group,
+.vpm-action-group {
 	display: flex;
 	flex: 0 0 auto;
 	flex-direction: row;
@@ -292,15 +321,44 @@
 }
 
 .vpm-good-btn.active {
+	border-width: 1px;
 	border-color: #2ea043;
 	background-color: rgba(46, 160, 67, 0.28);
-	color: #ffffff;
+	border-radius: 4px;
 }
 
 .vpm-bad-btn.active {
+	border-width: 1px;
 	border-color: #f85149;
 	background-color: rgba(248, 81, 73, 0.28);
-	color: #ffffff;
+	border-radius: 4px;
+}
+
+.vpm-thumb-up-icon,
+.vpm-thumb-down-icon {
+	width: 15px;
+	height: 15px;
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: var(--ui_icon_tint_standard);
+	pointer-events: none;
+}
+
+.vpm-thumb-up-icon {
+	background-image: url("editor:Icons/thumbs-up.svg");
+}
+
+.vpm-thumb-down-icon {
+	background-image: url("editor:Icons/thumbs-down.svg");
+}
+
+.vpm-good-btn.active .vpm-thumb-up-icon {
+	background-image-tint: #3fb950;
+}
+
+.vpm-bad-btn.active .vpm-thumb-down-icon {
+	background-image-tint: #f85149;
 }
 
 .vpm-annotate-btn.active {

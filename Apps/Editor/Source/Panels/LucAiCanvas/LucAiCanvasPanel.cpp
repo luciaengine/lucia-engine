@@ -1,6 +1,7 @@
 #include "LucAiCanvasPanel.h"
 
 #include "BoardLayout.h"
+#include "Panels/LucAiCanvas/BoardAudioMedia.h"
 #include "Image/ImageHeader.h"
 #include "Panels/VideoPlayerModal.h"
 #include "Panels/ConfirmActionModal.h"
@@ -434,11 +435,23 @@ const char* TaskIcon(const Graph::Node& node)
 {
     if (node.TypeId == kPrompt)
         return "lucai-icon-prompt";
-    if (node.TypeId == kReference)
-        return "lucai-icon-image";
     if (node.TypeId == kGenerate3D)
         return "lucai-icon-model";
-    return node.TypeId == kGenerateVideo ? "lucai-icon-video" : "lucai-icon-generate";
+    if (node.TypeId == kGenerateVideo)
+        return "lucai-icon-video";
+    if (node.TypeId == kReference || node.TypeId == kAsset)
+    {
+        const auto file = PathFromUtf8(Parameter(node, kFile));
+        if (IsAudioFile(file))
+            return "lucai-icon-audio";
+        const auto ext = LowerCaseExtension(file);
+        if (ext == ".mp4" || ext == ".mov" || ext == ".webm" || ext == ".mkv")
+            return "lucai-icon-video";
+        if (ext == ".glb" || ext == ".gltf" || ext == ".fbx" || ext == ".obj")
+            return "lucai-icon-model";
+        return "lucai-icon-image";
+    }
+    return "lucai-icon-generate";
 }
 
 const char* TaskStateClass(std::string_view state)

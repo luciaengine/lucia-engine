@@ -569,11 +569,56 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         auto* controlsRow = preview->FindById("VideoControls"_sid);
         if (controlsRow)
             controlsRow->SetId({});
+        auto* ratingsRow = preview->FindById("VideoRatings"_sid);
+        Button* rateGoodBtn = preview->FindById<Button>("RateGood"_sid).Get();
+        Button* rateBadBtn = preview->FindById<Button>("RateBad"_sid).Get();
+        if (ratingsRow)
+            ratingsRow->SetId({});
+        if (rateGoodBtn)
+            rateGoodBtn->SetId({});
+        if (rateBadBtn)
+            rateBadBtn->SetId({});
         auto* subtitleLabel = preview->FindById<Label>("Subtitle"_sid).Get();
         if (subtitleLabel)
             subtitleLabel->SetId({});
         auto* subtitleLangDrop = preview->FindById<Dropdown>("SubtitleLang"_sid).Get();
         const bool isVideo = LowerCaseExtension(resolved) == ".mp4";
+        if (ratingsRow)
+        {
+            if (isVideo && rateGoodBtn && rateBadBtn)
+            {
+                ratingsRow->RemoveClass("hidden");
+                auto syncRatingClasses = [goodRef = MakeWeakRef(rateGoodBtn), badRef = MakeWeakRef(rateBadBtn)](const std::string& rating) {
+                    if (auto* g = goodRef.Get())
+                    {
+                        if (rating == "good") g->AddClass("active");
+                        else g->RemoveClass("active");
+                    }
+                    if (auto* b = badRef.Get())
+                    {
+                        if (rating == "bad") b->AddClass("active");
+                        else b->RemoveClass("active");
+                    }
+                };
+                syncRatingClasses(VideoPlayerModal::LoadReviewData(resolved).Rating);
+                auto bindRate = [resolved, syncRatingClasses](Button* btn, const char* targetRating) {
+                    btn->RegisterEventHandler(kEventMouseDown, [](UIEvent& event) { event.Stop(); });
+                    btn->SetOnClick([resolved, targetRating, syncRatingClasses](UIEvent& event) {
+                        event.Stop();
+                        auto data = VideoPlayerModal::LoadReviewData(resolved);
+                        data.Rating = (data.Rating == targetRating) ? std::string{} : std::string(targetRating);
+                        (void)VideoPlayerModal::SaveReviewData(resolved, data);
+                        syncRatingClasses(data.Rating);
+                    });
+                };
+                bindRate(rateGoodBtn, "good");
+                bindRate(rateBadBtn, "bad");
+            }
+            else
+            {
+                ratingsRow->AddClass("hidden");
+            }
+        }
         bool hasSubtitles = false;
         if (subtitleLangDrop)
         {

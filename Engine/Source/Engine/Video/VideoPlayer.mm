@@ -316,7 +316,10 @@ struct VideoPlayer::Impl
     {
         if (!player)
             return;
-        CMTime target = CMTimeMakeWithSeconds(static_cast<Float64>(timeSeconds), 600);
+        const float clamped = duration > 0.0f
+            ? std::clamp(timeSeconds, 0.0f, duration)
+            : std::max(0.0f, timeSeconds);
+        CMTime target = CMTimeMakeWithSeconds(static_cast<Float64>(clamped), 600);
         if (!SeekState)
         {
             SeekState = std::make_shared<SeekSync>();
@@ -324,8 +327,9 @@ struct VideoPlayer::Impl
         }
         std::shared_ptr<SeekSync> sync = SeekState;
         SeekInFlight = true;
-        // Re-arm paused pulls once AVFoundation finishes decoding the target frame,
-        // and coalesce rapid drags so intermediate seeks finish instead of aborting.
+        // Pull the decoded frame right as each seek completes before launching a
+        // queued seek, so continuous scrubbing updates live instead of waiting
+        // until the mouse stops moving.
         [player seekToTime:target
            toleranceBefore:kCMTimeZero
             toleranceAfter:kCMTimeZero
@@ -334,11 +338,38 @@ struct VideoPlayer::Impl
              if (!sync->Alive || !sync->Owner)
                  return;
              Impl* owner = sync->Owner;
+             CVPixelBufferRef readyBuffer = nullptr;
              {
                  std::lock_guard<std::mutex> guard(owner->Mutex);
                  owner->SeekInFlight = false;
                  if (!owner->Playing)
+                 {
                      owner->PausedPullsLeft = kPausedPullAttempts;
+                     if (owner->output && owner->item)
+                         readyBuffer = [owner->output copyPixelBufferForItemTime:[owner->item currentTime] itemTimeForDisplay:nil];
+                 }
+             }
+             if (readyBuffer)
+             {
+                 int width = 0;
+                 int height = 0;
+                 std::vector<uint8_t> scrubBuffer;
+                 const bool converted = ConvertPixelBufferToBgra(readyBuffer, scrubBuffer, width, height);
+                 CVBufferRelease(readyBuffer);
+                 if (converted)
+                 {
+                     std::lock_guard<std::mutex> guard(owner->Mutex);
+                     scrubBuffer.swap(owner->ReadyBuffer);
+                     owner->HasReadyFrame = true;
+                     owner->Width = width;
+                     owner->Height = height;
+                     owner->Position = owner->CurrentTimeLocked();
+                     ++owner->PublishedFrames;
+                     owner->PausedPullsLeft = 0;
+                 }
+             }
+             {
+                 std::lock_guard<std::mutex> guard(owner->Mutex);
                  if (owner->HasQueuedSeek)
                  {
                      const float nextTime = owner->QueuedSeekTime;
@@ -402,10 +433,15 @@ struct VideoPlayer::Impl
     {
         if (!output || !item)
             return nullptr;
-        // While paused, host time stops tracking seeks; read the item clock first.
+        // While paused, host time stops tracking seeks; read the item clock first,
+        // and fall back to a direct copy because hasNewPixelBufferForItemTime can
+        // stay false after backward or repeated scrubs while paused.
         if (!Playing)
         {
-            CVPixelBufferRef pausedBuffer = CopyPixelBufferAtTimeLocked([item currentTime]);
+            const CMTime itemTime = [item currentTime];
+            CVPixelBufferRef pausedBuffer = CopyPixelBufferAtTimeLocked(itemTime);
+            if (!pausedBuffer && CMTIME_IS_VALID(itemTime))
+                pausedBuffer = [output copyPixelBufferForItemTime:itemTime itemTimeForDisplay:nil];
             if (pausedBuffer)
                 return pausedBuffer;
         }
@@ -416,9 +452,11 @@ struct VideoPlayer::Impl
         return pixelBuffer;
     }
 
-    // Called without the mutex: this is the one expensive step, and holding the
-    // lock across it would stall every caller for a full frame copy.
-    bool ConvertIntoDecodeBuffer(CVPixelBufferRef pixelBuffer, int& outWidth, int& outHeight)
+    // Static helper so both PumpLoop (DecodeBuffer) and seek completion (local
+    // scratch buffer) convert frames without racing on DecodeBuffer or holding Mutex.
+    static bool ConvertPixelBufferToBgra(CVPixelBufferRef pixelBuffer,
+                                         std::vector<uint8_t>& outBuffer,
+                                         int& outWidth, int& outHeight)
     {
         CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
 
@@ -433,8 +471,8 @@ struct VideoPlayer::Impl
         }
 
         const size_t dstStride = static_cast<size_t>(w) * kBytesPerPixel;
-        DecodeBuffer.resize(dstStride * static_cast<size_t>(h));
-        uint8_t* dst = DecodeBuffer.data();
+        outBuffer.resize(dstStride * static_cast<size_t>(h));
+        uint8_t* dst = outBuffer.data();
         if (bytesPerRow == dstStride)
         {
             std::memcpy(dst, src, static_cast<size_t>(h) * dstStride);
@@ -449,6 +487,11 @@ struct VideoPlayer::Impl
         outWidth = w;
         outHeight = h;
         return true;
+    }
+
+    bool ConvertIntoDecodeBuffer(CVPixelBufferRef pixelBuffer, int& outWidth, int& outHeight)
+    {
+        return ConvertPixelBufferToBgra(pixelBuffer, DecodeBuffer, outWidth, outHeight);
     }
 
     void PublishLocked(int width, int height)

@@ -231,6 +231,7 @@ private:
     bool m_SeekDragging = false;
     bool m_VideoScrubDown = false;
     bool m_VideoScrubDragged = false;
+    int m_VideoScrubSide = -1;
     float m_VideoScrubStartX = 0.0f;
     float m_VideoScrubStartTime = 0.0f;
     bool m_Fullscreen = false;

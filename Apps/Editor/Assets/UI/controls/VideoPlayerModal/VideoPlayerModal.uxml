@@ -5,11 +5,27 @@
 <UIElement class="vpm-backdrop">
   <UIElement id="vpm-window" class="modal-window vpm-window">
     <UIElement id="vpm-header" class="vpm-header">
-      <Label id="vpm-title" class="vpm-title vpm-title-action" text="Video" />
-      <UIElement class="vpm-title-spacer" />
+      <UIElement class="vpm-header-left">
+        <Label id="vpm-title" class="vpm-title vpm-title-action" text="Video" />
+      </UIElement>
       <UIElement id="vpm-revisions" class="vpm-revisions hidden" />
-      <UIElement class="vpm-title-spacer" />
-      <Button id="vpm-close" class="vpm-close-btn icon-button xclose-icon" />
+      <UIElement class="vpm-header-right">
+        <UIElement class="vpm-review-group">
+          <Button id="vpm-take-good" class="vpm-ctrl-btn icon-button vpm-good-btn" tooltip="Thumbs up (good take)">
+            <UIElement class="vpm-thumb-up-icon" />
+          </Button>
+          <Button id="vpm-take-bad" class="vpm-ctrl-btn icon-button vpm-bad-btn" tooltip="Thumbs down (bad take)">
+            <UIElement class="vpm-thumb-down-icon" />
+          </Button>
+          <Button id="vpm-annotate" class="vpm-ctrl-btn icon-button vpm-annotate-btn" tooltip="Toggle freehand drawing marker on video">
+            <UIElement class="vpm-pen-icon" />
+          </Button>
+          <Button id="vpm-annotate-scope" class="small secondary vpm-review-btn hidden" text="Shot" tooltip="Toggle between shot-wide and frame-by-frame annotations" />
+          <Button id="vpm-annotate-clear" class="small secondary vpm-review-btn hidden" text="Clear" tooltip="Clear annotations for the active shot or current frame" />
+          <Button id="vpm-add-marker" class="small secondary vpm-review-btn" text="Mark" tooltip="Add a marker at the playhead. Press again at a marker to add a comment." />
+        </UIElement>
+        <Button id="vpm-close" class="vpm-close-btn icon-button xclose-icon" />
+      </UIElement>
     </UIElement>
     <UIElement id="vpm-stage" class="vpm-stage">
       <UIElement id="vpm-video-area" class="vpm-video-area">
@@ -34,15 +50,7 @@
         <Button id="vpm-stop" class="vpm-ctrl-btn icon-button stop-icon" />
         <Button id="vpm-play-pause" class="vpm-ctrl-btn icon-button play-icon" />
       </UIElement>
-      <UIElement class="vpm-review-group">
-        <Button id="vpm-take-good" class="small secondary vpm-review-btn vpm-good-btn" text="Good" tooltip="Mark this take as good" />
-        <Button id="vpm-take-bad" class="small secondary vpm-review-btn vpm-bad-btn" text="Bad" tooltip="Mark this take as bad" />
-        <Button id="vpm-annotate" class="vpm-ctrl-btn icon-button vpm-annotate-btn" tooltip="Toggle freehand drawing marker on video">
-          <UIElement class="vpm-pen-icon" />
-        </Button>
-        <Button id="vpm-annotate-scope" class="small secondary vpm-review-btn hidden" text="Shot" tooltip="Toggle between shot-wide and frame-by-frame annotations" />
-        <Button id="vpm-annotate-clear" class="small secondary vpm-review-btn hidden" text="Clear" tooltip="Clear annotations for the active shot or current frame" />
-        <Button id="vpm-add-marker" class="small secondary vpm-review-btn" text="Mark" tooltip="Add a marker at the playhead. Press again at a marker to add a comment." />
+      <UIElement class="vpm-action-group">
         <Button id="vpm-split" class="small secondary vpm-review-btn hidden" text="Split" tooltip="Toggle side-by-side comparison with the next revision" />
         <Button id="vpm-send-editroom" class="small secondary vpm-review-btn" text="To Editroom" tooltip="Open this clip in Editroom and save annotations/markers sidecar" />
       </UIElement>

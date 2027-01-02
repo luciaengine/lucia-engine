@@ -163,7 +163,10 @@
 .lucai-icon-image { background-image: url("editor:Icons/image.svg"); }
 .lucai-icon-generate { background-image: url("editor:Icons/sparkles.svg"); }
 .lucai-icon-video { background-image: url("editor:Icons/film.svg"); }
+.lucai-icon-audio { background-image: url("editor:Icons/music-note-icon@32px.svg"); }
 .lucai-icon-model { background-image: url("editor:Icons/Cube.svg"); }
+.lucai-icon-thumb-up { background-image: url("editor:Icons/thumbs-up.svg"); }
+.lucai-icon-thumb-down { background-image: url("editor:Icons/thumbs-down.svg"); }
 .lucai-icon-grid { background-image: url("editor:Icons/grid.svg"); }
 .lucai-icon-frame { background-image: url("editor:Icons/frame_all.svg"); }
 .lucai-icon-group { background-image: url("editor:Icons/frame.svg"); }
@@ -359,6 +362,13 @@
     background-image-tint: var(--ui_color_text_disabled);
 }
 
+.lucai-task-row .lucai-icon-prompt { background-image-tint: #f0b84c; }
+.lucai-task-row .lucai-icon-image { background-image-tint: #56b4f5; }
+.lucai-task-row .lucai-icon-generate { background-image-tint: #4fd1a5; }
+.lucai-task-row .lucai-icon-video { background-image-tint: #b180ff; }
+.lucai-task-row .lucai-icon-audio { background-image-tint: #ff7a90; }
+.lucai-task-row .lucai-icon-model { background-image-tint: #ff9c54; }
+
 .lucai-details {
     width: 260px;
     flex-shrink: 0;
@@ -507,7 +517,7 @@
 .lucai-preview-picture {
     flex-grow: 1;
     min-height: 0;
-    border-radius: 6px;
+    border-radius: var(--graph-value-radius, 4px);
     background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
@@ -515,7 +525,7 @@
 
 .lucai-node-preview {
     position: absolute;
-    border-radius: 4px;
+    border-radius: var(--graph-value-radius, 4px);
     background-color: var(--lucai-background);
     overflow: hidden;
     pointer-events: auto;
@@ -613,7 +623,69 @@
     flex-basis: 0;
     min-height: 0;
     width: 100%;
+    border-radius: var(--graph-value-radius, 4px);
+    overflow: hidden;
     pointer-events: auto;
+}
+
+.lucai-node-ratings {
+    position: absolute;
+    top: calc(6px * var(--length-scale, 1));
+    right: calc(6px * var(--length-scale, 1));
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: calc(4px * var(--length-scale, 1));
+    padding-top: calc(2px * var(--length-scale, 1));
+    padding-right: calc(3px * var(--length-scale, 1));
+    padding-bottom: calc(2px * var(--length-scale, 1));
+    padding-left: calc(3px * var(--length-scale, 1));
+    border-radius: var(--graph-value-radius, 4px);
+    background-color: rgba(18, 22, 28, 0.58);
+    pointer-events: auto;
+    z-index: 4;
+}
+
+.lucai-node-rate,
+.lucai-workspace .graph-node-layer .button.icon-button.lucai-node-rate {
+    width: calc(20px * var(--length-scale, 1));
+    min-width: calc(20px * var(--length-scale, 1));
+    height: calc(20px * var(--length-scale, 1));
+    min-height: calc(20px * var(--length-scale, 1));
+    padding: 0;
+    border-width: 0;
+    border-radius: var(--graph-value-radius, 4px);
+    background-color: transparent;
+    pointer-events: auto;
+}
+
+.lucai-node-rate:hover,
+.lucai-workspace .graph-node-layer .button.icon-button.lucai-node-rate:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.lucai-workspace .graph-node-layer .lucai-node-rate .lucai-icon {
+    width: calc(13px * var(--length-scale, 1));
+    height: calc(13px * var(--length-scale, 1));
+    background-image-tint: var(--ui_icon_tint_standard);
+}
+
+.lucai-node-rate-good.active,
+.lucai-workspace .graph-node-layer .button.icon-button.lucai-node-rate-good.active {
+    background-color: rgba(46, 160, 67, 0.35);
+}
+
+.lucai-node-rate-bad.active,
+.lucai-workspace .graph-node-layer .button.icon-button.lucai-node-rate-bad.active {
+    background-color: rgba(248, 81, 73, 0.35);
+}
+
+.lucai-workspace .graph-node-layer .lucai-node-rate-good.active .lucai-icon {
+    background-image-tint: #3fb950;
+}
+
+.lucai-workspace .graph-node-layer .lucai-node-rate-bad.active .lucai-icon {
+    background-image-tint: #f85149;
 }
 
 .lucai-video-controls {
@@ -623,16 +695,21 @@
     gap: calc(6px * var(--length-scale, 1));
     margin-top: calc(4px * var(--length-scale, 1));
     margin-bottom: calc(4px * var(--length-scale, 1));
-    padding: calc(3px * var(--length-scale, 1)) calc(6px * var(--length-scale, 1)) calc(4px * var(--length-scale, 1)) calc(14px * var(--length-scale, 1));
+    padding-top: calc(3px * var(--length-scale, 1));
+    padding-right: calc(6px * var(--length-scale, 1));
+    padding-bottom: calc(4px * var(--length-scale, 1));
+    padding-left: calc(14px * var(--length-scale, 1));
     flex-shrink: 0;
     width: 100%;
     min-width: 0;
-    border-radius: calc(6px * var(--length-scale, 1));
+    border-radius: var(--graph-value-radius, 4px);
+    overflow: hidden;
     background-color: rgba(18, 22, 28, 0.40);
     pointer-events: auto;
 }
 
-.lucai-node-play {
+.lucai-node-play,
+.lucai-workspace .graph-node-layer .button.icon-button.lucai-node-play {
     flex-shrink: 0;
     width: calc(22px * var(--length-scale, 1));
     min-width: calc(22px * var(--length-scale, 1));
@@ -645,7 +722,8 @@
     pointer-events: auto;
 }
 
-.lucai-node-play:hover {
+.lucai-node-play:hover,
+.lucai-workspace .graph-node-layer .button.icon-button.lucai-node-play:hover {
     background-color: var(--lucai-highlight);
 }
 
@@ -655,7 +733,7 @@
     right: 8px;
     bottom: 8px;
     padding: 3px 6px;
-    border-radius: 4px;
+    border-radius: var(--graph-value-radius, 4px);
     background-color: rgba(0, 0, 0, 0.76);
     color: #ffffff;
     font-size: calc(11px * var(--adaptive-scale, 1));
@@ -681,6 +759,8 @@
     min-height: calc(20px * var(--length-scale, 1));
     margin-top: 0;
     margin-left: calc(12px * var(--length-scale, 1));
+    border-radius: var(--graph-value-radius, 4px);
+    overflow: hidden;
     pointer-events: auto;
 }
 
@@ -690,9 +770,12 @@
     flex-grow: 1;
     width: 100%;
     height: 100%;
-    padding: calc(6px * var(--length-scale, 1)) calc(8px * var(--length-scale, 1));
+    padding-top: calc(6px * var(--length-scale, 1));
+    padding-right: calc(8px * var(--length-scale, 1));
+    padding-bottom: calc(6px * var(--length-scale, 1));
+    padding-left: calc(8px * var(--length-scale, 1));
     gap: calc(6px * var(--length-scale, 1));
-    border-radius: calc(6px * var(--length-scale, 1));
+    border-radius: var(--graph-value-radius, 4px);
     background-color: var(--lucai-preview-background);
     pointer-events: auto;
 }
@@ -705,7 +788,8 @@
     flex-shrink: 0;
 }
 
-.lucai-audio-play {
+.lucai-audio-play,
+.lucai-workspace .graph-node-layer .button.icon-button.lucai-audio-play {
     width: calc(22px * var(--length-scale, 1));
     min-width: calc(22px * var(--length-scale, 1));
     height: calc(22px * var(--length-scale, 1));
@@ -717,7 +801,8 @@
     pointer-events: auto;
 }
 
-.lucai-audio-play:hover {
+.lucai-audio-play:hover,
+.lucai-workspace .graph-node-layer .button.icon-button.lucai-audio-play:hover {
     background-color: var(--lucai-highlight);
 }
 
@@ -732,7 +817,7 @@
     flex-grow: 1;
     min-height: calc(28px * var(--length-scale, 1));
     width: 100%;
-    border-radius: calc(4px * var(--length-scale, 1));
+    border-radius: var(--graph-value-radius, 4px);
     overflow: hidden;
     pointer-events: auto;
 }
@@ -757,7 +842,7 @@
     border-width: 2px;
     border-style: dashed;
     border-color: var(--ui_color_text_dim);
-    border-radius: 6px;
+    border-radius: var(--graph-value-radius, 4px);
     background-color: var(--lucai-preview-background);
     align-items: center;
     justify-content: center;
@@ -839,6 +924,8 @@
     min-height: 0;
     padding: 1px;
     border-width: 1px;
+    border-radius: var(--graph-value-radius, 4px);
+    overflow: hidden;
     border-color: var(--lucai-divider);
     background-size: contain;
     background-position: center;
@@ -1136,7 +1223,7 @@
 
 .lucai-note .lucai-node-preview {
     background-color: #f9dfa1;
-    border-radius: 5px;
+    border-radius: var(--graph-value-radius, 4px);
 }
 
 .lucai-note .lucai-node-prompt {
@@ -1217,26 +1304,40 @@
     margin: 4px 4px 0;
 }
 
-.lucai-node-render {
+.lucai-node-render,
+.lucai-workspace .graph-node-layer .button.secondary.lucai-node-render {
     flex-grow: 1;
     flex-basis: 0;
     min-width: 0;
     min-height: 0;
     margin: 0;
-    padding: 0 calc(10px * var(--adaptive-scale, 1));
+    padding-top: 0;
+    padding-bottom: 0;
+    padding-left: calc(10px * var(--adaptive-scale, 1));
+    padding-right: calc(10px * var(--adaptive-scale, 1));
     justify-content: center;
     align-items: center;
     gap: calc(8px * var(--adaptive-scale, 1));
-    border-width: 1px;
-    border-radius: 6px;
-    border-color: var(--lucai-divider);
-    background-color: var(--ui_color_bg_field);
+    border-width: 0;
+    border-color: transparent;
+    outline-width: 0;
+    border-radius: var(--graph-value-radius, 4px);
+    background-color: #2e3034;
     font-size: calc(12px * var(--adaptive-scale, 1));
 }
 
-.lucai-node-render:hover {
-    background-color: var(--lucai-highlight);
-    border-color: var(--ui_icon_tint_hover);
+.lucai-node-render:hover,
+.lucai-workspace .graph-node-layer .button.secondary.lucai-node-render:hover {
+    border-width: 0;
+    border-color: transparent;
+    background-color: #3b3e44;
+}
+
+.lucai-node-render:active,
+.lucai-workspace .graph-node-layer .button.secondary.lucai-node-render:active {
+    border-width: 0;
+    border-color: transparent;
+    background-color: #454950;
 }
 
 .lucai-node-render .lucai-icon {
