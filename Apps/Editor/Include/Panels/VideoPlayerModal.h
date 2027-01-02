@@ -215,6 +215,7 @@ private:
     Dropdown*  m_SubtitleLangDropdown = nullptr;
     Button*    m_PlayPause  = nullptr;
     Button*    m_StopBtn    = nullptr;
+    Button*    m_LoopBtn    = nullptr;
     Button*    m_FullscreenBtn = nullptr;
     Button*    m_CloseBtn   = nullptr;
     Button*    m_GoodBtn    = nullptr;

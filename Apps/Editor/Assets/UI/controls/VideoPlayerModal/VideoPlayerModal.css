@@ -397,7 +397,8 @@
 }
 
 .vpm-pen-icon,
-.vpm-marker-icon {
+.vpm-marker-icon,
+.vpm-loop-icon {
 	width: 15px;
 	height: 15px;
 	background-size: contain;
@@ -413,6 +414,21 @@
 
 .vpm-marker-icon {
 	background-image: url("editor:Icons/marker.svg");
+}
+
+.vpm-loop-icon {
+	background-image: url("editor:Icons/looptime.svg");
+}
+
+.vpm-loop-btn.active {
+	background-color: rgba(74, 158, 255, 0.28);
+	border-width: 1px;
+	border-color: #4a9eff;
+	border-radius: 4px;
+}
+
+.vpm-loop-btn.active .vpm-loop-icon {
+	background-image-tint: #4a9eff;
 }
 
 .vpm-marker-btn:hover .vpm-marker-icon {

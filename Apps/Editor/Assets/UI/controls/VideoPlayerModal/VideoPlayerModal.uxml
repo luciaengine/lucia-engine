@@ -59,6 +59,9 @@
         <UIElement class="vpm-control-group">
           <Button id="vpm-stop" class="vpm-ctrl-btn icon-button stop-icon" />
           <Button id="vpm-play-pause" class="vpm-ctrl-btn icon-button play-icon" />
+          <Button id="vpm-loop" class="vpm-ctrl-btn icon-button vpm-loop-btn" tooltip="Toggle loop playback">
+            <UIElement class="vpm-loop-icon" />
+          </Button>
         </UIElement>
       </UIElement>
       <UIElement class="vpm-action-group">

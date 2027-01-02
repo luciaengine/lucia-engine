@@ -794,6 +794,18 @@ void VideoPlayerModal::BuildUI()
         m_PlayPause = dynamic_cast<Button*>(playPauseButton);
         playPauseButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { TogglePlayback(); });
 
+        m_LoopBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-loop"_sid));
+        if (m_LoopBtn)
+        {
+            m_LoopBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                const bool nextLoop = !m_Player.IsLooping();
+                m_Player.SetLoop(nextLoop);
+                if (m_SplitMode && m_SplitPlayer.IsLoaded())
+                    m_SplitPlayer.SetLoop(nextLoop);
+                UpdateControlState();
+            });
+        }
+
         m_GoodBtn = dynamic_cast<Button*>(backdrop->FindById("vpm-take-good"_sid));
         if (m_GoodBtn)
         {
@@ -2090,6 +2102,13 @@ void VideoPlayerModal::UpdateControlState()
             m_PlayPause->RemoveClass("pause-icon");
             m_PlayPause->AddClass("play-icon");
         }
+    }
+    if (m_LoopBtn)
+    {
+        if (m_Player.IsLooping())
+            m_LoopBtn->AddClass("active");
+        else
+            m_LoopBtn->RemoveClass("active");
     }
 
     const float cur = m_Player.GetCurrentTime();
