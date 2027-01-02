@@ -3173,7 +3173,7 @@
     },
     "LDRPixelated": {
       "extent": {
-        "basis": "output"
+        "basis": "resolve"
       },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",

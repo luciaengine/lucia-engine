@@ -3009,6 +3009,7 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
                 d.CachedPostProcess = &s.PostProcess;
                 if (node->IsViewColorPostEffect())
                 {
+                    const Rendering::RenderGraph::RGTexture savedViewColor = d.ViewColor;
                     if (const std::string_view colorKey = node->ViewColorInputKey(); !colorKey.empty())
                     {
                         if (const Rendering::RenderGraph::RGTexture liveColor = d.ResolveTexture(colorKey);
@@ -3023,6 +3024,7 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
                         if (callback)
                             callback(d);
                     }
+                    d.ViewColor = savedViewColor;
                 }
                 const size_t passesBefore = frame.Graph().PassCount();
                 node->DeclareForView(d);
