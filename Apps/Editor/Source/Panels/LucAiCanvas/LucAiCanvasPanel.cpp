@@ -148,10 +148,10 @@ public:
         Style().Set(Style::Width, StyleLength::Percent(100.f));
         Style().Set(Style::Height, StyleLength::Percent(100.f));
         SetFocusable(false);
-        auto jumpAt = [this](float screenX, float screenY, bool dragging) {
+        auto queueTarget = [this](float screenX, float screenY, bool immediate) {
             if (!m_HasBounds || !m_OnJump)
                 return;
-            if (dragging && m_HasLastJump && screenX == m_LastJumpX && screenY == m_LastJumpY)
+            if (!immediate && m_HasLastJump && screenX == m_LastJumpX && screenY == m_LastJumpY)
                 return;
             const float w = GetLayoutWidth();
             const float h = GetLayoutHeight();
@@ -163,9 +163,21 @@ public:
             m_HasLastJump = true;
             m_LastJumpX = screenX;
             m_LastJumpY = screenY;
-            m_OnJump(gx - m_GrabOffsetGx, gy - m_GrabOffsetGy, dragging);
+            m_TargetGx = gx - m_GrabOffsetGx;
+            m_TargetGy = gy - m_GrabOffsetGy;
+            if (immediate)
+            {
+                m_HasSmoothTarget = false;
+                m_OnJump(m_TargetGx, m_TargetGy, /*dragging=*/true);
+            }
+            else
+            {
+                m_HasSmoothTarget = true;
+                if (m_LastStepTime.time_since_epoch().count() == 0)
+                    m_LastStepTime = std::chrono::steady_clock::now();
+            }
         };
-        RegisterEventHandler(kEventMouseDown, [this, jumpAt](UIEvent& e) {
+        RegisterEventHandler(kEventMouseDown, [this, queueTarget](UIEvent& e) {
             if (e.Button != 0)
                 return;
             const float x = GetLayoutX();
@@ -176,8 +188,12 @@ public:
             if (!m_HasBounds || !ComputeMapping(x, y, w, h, scale, drawW, drawH, ox, oy))
                 return;
             m_Dragging = true;
+            m_HasSmoothTarget = false;
+            m_LastStepTime = {};
             m_GrabOffsetGx = 0.f;
             m_GrabOffsetGy = 0.f;
+            if (auto* canvas = m_Canvas.Get())
+                canvas->SetFastPanning(true);
             e.Capture(this);
 
             float vx0 = 0.f, vy0 = 0.f, vw = 0.f, vh = 0.f, viewCenterGx = 0.f, viewCenterGy = 0.f;
@@ -195,26 +211,89 @@ public:
                 return;
             }
             m_HasLastJump = false;
-            jumpAt(e.X, e.Y, /*dragging=*/false);
+            queueTarget(e.X, e.Y, /*immediate=*/true);
             e.Stop();
         });
-        RegisterEventHandler(kEventMouseMove, [this, jumpAt](UIEvent& e) {
+        RegisterEventHandler(kEventMouseMove, [this, queueTarget](UIEvent& e) {
             if (!m_Dragging)
                 return;
-            jumpAt(e.X, e.Y, /*dragging=*/true);
+            queueTarget(e.X, e.Y, /*immediate=*/false);
             e.Stop();
         });
         RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
             if (!m_Dragging)
                 return;
-            m_Dragging = false;
-            m_HasLastJump = false;
-            m_GrabOffsetGx = 0.f;
-            m_GrabOffsetGy = 0.f;
-            if (auto* canvas = m_Canvas.Get())
-                canvas->FlushDeferredModelMutation();
+            EndDrag();
             e.Stop();
         });
+        RegisterEventHandler(kEventMouseCancel, [this](UIEvent&) {
+            if (m_Dragging)
+                EndDrag();
+        });
+    }
+
+    bool IsDragging() const { return m_Dragging; }
+
+    void EndDrag()
+    {
+        if (!m_Dragging)
+            return;
+        const bool hadTarget = m_HasSmoothTarget;
+        const float tx = m_TargetGx;
+        const float ty = m_TargetGy;
+        m_Dragging = false;
+        m_HasSmoothTarget = false;
+        m_HasLastJump = false;
+        m_GrabOffsetGx = 0.f;
+        m_GrabOffsetGy = 0.f;
+        m_LastStepTime = {};
+        if (hadTarget && m_OnJump)
+            m_OnJump(tx, ty, /*dragging=*/false);
+        if (auto* canvas = m_Canvas.Get())
+            canvas->SetFastPanning(false);
+    }
+
+    void StepSmoothPan()
+    {
+        if (!m_HasSmoothTarget || !m_OnJump)
+            return;
+        auto* canvas = m_Canvas.Get();
+        if (!canvas)
+        {
+            m_HasSmoothTarget = false;
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        float dt = 1.f / 60.f;
+        if (m_LastStepTime.time_since_epoch().count() != 0)
+        {
+            const float raw = std::chrono::duration<float>(now - m_LastStepTime).count();
+            if (raw > 0.f)
+                dt = std::clamp(raw, 1.f / 240.f, 1.f / 20.f);
+        }
+        m_LastStepTime = now;
+
+        float panX = 0.f, panY = 0.f, zoom = 1.f;
+        canvas->GetPanZoom(panX, panY, zoom);
+        const float cw = canvas->GetLayoutWidth();
+        const float ch = canvas->GetLayoutHeight();
+        if (zoom <= 0.001f || cw <= 1.f || ch <= 1.f)
+        {
+            m_HasSmoothTarget = false;
+            return;
+        }
+        const float curGx = (cw * 0.5f - panX) / zoom;
+        const float curGy = (ch * 0.5f - panY) / zoom;
+        const float dx = m_TargetGx - curGx;
+        const float dy = m_TargetGy - curGy;
+        if (std::hypot(dx, dy) < 0.5f)
+        {
+            m_HasSmoothTarget = false;
+            m_OnJump(m_TargetGx, m_TargetGy, m_Dragging);
+            return;
+        }
+        const float alpha = 1.0f - std::exp(-dt / 0.028f);
+        m_OnJump(curGx + dx * alpha, curGy + dy * alpha, m_Dragging);
     }
 
     void UpdateData(const Graph::Model& model, const std::vector<MinimapFrameEntry>& frames)
@@ -400,6 +479,10 @@ private:
     float m_LastJumpY = 0.f;
     float m_GrabOffsetGx = 0.f;
     float m_GrabOffsetGy = 0.f;
+    bool m_HasSmoothTarget = false;
+    float m_TargetGx = 0.f;
+    float m_TargetGy = 0.f;
+    std::chrono::steady_clock::time_point m_LastStepTime{};
 };
 
 constexpr WireStyleOption kWireStyles[] = {
@@ -4605,6 +4688,13 @@ void LucAiCanvasPanel::Update()
     {
         if (!manager || manager->GetFocusedElementId() != m_TextEditorFocus)
             m_TextEdit.Commit();
+    }
+    if (auto* map = dynamic_cast<MinimapOverlay*>(m_Minimap.Get()))
+    {
+        if (map->IsDragging() && (!manager || !manager->IsMouseCaptured()))
+            map->EndDrag();
+        else
+            map->StepSmoothPan();
     }
     if (m_Canvas.Get())
         m_Canvas.Get()->FlushDeferredModelMutation();

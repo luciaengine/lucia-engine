@@ -192,6 +192,8 @@ public:
 
     void SetPanZoom(float panX, float panY, float zoom, bool deferCullRebuild = false);
     void GetPanZoom(float& panX, float& panY, float& zoom) const;
+    void SetFastPanning(bool active);
+    bool IsFastPanning() const { return m_FastPanning; }
     Mathematics::Vector2 WindowToGraphPosition(Mathematics::Vector2 position) const;
     /** Set pan/zoom so all nodes fit in the visible canvas (e.g. after opening a graph). */
     void FrameNodesToFit();
@@ -621,6 +623,8 @@ private:
     float m_CulledViewportW = 0.f;
     float m_CulledViewportH = 0.f;
     bool m_PendingCulledRebuild = false;
+    bool m_FastPanning = false;
+    std::chrono::steady_clock::time_point m_LastFastPanTime{};
     /** Re-entrancy guard: binding widgets can fire callbacks that call back
         into RebuildNodeWidgets mid-loop. */
     bool m_SyncingModelNodes = false;

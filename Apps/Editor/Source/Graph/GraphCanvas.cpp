@@ -1887,7 +1887,13 @@ void GraphCanvas::DeferModelMutation(std::function<void()> action)
 void GraphCanvas::FlushDeferredModelMutation()
 {
     if (m_PendingCulledRebuild)
-        MaybeRebuildCulledNodes();
+    {
+        if (!m_FastPanning ||
+            std::chrono::steady_clock::now() - m_LastFastPanTime >= std::chrono::milliseconds(140))
+        {
+            MaybeRebuildCulledNodes();
+        }
+    }
     if (m_DeferredModelMutations.empty())
         return;
     if (m_DeferredModelMutationSkipOnce)
@@ -2202,11 +2208,32 @@ void GraphCanvas::SnapPanToDevicePixels()
     m_PanX = std::round(m_PanX * cs) / cs;
     m_PanY = std::round(m_PanY * cs) / cs;
 }
+void GraphCanvas::SetFastPanning(bool active)
+{
+    if (m_FastPanning == active)
+        return;
+    m_FastPanning = active;
+    if (active)
+    {
+        m_LastFastPanTime = std::chrono::steady_clock::now();
+    }
+    else
+    {
+        MaybeRebuildCulledNodes();
+        MarkDirty(VisualDirty);
+    }
+}
+
 void GraphCanvas::SetPanZoom(float panX, float panY, float zoom, bool deferCullRebuild)
 {
     const float clampedZoom = std::max(GraphCanvas::kOverviewZoom, std::min(GraphCanvas::kMaxZoom, zoom));
     if (panX == m_PanX && panY == m_PanY && clampedZoom == m_Zoom)
         return;
+    if (m_FastPanning)
+    {
+        deferCullRebuild = true;
+        m_LastFastPanTime = std::chrono::steady_clock::now();
+    }
     if (!deferCullRebuild)
         HideTooltip(this);
     m_PanX = panX;
@@ -5210,7 +5237,37 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     if (!m_Model)
         return;
 
-    MaybeRebuildCulledNodes();
+    if (!m_FastPanning)
+        MaybeRebuildCulledNodes();
+    else if (m_Model->Nodes.size() > 64)
+    {
+        const float gLeft = (-m_PanX) / m_Zoom;
+        const float gRight = (canvasW - m_PanX) / m_Zoom;
+        const float gTop = (-m_PanY) / m_Zoom;
+        const float gBottom = (canvasH - m_PanY) / m_Zoom;
+        const uint32_t bodyColor = PackFromARGB(0xE8242830u);
+        const uint32_t headerColor = PackFromARGB(0xF02E3440u);
+        const float radius = std::clamp(6.0f * m_Zoom, 2.0f, 8.0f);
+        const float headerHGraph = 26.0f;
+        for (const Graph::Node& node : m_Model->Nodes)
+        {
+            if (node.Id.empty() || m_PendingHiddenNodeIds.count(node.Id) != 0)
+                continue;
+            const float nw = GetNodeWidth(node);
+            const float nh = GetNodeRectHeight(node);
+            if (node.PositionX + nw < gLeft || node.PositionX > gRight ||
+                node.PositionY + nh < gTop || node.PositionY > gBottom)
+                continue;
+            if (m_NodePool && m_NodePool->FindByModelId(node.Id))
+                continue;
+            const float sx = canvasX + m_PanX + node.PositionX * m_Zoom;
+            const float sy = canvasY + m_PanY + node.PositionY * m_Zoom;
+            const float sw = nw * m_Zoom;
+            const float sh = nh * m_Zoom;
+            emitRectRounded(sx, sy, sw, sh, bodyColor, radius);
+            emitRectRounded(sx, sy, sw, std::min(sh, headerHGraph * m_Zoom), headerColor, radius);
+        }
+    }
 
     const Mathematics::Vector2 canvasOrigin{canvasX, canvasY};
     auto portColorPacked = [](const Graph::Port* port) -> uint32_t

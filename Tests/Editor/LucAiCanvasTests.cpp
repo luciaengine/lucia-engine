@@ -3345,6 +3345,7 @@ TEST(LucAiCanvasTests, MinimapDragSupportsSubPixelPanAndToolbarAnchorsInspectorT
     manager.Update(1.0f / 60.0f, /*interactive=*/true);
 
     // Pressing inside the viewport rect preserves grab offset and does not snap.
+    EXPECT_TRUE(canvas->IsFastPanning());
     float panXAfterPress = 0.0f, panYAfterPress = 0.0f, zoomAfterPress = 1.0f;
     canvas->GetPanZoom(panXAfterPress, panYAfterPress, zoomAfterPress);
     EXPECT_NEAR(panXAfterPress, panX0, 1e-2f);
@@ -3353,12 +3354,14 @@ TEST(LucAiCanvasTests, MinimapDragSupportsSubPixelPanAndToolbarAnchorsInspectorT
     // A 0.5px move (previously dropped by the 0.75px deadzone) must pan smoothly.
     manager.OnMouseMove(pressX + 0.5f, pressY);
     manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    panel->Update();
     float panXAfterMove = 0.0f, panYAfterMove = 0.0f, zoomAfterMove = 1.0f;
     canvas->GetPanZoom(panXAfterMove, panYAfterMove, zoomAfterMove);
     EXPECT_LT(panXAfterMove, panX0 - 1.0f);
 
     manager.OnMouseButton(0, false);
     manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    EXPECT_FALSE(canvas->IsFastPanning());
 }
 
 } // namespace GameEngine::Editor::LucAi
