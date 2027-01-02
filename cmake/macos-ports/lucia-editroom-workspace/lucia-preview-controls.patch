@@ -31,7 +31,7 @@ index d3054e3..550e8bc 100644
                          })
                      if w <= geo.size.width + 0.5 && h <= geo.size.height + 0.5 {
                          viewer.background(MagicAnchor(key: "viewer")).position(x: geo.size.width / 2, y: geo.size.height / 2)
-@@ -204,14 +215,33 @@ struct PreviewView: View {
+@@ -204,14 +215,38 @@ struct PreviewView: View {
                  .coordinateSpace(name: "viewer")
                  .contentShape(Rectangle())
                  .gesture(
@@ -61,16 +61,22 @@ index d3054e3..550e8bc 100644
 +                            }
 +                            if dragMode == .scrub {
 +                                guard !model.project.clips.isEmpty, model.project.duration > 0 else { return }
-                                 if scrubOrigin == nil { scrubOrigin = model.playhead }
+-                                if scrubOrigin == nil { scrubOrigin = model.playhead }
++                                if scrubOrigin == nil {
++                                    if model.isPlaying { model.pause() }
++                                    scrubOrigin = model.playhead
++                                }
 -                                let time = (scrubOrigin ?? model.playhead) + Double(v.translation.width) / 100
 +                                let delta = Double(v.translation.width / max(1, w)) * model.project.duration
                                  let last = max(0, model.project.duration - 1 / model.project.fps)
 -                                model.scrub(to: min(last, max(0, time)))
++                                let prev = model.playhead
 +                                model.scrub(to: min(last, max(0, (scrubOrigin ?? model.playhead) + delta)))
++                                if model.playhead != prev { model.scrubSound(at: model.playhead) }
                                  return
                              }
                              // Picked captions: all of them move together, as they share one place.
-@@ -278,15 +308,33 @@ struct PreviewView: View {
+@@ -278,15 +313,33 @@ struct PreviewView: View {
                                  }
                              }
                          }
