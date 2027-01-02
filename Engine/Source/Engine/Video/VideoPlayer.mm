@@ -13,6 +13,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -203,6 +204,17 @@ struct VideoPlayer::Impl
     uint64_t PublishedFrames = 0;
     uint64_t AcquiredFrames = 0;
 
+    struct SeekSync
+    {
+        std::mutex Mutex;
+        bool Alive = true;
+        VideoPlayer::Impl* Owner = nullptr;
+    };
+    bool SeekInFlight = false;
+    bool HasQueuedSeek = false;
+    float QueuedSeekTime = 0.0f;
+    std::shared_ptr<SeekSync> SeekState;
+
     // ── Pump-thread-owned ─────────────────────────────────────────────────
     std::vector<uint8_t> DecodeBuffer;
 
@@ -226,6 +238,13 @@ struct VideoPlayer::Impl
 
     void StopThread()
     {
+        if (SeekState)
+        {
+            std::lock_guard<std::mutex> guard(SeekState->Mutex);
+            SeekState->Alive = false;
+            SeekState->Owner = nullptr;
+        }
+        SeekState.reset();
         {
             std::lock_guard<std::mutex> guard(Mutex);
             Running = false;
@@ -262,6 +281,9 @@ struct VideoPlayer::Impl
         output = nil;
 
         duration = 0.0f;
+        SeekInFlight = false;
+        HasQueuedSeek = false;
+        QueuedSeekTime = 0.0f;
         frameInterval = 1.0 / kDefaultFrameRate;
         loaded = false;
         HasAudioTrack = false;
@@ -290,12 +312,56 @@ struct VideoPlayer::Impl
         return static_cast<float>(CMTimeGetSeconds(player.currentTime));
     }
 
+    void DispatchSeekLocked(float timeSeconds)
+    {
+        if (!player)
+            return;
+        CMTime target = CMTimeMakeWithSeconds(static_cast<Float64>(timeSeconds), 600);
+        if (!SeekState)
+        {
+            SeekState = std::make_shared<SeekSync>();
+            SeekState->Owner = this;
+        }
+        std::shared_ptr<SeekSync> sync = SeekState;
+        SeekInFlight = true;
+        // Re-arm paused pulls once AVFoundation finishes decoding the target frame,
+        // and coalesce rapid drags so intermediate seeks finish instead of aborting.
+        [player seekToTime:target
+           toleranceBefore:kCMTimeZero
+            toleranceAfter:kCMTimeZero
+         completionHandler:^(BOOL) {
+             std::lock_guard<std::mutex> syncGuard(sync->Mutex);
+             if (!sync->Alive || !sync->Owner)
+                 return;
+             Impl* owner = sync->Owner;
+             {
+                 std::lock_guard<std::mutex> guard(owner->Mutex);
+                 owner->SeekInFlight = false;
+                 if (!owner->Playing)
+                     owner->PausedPullsLeft = kPausedPullAttempts;
+                 if (owner->HasQueuedSeek)
+                 {
+                     const float nextTime = owner->QueuedSeekTime;
+                     owner->HasQueuedSeek = false;
+                     owner->DispatchSeekLocked(nextTime);
+                 }
+             }
+             owner->Cv.notify_all();
+         }];
+    }
+
     void SeekLocked(float timeSeconds)
     {
-        CMTime target = CMTimeMakeWithSeconds(static_cast<Float64>(timeSeconds), 600);
-        [player seekToTime:target toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
         Position = timeSeconds;
         Ended = false;
+        if (SeekInFlight)
+        {
+            HasQueuedSeek = true;
+            QueuedSeekTime = timeSeconds;
+            return;
+        }
+        HasQueuedSeek = false;
+        DispatchSeekLocked(timeSeconds);
     }
 
     double PullIntervalLocked() const
@@ -336,6 +402,13 @@ struct VideoPlayer::Impl
     {
         if (!output || !item)
             return nullptr;
+        // While paused, host time stops tracking seeks; read the item clock first.
+        if (!Playing)
+        {
+            CVPixelBufferRef pausedBuffer = CopyPixelBufferAtTimeLocked([item currentTime]);
+            if (pausedBuffer)
+                return pausedBuffer;
+        }
         CVPixelBufferRef pixelBuffer =
             CopyPixelBufferAtTimeLocked([output itemTimeForHostTime:CACurrentMediaTime()]);
         if (!pixelBuffer)

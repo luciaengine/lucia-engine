@@ -159,6 +159,10 @@ private:
     Label*     m_TimeLabel  = nullptr;
 
     bool m_SeekDragging = false;
+    bool m_VideoScrubDown = false;
+    bool m_VideoScrubDragged = false;
+    float m_VideoScrubStartX = 0.0f;
+    float m_VideoScrubStartTime = 0.0f;
     bool m_Fullscreen = false;
 
     float m_WindowOffsetX = 0.0f;

@@ -3951,6 +3951,21 @@ void GraphCanvas::RegisterEventHandlers()
         {
             if (self->m_PanToolActive && self->m_DraggingPan)
             {
+                if (ev.X != self->m_DragStartX || ev.Y != self->m_DragStartY)
+                {
+                    self->m_PanX += ev.X - self->m_DragStartX;
+                    self->m_PanY += ev.Y - self->m_DragStartY;
+                    self->m_DragStartX = ev.X;
+                    self->m_DragStartY = ev.Y;
+                    self->SnapPanToDevicePixels();
+                    if (self->m_Model)
+                    {
+                        self->m_Model->Viewport.PanX = self->m_PanX;
+                        self->m_Model->Viewport.PanY = self->m_PanY;
+                        self->m_Model->Viewport.Zoom = self->m_Zoom;
+                    }
+                    self->SyncNodeLayerTransform();
+                }
                 self->m_DraggingPan = false;
                 self->m_RightMouseDragged = false;
                 self->MarkDirty(VisualDirty);
@@ -4289,6 +4304,24 @@ void GraphCanvas::RegisterEventHandlers()
                 bool isOutput = false;
                 self->FindHit(gx, gy, hitNodeId, hitPortId, isOutput);
                 self->m_OnRequestContextMenu(ev.X, ev.Y, !hitNodeId.empty(), hitNodeId);
+            }
+
+            // Flush the final pointer delta immediately on release so panning settles in the same frame.
+            if (self->m_RightMouseDragged && self->m_PendingLinkRemoveId.empty() &&
+                (ev.X != self->m_DragStartX || ev.Y != self->m_DragStartY))
+            {
+                self->m_PanX += ev.X - self->m_DragStartX;
+                self->m_PanY += ev.Y - self->m_DragStartY;
+                self->m_DragStartX = ev.X;
+                self->m_DragStartY = ev.Y;
+                self->SnapPanToDevicePixels();
+                if (self->m_Model)
+                {
+                    self->m_Model->Viewport.PanX = self->m_PanX;
+                    self->m_Model->Viewport.PanY = self->m_PanY;
+                    self->m_Model->Viewport.Zoom = self->m_Zoom;
+                }
+                self->SyncNodeLayerTransform();
             }
 
             // Right mouse button up - stop panning / pending wire removal.

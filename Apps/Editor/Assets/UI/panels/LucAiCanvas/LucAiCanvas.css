@@ -616,25 +616,26 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: calc(6px * var(--adaptive-scale, 1));
-    margin-top: 4px;
-    padding: 2px 6px 2px 4px;
+    gap: calc(6px * var(--length-scale, 1));
+    margin-top: calc(4px * var(--length-scale, 1));
+    margin-bottom: calc(4px * var(--length-scale, 1));
+    padding: calc(3px * var(--length-scale, 1)) calc(6px * var(--length-scale, 1)) calc(4px * var(--length-scale, 1)) calc(14px * var(--length-scale, 1));
     flex-shrink: 0;
     width: 100%;
     min-width: 0;
-    border-radius: 6px;
+    border-radius: calc(6px * var(--length-scale, 1));
     background-color: rgba(18, 22, 28, 0.40);
     pointer-events: auto;
 }
 
 .lucai-node-play {
     flex-shrink: 0;
-    width: calc(22px * var(--adaptive-scale, 1));
-    min-width: calc(22px * var(--adaptive-scale, 1));
-    height: calc(22px * var(--adaptive-scale, 1));
-    min-height: calc(22px * var(--adaptive-scale, 1));
+    width: calc(22px * var(--length-scale, 1));
+    min-width: calc(22px * var(--length-scale, 1));
+    height: calc(22px * var(--length-scale, 1));
+    min-height: calc(22px * var(--length-scale, 1));
     padding: 0;
-    border-radius: calc(11px * var(--adaptive-scale, 1));
+    border-radius: calc(11px * var(--length-scale, 1));
     border-width: 0;
     background-color: transparent;
     pointer-events: auto;
@@ -672,10 +673,10 @@
     flex-grow: 1;
     flex-basis: 0;
     min-width: 0;
-    height: calc(24px * var(--adaptive-scale, 1));
-    min-height: 20px;
+    height: calc(24px * var(--length-scale, 1));
+    min-height: calc(20px * var(--length-scale, 1));
     margin-top: 0;
-    margin-left: calc(4px * var(--adaptive-scale, 1));
+    margin-left: calc(12px * var(--length-scale, 1));
     pointer-events: auto;
 }
 
@@ -1280,11 +1281,11 @@
     background-size: 100% auto;
 }
 
-.lucai-render-end-icon {
+.lucai-workspace .graph-node-layer .lucai-render-end-icon {
     order: 1;
-    width: calc(13px * var(--adaptive-scale, 1));
-    height: calc(13px * var(--adaptive-scale, 1));
-    margin-left: calc(2px * var(--adaptive-scale, 1));
+    width: calc(13px * var(--length-scale, 1));
+    height: calc(13px * var(--length-scale, 1));
+    margin-left: calc(18px * var(--length-scale, 1));
 }
 
 .lucai-graph-stage {

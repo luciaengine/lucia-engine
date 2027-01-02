@@ -170,13 +170,72 @@ void VideoPlayerModal::BuildUI()
 
             if (isDoubleClick)
             {
+                m_VideoScrubDown = false;
+                m_VideoScrubDragged = false;
                 TriggerFullscreenButton();
                 m_LastVideoClickTime = {};
                 e.Stop();
                 return;
             }
 
-            TogglePlayback();
+            m_VideoScrubDown = true;
+            m_VideoScrubDragged = false;
+            m_VideoScrubStartX = e.X;
+            m_VideoScrubStartTime = m_Player.GetCurrentTime();
+            e.Capture(m_VideoArea);
+            e.Stop();
+        });
+        m_VideoArea->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e)
+        {
+            if (!m_Open || !m_VideoScrubDown || !m_Player.IsLoaded())
+                return;
+            const float dx = e.X - m_VideoScrubStartX;
+            if (!m_VideoScrubDragged && std::abs(dx) < 4.0f)
+                return;
+            if (!m_VideoScrubDragged)
+            {
+                m_VideoScrubDragged = true;
+                m_LastVideoClickTime = {};
+                if (m_Player.IsPlaying())
+                    m_Player.Pause();
+            }
+            const float duration = std::max(0.0f, m_Player.GetDuration());
+            const float areaW = std::max(1.0f, m_VideoArea->GetLayoutWidth());
+            if (duration <= 0.0f)
+                return;
+            const float target = std::clamp(m_VideoScrubStartTime + (dx / areaW) * duration, 0.0f, duration);
+            m_Player.Seek(target);
+            UpdateSubtitleText(target);
+            UpdateControlState();
+            e.Stop();
+        });
+        m_VideoArea->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e)
+        {
+            if (e.Button != 0 || !m_VideoScrubDown)
+                return;
+            const bool dragged = m_VideoScrubDragged;
+            m_VideoScrubDown = false;
+            m_VideoScrubDragged = false;
+            if (!dragged && m_Open)
+                TogglePlayback();
+            e.Stop();
+        });
+        m_VideoArea->RegisterEventHandler(kEventScroll, [this](UIEvent& e)
+        {
+            if (!m_Open || !m_Player.IsLoaded())
+                return;
+            const float wheel = e.ScrollY != 0.0f ? e.ScrollY : e.ScrollX;
+            if (wheel == 0.0f)
+                return;
+            if (m_Player.IsPlaying())
+                m_Player.Pause();
+            constexpr float kFrameStepSeconds = 1.0f / 30.0f;
+            const float duration = std::max(0.0f, m_Player.GetDuration());
+            const float step = wheel > 0.0f ? kFrameStepSeconds : -kFrameStepSeconds;
+            const float target = std::clamp(m_Player.GetCurrentTime() + step, 0.0f, duration);
+            m_Player.Seek(target);
+            UpdateSubtitleText(target);
+            UpdateControlState();
             e.Stop();
         });
     }
