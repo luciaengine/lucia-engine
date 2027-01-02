@@ -1,6 +1,6 @@
 #include "TreadmarksComponent.h"
+#include "TreadmarksExtractionSystem.h"
 #include "TreadmarksInspector.h"
-#include "TreadmarksPanel.h"
 
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
@@ -9,12 +9,13 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Editor/Entities/EditorComponentTraits.h"
-#include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "InspectorRegistry.h"
+#include "Picking/EditorPickProviders.h"
 #include "PluginAPI/EnginePlugin.h"
-#include "Types/ScopedSubscription.h"
 #include "UndoRedo/IEditorCommand.h"
 #include "UndoRedo/UndoRedoService.h"
 
@@ -31,11 +32,6 @@ namespace
 
 constexpr std::uint32_t kCreateTreadmarksSurfaceCommand = 0x51A10009u;
 constexpr const char* kTreadmarksIconPath = "treadmarks-js:Icons/treadmarks-js.svg";
-
-std::unique_ptr<UIElement> MakeTreadmarksPanel()
-{
-    return std::make_unique<TreadmarksPanel>();
-}
 
 class CreateTreadmarksSurfaceCommand final : public Editor::IEditorCommand
 {
@@ -94,6 +90,26 @@ class CreateTreadmarksSurfaceCommand final : public Editor::IEditorCommand
     std::function<void()> m_NotifyWorldStructureChanged;
 };
 
+bool ResolvePick(ECS::World& world, ECS::EntityHandle entity,
+                 Editor::Picking::SyntheticMeshPick& outPick)
+{
+    if (!world.HasComponent<Components::TreadmarksSurface>(entity) ||
+        !ECS::Entity(&world, entity).IsEnabled<Components::TreadmarksSurface>())
+        return false;
+    const uint64_t handleId =
+        Engine::Renderer::ProceduralMeshInstanceService::Get().GetMeshGpuHandleId(
+            Treadmarks::kTreadmarksProviderId, world.GetWorldId(), entity);
+    if (handleId == 0u)
+        return false;
+    Engine::Renderer::ExternalProceduralMeshInfo info{};
+    Engine::Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        Treadmarks::kTreadmarksProviderId, world, entity, info);
+    outPick.MeshGpuHandleId = handleId;
+    outPick.ModelAssetGuid = info.MeshGuid;
+    outPick.RenderLayers = Rendering::RenderLayerMask::Default();
+    return true;
+}
+
 class TreadmarksEditorPlugin final : public Editor::IEditorPlugin
 {
   public:
@@ -138,6 +154,26 @@ class TreadmarksEditorPlugin final : public Editor::IEditorPlugin
             cmd->Do();
         return true;
     }
+
+    bool ContributesSelectionMask() const override { return true; }
+
+    void CollectSelectionMaskParts(ECS::World& world,
+                                   ECS::EntityHandle entity,
+                                   std::vector<Editor::SelectionMaskPart>& outParts) override
+    {
+        if (!world.HasComponent<Components::TreadmarksSurface>(entity) ||
+            !ECS::Entity(&world, entity).IsEnabled<Components::TreadmarksSurface>())
+            return;
+        const uint64_t handleId =
+            Engine::Renderer::ProceduralMeshInstanceService::Get().GetMeshGpuHandleId(
+                Treadmarks::kTreadmarksProviderId, world.GetWorldId(), entity);
+        if (handleId != 0u)
+        {
+            Editor::SelectionMaskPart part{};
+            part.MeshGpuHandleId = handleId;
+            outParts.push_back(part);
+        }
+    }
 };
 
 TreadmarksEditorPlugin& GetPlugin()
@@ -148,32 +184,32 @@ TreadmarksEditorPlugin& GetPlugin()
 
 struct TreadmarksEditorModuleRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     TreadmarksEditorModuleRegistrar()
     {
         const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::TreadmarksSurface>();
         Editor::EditorComponentTraits traits;
         traits.DisplayName = "Treadmarks Surface";
         traits.InspectorCategory = "Environment";
+        traits.IsPickInstanceRoot = true;
+        traits.GizmoPivotAtEntityOrigin = true;
         traits.InspectorTooltip =
             "Deformable footprints, tyre ruts, rubber skid marks, clay pickup & carry-out, "
             "leaf clearing, puddle ripples, ejecta plumes, and synthesized footstep audio.";
         Editor::EditorComponentTraitsRegistry::Get().Register(typeId, std::move(traits));
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = TreadmarksPanel::kPanelId;
-        panel.Title = "TreadmarksJS";
-        panel.DefaultDockAnchorPanelId = "Inspector";
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeTreadmarksPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
-
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Environment/TreadmarksJS",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(TreadmarksPanel::kPanelId); },
-        });
+        Editor::Picking::EditorPickProvider pickProvider;
+        pickProvider.Resolve = &ResolvePick;
+        pickProvider.Enumerate = [](ECS::World& world,
+                                    const std::function<void(ECS::EntityHandle,
+                                                             const Editor::Picking::SyntheticMeshPick&)>& emit) {
+            world.Query<ECS::Read<Components::TreadmarksSurface>>().Each(
+                [&world, &emit](ECS::EntityHandle entity, const Components::TreadmarksSurface&) {
+                    Editor::Picking::SyntheticMeshPick pick;
+                    if (ResolvePick(world, entity, pick))
+                        emit(entity, pick);
+                });
+        };
+        Editor::Picking::EditorPickProviderRegistry::Get().Register(typeId, std::move(pickProvider));
 
         Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }

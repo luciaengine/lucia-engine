@@ -2,7 +2,8 @@
 set(TREADMARKS_JS_CORE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/TreadmarksField.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/TreadmarksMeshBuilder.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Native/TreadmarksSceneSchema.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/TreadmarksSceneSchema.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/TreadmarksExtractionSystem.cpp")
 
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     ge_add_engine_package_module(GePkgModule_TreadmarksJs

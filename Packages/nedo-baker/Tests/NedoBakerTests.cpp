@@ -118,3 +118,14 @@ TEST(NedoBakerTests, GpuProbeAndSwatchBakeAnalyzeExport)
     EXPECT_GT(tris.size(), 0u);
     std::filesystem::remove_all(tempRoot, ec);
 }
+
+TEST(NedoBakerTests, RestPoseMeshLoadsWithoutGpu)
+{
+    std::vector<float> restXyz;
+    std::vector<std::uint32_t> tris;
+    std::string err;
+    ASSERT_TRUE(NedoBakerService::LoadRestPoseMesh(
+        Components::NedoPresetId::Swatch, {}, restXyz, tris, err)) << err;
+    EXPECT_EQ(restXyz.size(), 825u * 3u);
+    EXPECT_GT(tris.size(), 0u);
+}

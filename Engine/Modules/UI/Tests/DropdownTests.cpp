@@ -936,6 +936,35 @@ TEST(DropdownTests, NoSelectionTextNamesTheStateWithoutAnEntry)
     EXPECT_TRUE(headerPicture->HasClass("test-picture-vivid"));
 }
 
+TEST(DropdownTests, PicturePathActivatesPictureSlotAndUpdatesHeaderSource)
+{
+    Dropdown dropdown;
+    Dropdown::Option optA{};
+    optA.value = "a";
+    optA.label = "Alpha";
+    optA.description = "First thumbnail";
+    optA.picturePath = "/tmp/alpha.png";
+
+    Dropdown::Option optB{};
+    optB.value = "b";
+    optB.label = "Beta";
+    optB.description = "Second thumbnail";
+    optB.picturePath = "/tmp/beta.png";
+
+    dropdown.SetOptions({optA, optB}, 0);
+    UIElement* headerPicture = ChildWithClass(*dropdown.GetHeaderContainer(), "dropdown-header-picture");
+    ASSERT_NE(headerPicture, nullptr);
+    auto bg0 = headerPicture->Style().Get(Style::BackgroundImage);
+    ASSERT_TRUE(bg0.has_value());
+    EXPECT_EQ(bg0->Kind, BackgroundImageSource::SourceKind::Path);
+    EXPECT_EQ(bg0->Value, "/tmp/alpha.png");
+
+    dropdown.SetSelectedIndex(1);
+    auto bg1 = headerPicture->Style().Get(Style::BackgroundImage);
+    ASSERT_TRUE(bg1.has_value());
+    EXPECT_EQ(bg1->Value, "/tmp/beta.png");
+}
+
 // An inspector row that re-labels its options when the asset it shows changes
 // state rebuilds the entry list and re-selects the value it already holds. That
 // must be silent: a notification there is indistinguishable from a user edit, so

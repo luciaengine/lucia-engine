@@ -47,6 +47,7 @@ set(NEDO_BAKER_CORE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/NedoGpu.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/NedoBakerService.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/NedoBakerSceneSchema.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/NedoBakerExtractionSystem.cpp"
     "${_nedo_resources_cpp}")
 
 add_library(NedoBakerCore STATIC ${NEDO_BAKER_CORE_SOURCES})

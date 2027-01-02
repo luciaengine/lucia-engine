@@ -101,6 +101,8 @@ namespace GameEngine::EditorIcons
     inline constexpr const char* kAudioMuted = "editor:Icons/audio-muted-speaker.svg";
     inline constexpr const char* kMusicNote = "editor:Icons/music-note-icon@32px.svg";
     inline constexpr const char* kPhysics = "editor:Icons/PhysicsSettings.svg";
+    inline constexpr const char* kPhysicsCategory = "editor:Icons/physics-category.svg";
+    inline constexpr const char* kEnvironmentCategory = "editor:Icons/environment-category.svg";
     // Tools.
     inline constexpr const char* kMove = "editor:Icons/GiszmoTranslate.svg";
     inline constexpr const char* kAlarm = "editor:Icons/alarm.svg";

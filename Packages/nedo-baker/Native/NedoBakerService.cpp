@@ -537,4 +537,81 @@ bool NedoBakerService::LoadBakeFrameMesh(const std::filesystem::path& bakeDir,
     }
 }
 
+bool NedoBakerService::LoadAllBakeFrames(const std::filesystem::path& bakeDir,
+                                         std::uint32_t& outFrames,
+                                         std::uint32_t& outVertices,
+                                         float& outFps,
+                                         std::vector<float>& outAllPositionsXyz,
+                                         std::vector<std::uint32_t>& outTriangles,
+                                         std::string& outError)
+{
+    try
+    {
+        std::ifstream min(bakeDir / "web-dat.json");
+        if (!min.is_open())
+            throw std::runtime_error("Missing web-dat.json in " + bakeDir.string());
+        const Json meta = Json::parse(min);
+        const std::uint32_t frames = meta.at("frames").get<std::uint32_t>();
+        const std::uint32_t verts = meta.at("vertices").get<std::uint32_t>();
+        if (frames == 0 || verts == 0)
+            throw std::runtime_error("Empty bake metadata");
+        const float fps = meta.value("fps", 30.0f);
+        std::ifstream pin(bakeDir / "web-dat.f32", std::ios::binary);
+        if (!pin.is_open())
+            throw std::runtime_error("Missing web-dat.f32 in " + bakeDir.string());
+        const size_t totalFloats = static_cast<size_t>(frames) * static_cast<size_t>(verts) * 3u;
+        outAllPositionsXyz.resize(totalFloats);
+        if (!pin.read(reinterpret_cast<char*>(outAllPositionsXyz.data()),
+                      static_cast<std::streamsize>(totalFloats * sizeof(float))))
+            throw std::runtime_error("Truncated web-dat.f32");
+        outFrames = frames;
+        outVertices = verts;
+        outFps = (std::isfinite(fps) && fps >= 1.0f) ? fps : 30.0f;
+        outTriangles = meta.value("triangles", std::vector<std::uint32_t>{});
+        outError.clear();
+        return true;
+    }
+    catch (const std::exception& ex)
+    {
+        outError = ex.what();
+        return false;
+    }
+}
+
+bool NedoBakerService::LoadRestPoseMesh(Components::NedoPresetId preset,
+                                        const std::filesystem::path& customScenePath,
+                                        std::vector<float>& outPositionsXyz,
+                                        std::vector<std::uint32_t>& outTriangles,
+                                        std::string& outError)
+{
+    try
+    {
+        Json meta;
+        Up::Scene s = LoadPresetScene(preset, customScenePath, meta);
+        s.topology();
+        outPositionsXyz.clear();
+        outTriangles.clear();
+        std::uint32_t vertexOffset = 0u;
+        for (const auto& layer : s.cloth)
+        {
+            if (layer.lining)
+                continue;
+            const std::uint32_t layerVerts = static_cast<std::uint32_t>(layer.rest.size() / 3u);
+            outPositionsXyz.insert(outPositionsXyz.end(), layer.rest.begin(), layer.rest.end());
+            for (Up::U idx : layer.triangles)
+                outTriangles.push_back(vertexOffset + idx);
+            vertexOffset += layerVerts;
+        }
+        if (outPositionsXyz.empty() || outTriangles.empty())
+            throw std::runtime_error("Scene preset produced empty cloth geometry");
+        outError.clear();
+        return true;
+    }
+    catch (const std::exception& ex)
+    {
+        outError = ex.what();
+        return false;
+    }
+}
+
 } // namespace GameEngine::NedoBaker

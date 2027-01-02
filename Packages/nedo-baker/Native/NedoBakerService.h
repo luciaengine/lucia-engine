@@ -100,6 +100,22 @@ class NedoBakerService
                                   std::vector<float>& outPositionsXyz,
                                   std::vector<std::uint32_t>& outTriangles,
                                   std::string& outError);
+
+    /// Loads all baked frames from `bakeDir` once for smooth interpolated Scene View playback.
+    static bool LoadAllBakeFrames(const std::filesystem::path& bakeDir,
+                                  std::uint32_t& outFrames,
+                                  std::uint32_t& outVertices,
+                                  float& outFps,
+                                  std::vector<float>& outAllPositionsXyz,
+                                  std::vector<std::uint32_t>& outTriangles,
+                                  std::string& outError);
+
+    /// Loads the rest-pose cloth mesh for a preset without requiring a GPU bake.
+    static bool LoadRestPoseMesh(Components::NedoPresetId preset,
+                                 const std::filesystem::path& customScenePath,
+                                 std::vector<float>& outPositionsXyz,
+                                 std::vector<std::uint32_t>& outTriangles,
+                                 std::string& outError);
 };
 
 } // namespace GameEngine::NedoBaker

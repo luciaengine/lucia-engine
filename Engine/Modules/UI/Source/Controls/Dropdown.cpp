@@ -172,9 +172,10 @@ void Dropdown::SetMode(Mode mode)
 void Dropdown::SetOptions(const std::vector<Option>& options, int selectedIndex)
 {
     m_Options = options;
-    const OptionArt art = AnyOptionDeclares(m_Options, &Option::pictureClass) ? OptionArt::Picture
-                          : AnyOptionDeclares(m_Options, &Option::iconClass)  ? OptionArt::Icon
-                                                                              : OptionArt::None;
+    const OptionArt art = (AnyOptionDeclares(m_Options, &Option::pictureClass) ||
+                           AnyOptionDeclares(m_Options, &Option::picturePath)) ? OptionArt::Picture
+                          : AnyOptionDeclares(m_Options, &Option::iconClass)    ? OptionArt::Icon
+                                                                                : OptionArt::None;
     EnsureHeader();
     if (art != m_OptionArt)
         RemoveHeaderArt();
@@ -760,6 +761,7 @@ void Dropdown::RemoveHeaderArt()
     m_HeaderContainer->RemoveChild(m_HeaderArt);
     m_HeaderArt = nullptr;
     m_HeaderArtClass.clear();
+    m_HeaderArtPath.clear();
 }
 
 void Dropdown::BuildIconRow(Label& row, const Option& option)
@@ -810,6 +812,8 @@ void Dropdown::BuildPictureRow(Label& row, const Option& option)
     }
     if (!option.pictureClass.empty())
         picture->AddClass(option.pictureClass);
+    if (!option.picturePath.empty())
+        UI::Layout::SetBackgroundPath(*picture, option.picturePath);
     name->SetText(option.label);
     // Focus stays on the control, and the row stays the one press and hover surface.
     for (UIElement* part : {picture, column, static_cast<UIElement*>(name), static_cast<UIElement*>(description)})
@@ -1044,14 +1048,23 @@ void Dropdown::UpdateHeaderArt()
     EnsureHeaderArt();
 
     const std::string& artClass = ArtClass(*selected);
-    if (artClass == m_HeaderArtClass)
+    const std::string& artPath = (m_OptionArt == OptionArt::Picture) ? selected->picturePath : kNoArtClass;
+    if (artClass == m_HeaderArtClass && artPath == m_HeaderArtPath)
         return;
 
-    if (!m_HeaderArtClass.empty())
-        m_HeaderArt->RemoveClass(m_HeaderArtClass);
-    m_HeaderArtClass = artClass;
-    if (!m_HeaderArtClass.empty())
-        m_HeaderArt->AddClass(m_HeaderArtClass);
+    if (artClass != m_HeaderArtClass)
+    {
+        if (!m_HeaderArtClass.empty())
+            m_HeaderArt->RemoveClass(m_HeaderArtClass);
+        m_HeaderArtClass = artClass;
+        if (!m_HeaderArtClass.empty())
+            m_HeaderArt->AddClass(m_HeaderArtClass);
+    }
+    if (artPath != m_HeaderArtPath)
+    {
+        m_HeaderArtPath = artPath;
+        UI::Layout::SetBackgroundPath(*m_HeaderArt, m_HeaderArtPath);
+    }
 }
 
 void Dropdown::OpenMenuUi()

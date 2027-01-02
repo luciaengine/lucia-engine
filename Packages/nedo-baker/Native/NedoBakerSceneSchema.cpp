@@ -123,7 +123,11 @@ class NedoBakerSceneSchema final : public Scene::ISceneComponentSchema
         outLines.push_back("NedoBaker.precision = " + std::to_string(static_cast<int>(comp->Precision)));
         outLines.push_back("NedoBaker.deterministic = " + std::string(comp->Deterministic ? "true" : "false"));
         outLines.push_back("NedoBaker.loopPlayback = " + std::string(comp->LoopPlayback ? "true" : "false"));
+        outLines.push_back("NedoBaker.playing = " + std::string(comp->Playing ? "true" : "false"));
+        outLines.push_back("NedoBaker.castsShadows = " + std::string(comp->CastsShadows ? "true" : "false"));
         outLines.push_back("NedoBaker.playbackSpeed = " + Scene::FormatFloat(comp->PlaybackSpeed));
+        outLines.push_back("NedoBaker.currentFrame = " + Scene::FormatFloat(comp->CurrentFrame));
+        outLines.push_back("NedoBaker.fps = " + Scene::FormatFloat(comp->Fps));
         if (comp->CustomScenePath[0] != '\0')
             outLines.push_back("NedoBaker.customScenePath = " + std::string(comp->CustomScenePath));
         if (comp->LastOutputDir[0] != '\0')
@@ -169,9 +173,25 @@ class NedoBakerSceneSchema final : public Scene::ISceneComponentSchema
         {
             ok = ParseBool(value, comp.LoopPlayback, outError);
         }
+        else if (key == "playing")
+        {
+            ok = ParseBool(value, comp.Playing, outError);
+        }
+        else if (key == "castsshadows")
+        {
+            ok = ParseBool(value, comp.CastsShadows, outError);
+        }
         else if (key == "playbackspeed")
         {
             ok = ParseFloat(value, comp.PlaybackSpeed, outError);
+        }
+        else if (key == "currentframe")
+        {
+            ok = ParseFloat(value, comp.CurrentFrame, outError);
+        }
+        else if (key == "fps")
+        {
+            ok = ParseFloat(value, comp.Fps, outError);
         }
         else if (key == "customscenepath")
         {

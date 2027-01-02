@@ -2,6 +2,7 @@
 
 #include "AnimaJsCatalog.h"
 #include "AnimaJsComponent.h"
+#include "AnimaJsThumbnailCache.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "EditorChangeNotifications.h"
@@ -123,22 +124,43 @@ void PreviewComponent(const InspectorContext& ctx, Components::AnimaCreature aft
     NotifyChanged(ctx.ChangeNotifications, world, ctx.Entity, true);
 }
 
-std::string FormatSpeciesSummary(const SpeciesInfo& sp)
+std::string FormatSpeciesInfoCard(const SpeciesInfo& sp)
 {
     const ArchetypeProportions arch = GetArchetypeProportions(sp);
-    char buf[192]{};
+    const PackInfo& pack = GetPackInfo(sp.Pack);
+    char line1[192]{};
+    std::snprintf(line1, sizeof(line1), "%s (%s) — %s · %s",
+                  sp.Name, sp.Latin, KindToString(sp.Kind),
+                  pack.DisplayName && pack.DisplayName[0] ? pack.DisplayName : pack.Key);
+
+    char line2[192]{};
     if (sp.Kind == AnimalKind::Bird)
     {
-        std::snprintf(buf, sizeof(buf), "%s | %s | %.2f m | span %.2f m | %.1f Hz",
-                      sp.Latin, KindToString(sp.Kind), sp.LengthMeters, sp.SpanMeters, sp.WingbeatHz);
+        std::snprintf(line2, sizeof(line2), "Length %.2f m · Wingspan %.2f m · Wingbeat %.1f Hz",
+                      sp.LengthMeters, sp.SpanMeters, sp.WingbeatHz);
     }
     else
     {
-        std::snprintf(buf, sizeof(buf), "%s | %s | %s | %.2f m | %u legs",
-                      sp.Latin, KindToString(sp.Kind), MotionToString(sp.Motion),
-                      arch.BodyLength, static_cast<unsigned>(arch.LegCount));
+        std::snprintf(line2, sizeof(line2), "Motion: %s · Length %.2f m · %u legs",
+                      MotionToString(sp.Motion), arch.BodyLength, static_cast<unsigned>(arch.LegCount));
     }
-    return std::string(buf);
+
+    std::string habitats;
+    const HabitatRule& rule = GetHabitatRule(sp.Index);
+    for (uint8_t b = 0u; b < static_cast<uint8_t>(AnimalBiome::Count); ++b)
+    {
+        if ((rule.BiomeMask & static_cast<uint16_t>(1u << b)) != 0u)
+        {
+            if (!habitats.empty())
+                habitats += ", ";
+            habitats += BiomeToString(static_cast<AnimalBiome>(b));
+        }
+    }
+
+    std::string out = std::string(line1) + "\n" + line2;
+    if (!habitats.empty())
+        out += "\nHabitats: " + habitats;
+    return out;
 }
 
 } // namespace
@@ -155,21 +177,27 @@ void BuildAnimaCreatureInspector(const InspectorContext& ctx)
     const Components::AnimaCreature snapshot = *comp;
     const SpeciesInfo& currentSpecies = GetSpeciesByIndex(snapshot.SpeciesIndex);
 
-    // Species dropdown (all 329 species)
+    // Species dropdown (all 329 species with 144x96 3D preview thumbnails)
     {
+        WarmSpeciesThumbnails();
         UIElement* row = InspectorUI::AddRow(ctx.Parent);
         InspectorUI::AddLabel(row, "Species", "Select any of the 329 animaJS wildlife species.");
         UIElement* cell = InspectorUI::AddFieldContainer(row);
         auto dd = std::make_unique<Dropdown>();
         dd->AddClass("inspector-dropdown");
+        dd->SetMode(Dropdown::Mode::Ui);
 
         const auto catalog = GetSpeciesCatalog();
         std::vector<Dropdown::Option> opts;
         opts.reserve(catalog.size());
         for (const SpeciesInfo& sp : catalog)
         {
-            std::string display = std::string(sp.Name) + " (" + KindToString(sp.Kind) + ")";
-            opts.push_back({std::to_string(sp.Index), std::move(display)});
+            Dropdown::Option opt{};
+            opt.value = std::to_string(sp.Index);
+            opt.label = sp.Name;
+            opt.description = std::string(sp.Latin) + " · " + KindToString(sp.Kind);
+            opt.picturePath = GetOrRenderSpeciesThumbnailPath(sp.Index);
+            opts.push_back(std::move(opt));
         }
         const int selected = std::clamp(static_cast<int>(snapshot.SpeciesIndex),
                                         0,
@@ -190,16 +218,8 @@ void BuildAnimaCreatureInspector(const InspectorContext& ctx)
         cell->AddChild(std::move(dd));
     }
 
-    // Read-only neutral species summary row
-    {
-        UIElement* row = InspectorUI::AddRow(ctx.Parent);
-        InspectorUI::AddLabel(row, "Taxonomy");
-        UIElement* cell = InspectorUI::AddFieldContainer(row);
-        auto info = std::make_unique<Label>();
-        info->AddClass("inspector-readonly-label");
-        info->SetText(FormatSpeciesSummary(currentSpecies));
-        cell->AddChild(std::move(info));
-    }
+    // Taxonomy & habitat details as a native Inspector info card
+    InspectorUI::AddInfoCard(ctx.Parent, FormatSpeciesInfoCard(currentSpecies));
 
     // Activity dropdown
     {

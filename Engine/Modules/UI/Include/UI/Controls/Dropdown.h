@@ -59,6 +59,9 @@ public:
         // A rule above the row, so the rows from here read apart from the rows before. The
         // row draws it with the class dropdown-item-separated. Native mode does not show it.
         bool separatorBefore = false;
+        // Optional dynamic image path (e.g. cached thumbnail PNG or mounted asset path)
+        // applied directly via UI::Layout::SetBackgroundPath when no static pictureClass fits.
+        std::string picturePath;
     };
 
     using ActionCallback = std::function<void(const std::string& value)>;
@@ -221,6 +224,7 @@ private:
     // The art class currently on m_HeaderArt, removed before the next one is
     // applied: the classes come from option data, so there is no prefix to scan for.
     std::string             m_HeaderArtClass;
+    std::string             m_HeaderArtPath;
     UIElement*              m_Chevron{nullptr};
     std::string             m_NoSelectionText;
     int                     m_NoSelectionCheckIndex{-1};

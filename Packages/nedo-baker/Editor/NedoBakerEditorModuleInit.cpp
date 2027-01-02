@@ -1,6 +1,6 @@
 #include "NedoBakerComponent.h"
+#include "NedoBakerExtractionSystem.h"
 #include "NedoBakerInspector.h"
-#include "NedoBakerPanel.h"
 
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
@@ -9,12 +9,13 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Editor/Entities/EditorComponentTraits.h"
-#include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "InspectorRegistry.h"
+#include "Picking/EditorPickProviders.h"
 #include "PluginAPI/EnginePlugin.h"
-#include "Types/ScopedSubscription.h"
 #include "UndoRedo/IEditorCommand.h"
 #include "UndoRedo/UndoRedoService.h"
 
@@ -31,11 +32,6 @@ namespace
 
 constexpr std::uint32_t kCreateNedoBakerCommand = 0x51A10008u;
 constexpr const char* kNedoBakerIconPath = "nedo-baker:Icons/nedo-baker.svg";
-
-std::unique_ptr<UIElement> MakeNedoBakerPanel()
-{
-    return std::make_unique<NedoBakerPanel>();
-}
 
 class CreateNedoBakerCommand final : public Editor::IEditorCommand
 {
@@ -94,6 +90,26 @@ class CreateNedoBakerCommand final : public Editor::IEditorCommand
     std::function<void()> m_NotifyWorldStructureChanged;
 };
 
+bool ResolvePick(ECS::World& world, ECS::EntityHandle entity,
+                 Editor::Picking::SyntheticMeshPick& outPick)
+{
+    if (!world.HasComponent<Components::NedoBaker>(entity) ||
+        !ECS::Entity(&world, entity).IsEnabled<Components::NedoBaker>())
+        return false;
+    const uint64_t handleId =
+        Engine::Renderer::ProceduralMeshInstanceService::Get().GetMeshGpuHandleId(
+            NedoBaker::kNedoBakerProviderId, world.GetWorldId(), entity);
+    if (handleId == 0u)
+        return false;
+    Engine::Renderer::ExternalProceduralMeshInfo info{};
+    Engine::Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        NedoBaker::kNedoBakerProviderId, world, entity, info);
+    outPick.MeshGpuHandleId = handleId;
+    outPick.ModelAssetGuid = info.MeshGuid;
+    outPick.RenderLayers = Rendering::RenderLayerMask::Default();
+    return true;
+}
+
 class NedoBakerEditorPlugin final : public Editor::IEditorPlugin
 {
   public:
@@ -138,6 +154,26 @@ class NedoBakerEditorPlugin final : public Editor::IEditorPlugin
             cmd->Do();
         return true;
     }
+
+    bool ContributesSelectionMask() const override { return true; }
+
+    void CollectSelectionMaskParts(ECS::World& world,
+                                   ECS::EntityHandle entity,
+                                   std::vector<Editor::SelectionMaskPart>& outParts) override
+    {
+        if (!world.HasComponent<Components::NedoBaker>(entity) ||
+            !ECS::Entity(&world, entity).IsEnabled<Components::NedoBaker>())
+            return;
+        const uint64_t handleId =
+            Engine::Renderer::ProceduralMeshInstanceService::Get().GetMeshGpuHandleId(
+                NedoBaker::kNedoBakerProviderId, world.GetWorldId(), entity);
+        if (handleId != 0u)
+        {
+            Editor::SelectionMaskPart part{};
+            part.MeshGpuHandleId = handleId;
+            outParts.push_back(part);
+        }
+    }
 };
 
 NedoBakerEditorPlugin& GetPlugin()
@@ -148,32 +184,32 @@ NedoBakerEditorPlugin& GetPlugin()
 
 struct NedoBakerEditorModuleRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     NedoBakerEditorModuleRegistrar()
     {
         const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::NedoBaker>();
         Editor::EditorComponentTraits traits;
         traits.DisplayName = "NeDO Cloth Baker";
         traits.InspectorCategory = "Physics";
+        traits.IsPickInstanceRoot = true;
+        traits.GizmoPivotAtEntityOrigin = true;
         traits.InspectorTooltip =
-            "Standalone WebGPU neural cloth baker using 44 WGSL compute shaders, Metal FP16 acceleration, "
+            "WebGPU neural cloth baker using 44 WGSL compute shaders, Metal FP16 acceleration, "
             "Apache-2.0 checkpoints (05 / 08), analysis, compare, and OBJ / PC2 / rollout export.";
         Editor::EditorComponentTraitsRegistry::Get().Register(typeId, std::move(traits));
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = NedoBakerPanel::kPanelId;
-        panel.Title = "NeDO Cloth Baker";
-        panel.DefaultDockAnchorPanelId = "Inspector";
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeNedoBakerPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
-
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Physics/NeDO Cloth Baker",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(NedoBakerPanel::kPanelId); },
-        });
+        Editor::Picking::EditorPickProvider pickProvider;
+        pickProvider.Resolve = &ResolvePick;
+        pickProvider.Enumerate = [](ECS::World& world,
+                                    const std::function<void(ECS::EntityHandle,
+                                                             const Editor::Picking::SyntheticMeshPick&)>& emit) {
+            world.Query<ECS::Read<Components::NedoBaker>>().Each(
+                [&world, &emit](ECS::EntityHandle entity, const Components::NedoBaker&) {
+                    Editor::Picking::SyntheticMeshPick pick;
+                    if (ResolvePick(world, entity, pick))
+                        emit(entity, pick);
+                });
+        };
+        Editor::Picking::EditorPickProviderRegistry::Get().Register(typeId, std::move(pickProvider));
 
         Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }

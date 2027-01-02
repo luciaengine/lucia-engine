@@ -1424,24 +1424,24 @@ HierarchyPanel::HierarchyPanel()
                 }
             }
         }
-        builder.AddItem("Create/Shape", 0, MenuItemFlag_None, -98, EditorIcons::kShapeMenu);
-        builder.AddItem("Create/Shape/Cube", kCmdCreateShapeCube, MenuItemFlag_None, -98, EditorIcons::kCube);
-        builder.AddItem("Create/Shape/Sphere", kCmdCreateShapeSphere, MenuItemFlag_None, -97, EditorIcons::kSphere);
-        builder.AddItem("Create/Shape/Capsule", kCmdCreateShapeCapsule, MenuItemFlag_None, -96, EditorIcons::kCapsule);
-        builder.AddItem("Create/Shape/Plane", kCmdCreateShapePlane, MenuItemFlag_None, -95, EditorIcons::kPlane);
-        builder.AddItem("Create/2D", 0, MenuItemFlag_None, -94, EditorIcons::k2D);
-        builder.AddItem("Create/2D/Tilemap", kCmdCreateTilemap, MenuItemFlag_None, -94, EditorIcons::kTilePalette);
-        builder.AddItem("Create/Light", 0, MenuItemFlag_None, -93, EditorIcons::kLight);
-        builder.AddItem("Create/Light/Directional", kCmdCreateLightDirectional, MenuItemFlag_None, -93, kIconLightDirectional);
-        builder.AddItem("Create/Light/Point", kCmdCreateLightPoint, MenuItemFlag_None, -92, EditorIcons::kLight);
-        builder.AddItem("Create/Light/Spot", kCmdCreateLightSpot, MenuItemFlag_None, -91, kIconLightSpot);
-        builder.AddItem("Create/Light/Area", kCmdCreateLightArea, MenuItemFlag_None, -90, kIconLightArea);
-        builder.AddItem("Create/Light/Ambient", kCmdCreateLightAmbient, MenuItemFlag_None, -88, kIconLightAmbient);
-        builder.AddItem("Create/Terrain", 0, MenuItemFlag_None, -88, EditorIcons::kTerrain);
-        builder.AddItem("Create/Terrain/Terrain (512 m)", kCmdCreateTerrain, MenuItemFlag_None, -88, EditorIcons::kTerrain);
-        builder.AddItem("Create/Terrain/Terrain \xe2\x80\x94 Large (4 km)", kCmdCreateTerrainLarge, MenuItemFlag_None, -88, EditorIcons::kTerrain);
-        builder.AddItem("Create/Terrain/Planet (5 km)", kCmdCreatePlanet5km, MenuItemFlag_None, -87, kIconPlanet);
-        builder.AddItem("Create/Terrain/Planet (50 km)", kCmdCreatePlanet50km, MenuItemFlag_None, -87, kIconPlanet);
+        builder.AddItem("Create/Shape", 0, MenuItemFlag_None, -100, EditorIcons::kShapeMenu);
+        builder.AddItem("Create/Shape/Cube", kCmdCreateShapeCube, MenuItemFlag_None, -100, EditorIcons::kCube);
+        builder.AddItem("Create/Shape/Sphere", kCmdCreateShapeSphere, MenuItemFlag_None, -99, EditorIcons::kSphere);
+        builder.AddItem("Create/Shape/Capsule", kCmdCreateShapeCapsule, MenuItemFlag_None, -98, EditorIcons::kCapsule);
+        builder.AddItem("Create/Shape/Plane", kCmdCreateShapePlane, MenuItemFlag_None, -97, EditorIcons::kPlane);
+        builder.AddItem("Create/2D", 0, MenuItemFlag_None, -96, EditorIcons::k2D);
+        builder.AddItem("Create/2D/Tilemap", kCmdCreateTilemap, MenuItemFlag_None, -96, EditorIcons::kTilePalette);
+        builder.AddItem("Create/Light", 0, MenuItemFlag_None, -95, EditorIcons::kLight);
+        builder.AddItem("Create/Light/Directional", kCmdCreateLightDirectional, MenuItemFlag_None, -95, kIconLightDirectional);
+        builder.AddItem("Create/Light/Point", kCmdCreateLightPoint, MenuItemFlag_None, -94, EditorIcons::kLight);
+        builder.AddItem("Create/Light/Spot", kCmdCreateLightSpot, MenuItemFlag_None, -93, kIconLightSpot);
+        builder.AddItem("Create/Light/Area", kCmdCreateLightArea, MenuItemFlag_None, -92, kIconLightArea);
+        builder.AddItem("Create/Light/Ambient", kCmdCreateLightAmbient, MenuItemFlag_None, -91, kIconLightAmbient);
+        builder.AddItem("Create/Terrain", 0, MenuItemFlag_None, -90, EditorIcons::kTerrain);
+        builder.AddItem("Create/Terrain/Terrain (512 m)", kCmdCreateTerrain, MenuItemFlag_None, -90, EditorIcons::kTerrain);
+        builder.AddItem("Create/Terrain/Terrain \xe2\x80\x94 Large (4 km)", kCmdCreateTerrainLarge, MenuItemFlag_None, -90, EditorIcons::kTerrain);
+        builder.AddItem("Create/Terrain/Planet (5 km)", kCmdCreatePlanet5km, MenuItemFlag_None, -89, kIconPlanet);
+        builder.AddItem("Create/Terrain/Planet (50 km)", kCmdCreatePlanet50km, MenuItemFlag_None, -89, kIconPlanet);
         builder.AddItem("Create/Camera", kCmdCreateCamera, MenuItemFlag_None, -86, kIconCamera);
         builder.AddItem("Create/Ocean", kCmdCreateOcean, MenuItemFlag_None, -85, EditorIcons::kOcean);
         builder.AddItem("Create/Lake", kCmdCreateLake, MenuItemFlag_None, -84, EditorIcons::kLake);
@@ -1464,7 +1464,11 @@ HierarchyPanel::HierarchyPanel()
         pluginMenuCtx.EditorCtx = m_Context;
         Editor::EditorPluginRegistry::Get().BuildHierarchyContextMenu(builder, pluginMenuCtx);
         if (builder.HasPrefix("Create/Animation/"))
-            builder.AddItem("Create/Animation", 0, MenuItemFlag_None, -87, EditorIcons::kFilm);
+            builder.AddItem("Create/Animation", 0, MenuItemFlag_None, -89, EditorIcons::kFilm);
+        if (builder.HasPrefix("Create/Physics/"))
+            builder.AddItem("Create/Physics", 0, MenuItemFlag_None, -88, EditorIcons::kPhysicsCategory);
+        if (builder.HasPrefix("Create/Environment/"))
+            builder.AddItem("Create/Environment", 0, MenuItemFlag_None, -87, EditorIcons::kEnvironmentCategory);
 
         // Sort By (view-only ordering override for the hierarchy tree).
         {

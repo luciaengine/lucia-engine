@@ -113,6 +113,7 @@ class TreadmarksSceneSchema final : public Scene::ISceneComponentSchema
         outLines.push_back("TreadmarksSurface.snowCohesion = " + Scene::FormatFloat(c->SnowCohesion));
         outLines.push_back("TreadmarksSurface.weatherRefillRate = " + Scene::FormatFloat(c->WeatherRefillRate));
         outLines.push_back("TreadmarksSurface.emitAudioEvents = " + std::string(c->EmitAudioEvents ? "true" : "false"));
+        outLines.push_back("TreadmarksSurface.castsShadows = " + std::string(c->CastsShadows ? "true" : "false"));
     }
 
     bool ApplyProperty(ECS::World& world,
@@ -169,6 +170,10 @@ class TreadmarksSceneSchema final : public Scene::ISceneComponentSchema
         else if (key == "emitaudioevents")
         {
             ok = ParseBool(value, c.EmitAudioEvents, outError);
+        }
+        else if (key == "castsshadows")
+        {
+            ok = ParseBool(value, c.CastsShadows, outError);
         }
         else
         {

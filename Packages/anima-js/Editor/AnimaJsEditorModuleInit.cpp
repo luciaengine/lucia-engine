@@ -140,7 +140,7 @@ public:
                         kCreateAnimaCreatureCommand,
                         MenuItemFlag_None,
                         -76,
-                        EditorIcons::kSparkles);
+                        "anima-js:Icons/anima-creature.svg");
     }
 
     bool HandleHierarchyCommand(uint32_t commandId,
