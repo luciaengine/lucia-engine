@@ -41,7 +41,9 @@ export function createToolRegistry(definitions) {
             ? Number.isSafeInteger(value)
             : rule.type === 'number'
               ? Number.isFinite(value)
-              : (rule.type === 'boolean' || rule.type === 'string') && typeof value === rule.type
+              : rule.type === 'array'
+                ? Array.isArray(value) && value.length <= (rule.maxItems ?? Infinity)
+                : (rule.type === 'boolean' || rule.type === 'string') && typeof value === rule.type
       if (
         !ok ||
         (rule.enum && !rule.enum.includes(value)) ||

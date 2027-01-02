@@ -195,6 +195,15 @@ function fitColour(out, o, masked) {
     const nb = rb * ar + gb * ag + bb * ab
     const len = Math.max(Math.abs(nr), Math.abs(ng), Math.abs(nb))
     if (len < 1e-6) {
+      // Equal RGB sums leave the initial grey axis blind to colour changes.
+      // Restart on a single channel with the largest variance, even on ties.
+      if (k === 0 && rr + gg + bb > 0) {
+        const axis = rr >= gg && rr >= bb ? 0 : gg >= bb ? 1 : 2
+        ar = Number(axis === 0)
+        ag = Number(axis === 1)
+        ab = Number(axis === 2)
+        continue
+      }
       ar = ag = ab = 0
       break
     }

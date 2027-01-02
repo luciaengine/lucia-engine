@@ -102,6 +102,7 @@ export function projectedAtlas({ albedo, orm, height, n }, p, spread, views, sur
           const texel = 4 * (vTex * surface.stride + u)
           for (let m = 0; m < 3; m++) albedo[k + m] *= surface.albedo[texel + m] / 255
           orm[k + 1] = surface.orm[texel + 1]
+          if (surface.height) height[pixel] += surface.height[texel / 4]
         }
       }
   }

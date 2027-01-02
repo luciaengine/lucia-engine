@@ -2,6 +2,7 @@ import { addCollections } from './collections.js'
 import { colombiaNature } from '../plants/colombia.js'
 import { thor } from '../plants/kutch.js'
 import { countryNature } from '../plants/countries/index.js'
+import { produceRows, produceLimits, produceSettings } from './produce-catalog.js'
 
 import { cardDefaults, cardLimits, integers } from '../designer.js'
 // Append-only. Distances in metres. A collection suggests scene uses, not a range map.
@@ -33,9 +34,10 @@ export const natureKinds = {
   lichen: 'Lichens',
   shore: 'Shoreline debris',
   reef: 'Reef scenery',
+  produce: 'Fruit and vegetables',
 }
 export const isScenery = (kind) =>
-  ['debris', 'fungus', 'landscaping', 'lichen', 'shore', 'reef'].includes(kind)
+  ['debris', 'fungus', 'landscaping', 'lichen', 'shore', 'reef', 'produce'].includes(kind)
 export const isRigid = (p) =>
   p.asset === 'rock' ||
   (p.asset === 'nature' &&
@@ -288,7 +290,7 @@ nextId = 568
 addCollections((...args) => group(...args, newGroups))
 
 // Standalone nature meshes in the later regional collections.
-for (const item of [thor, ...colombiaNature, ...countryNature]) {
+for (const item of [thor, ...colombiaNature, ...countryNature, ...produceRows]) {
   entries.push(item)
   nature[item.name] = item
 }
@@ -344,7 +346,11 @@ for (const [name, values] of Object.entries(habits)) {
 export const natureRows = entries
 export const isNature = (species) => Object.hasOwn(nature, species) && nature[species].kind !== 'tree'
 export const natureVariants = Object.fromEntries(
-  Object.keys(natureKinds).map((kind) => [kind, Object.freeze(['natural', 'compact', 'spreading'])]),
+  Object.keys(natureKinds).map((kind) => [
+    kind,
+    // Produce has a stage of ripeness instead of a growth form.
+    Object.freeze(kind === 'produce' ? ['natural', 'young', 'aged'] : ['natural', 'compact', 'spreading']),
+  ]),
 )
 export const naturePresets = Object.fromEntries(
   entries.filter((m) => !isScenery(m.kind)).map((m) => [m.name, extraTrees[m.name] ?? makePreset(m)]),
@@ -364,11 +370,13 @@ function makePreset(m) {
       bladeCount: m.height > 12 ? 12 : 9,
       bladeScale: 1,
     } : {}),
+    ...(m.kind === 'cactus' ? { weathering: 0.4, spines: 'mesh' } : {}),
+    ...(m.kind === 'produce' ? produceSettings(m.form) : {}),
     species: m.name,
     asset: 'nature',
     seed: m.seed,
     detail: 'balanced',
-    resolution: 512,
+    resolution: m.kind === 'produce' ? 1024 : 512,
     height: m.height,
     spread: 1,
     lean: 0,
@@ -387,6 +395,7 @@ function makePreset(m) {
 }
 export const natureLimits = {
   ...cardLimits,
+  ...produceLimits,
   stemCount: [1, 20],
   stemThickness: [0.005, 0.35],
   branchCount: [0, 44],
@@ -398,6 +407,7 @@ export const natureLimits = {
   lean: [-0.5, 0.5],
   variation: [0, 1],
   roughness: [0.18, 1],
+  weathering: [0, 1],
   veins: [0, 1],
   seed: [0, 999999],
 }

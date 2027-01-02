@@ -3,8 +3,9 @@ import { InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three'
 // Private CPU data, separate from draw indices, shader attributes and glTF
 // extras. Each row holds the original slot, pivot, rotation, width, length and kind.
 const stride = 11
-const kinds = ['leaf', 'shoot', 'organ']
+const kinds = ['leaf', 'shoot', 'organ', 'card']
 export const isOrgan = (rows, i) => kinds[rows?.[i * stride + 10]] === 'organ'
+export const isPlacedCard = (rows, i) => kinds[rows?.[i * stride + 10]] === 'card'
 
 export function leafRecorder() {
   let rows = new Float32Array(512 * stride)

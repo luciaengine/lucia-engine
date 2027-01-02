@@ -8,6 +8,9 @@ import { shaftRadius, shaftTint } from './plants/countries/new-zealand/forest-mo
 import { leafRecorder } from './leaf-transforms.js'
 import { coarse, customOrgan, organShape } from './designer.js'
 import { conditionShape, fracture, deposit, topple } from './conditions.js'
+import { pieceFrame } from './branch-pieces.js'
+import { cordShape, cordShare } from './cords.js'
+import { barkPainter } from './bark-colours.js'
 import { growSketch, strokeCurve } from './branch-growth.js'
 import { attachPlants } from './attachments.js'
 import { pruneVolume, nearCut } from './pruning.js'
@@ -17,6 +20,8 @@ import { growTussock } from './plants/tussock.js'
 import { growCrop } from './plants/crop-geometry.js'
 import { rockGeometry } from './rocks/geometry.js'
 import { isMineral } from './rocks/minerals/catalog.js'
+import { isLandform } from './rocks/landforms/catalog.js'
+import { landformGeometry } from './rocks/landforms/mesh.js'
 import { mineralGeometry } from './rocks/minerals/geometry.js'
 import { cutChart, cutEnds, cutLevel, lopped } from './cut-wood.js'
 import { pickLeaves, saw } from './saw.js'
@@ -29,7 +34,7 @@ import { countryTrees } from './plants/countries/index.js'
 import { bendBlade, coastCrowns, coastShrubHabits } from './plants/countries/new-zealand/coast-models.js'
 import { evergreenPresets } from './plants/evergreens.js'
 import { broadleaves } from './plants/broadleaves.js'
-import { branchCardTiles, gumSprayScale, sprayWidth } from './plants/gum-spray.js'
+import { branchCardTiles, placedCardTiles, gumSprayScale, sprayWidth } from './plants/gum-spray.js'
 import { boughLength, bushBlade, shareStem, shootEdge, shrubBlade, wholeBranch } from './plants/shrub-shoot.js'
 import {
   australianCrowns,
@@ -47,7 +52,7 @@ import { seasonalRecipe } from './phenology.js'
 import { autumnLeaves } from './autumn.js'
 import { growFlowers } from './plants/flowers.js'
 import { growCards, emptyBark } from './plants/cards.js'
-import { cover, floweringShape, plantKind, shrubs, isCard, isPatchMesh, isTreeMesh, usesBranchCards } from './plants/catalog.js'
+import { cover, floweringShape, plantKind, shrubs, isCard, isPatchMesh, isTreeMesh, placesCards, usesBranchCards } from './plants/catalog.js'
 import { cane } from './plants/woody-shoots.js'
 import { woodyLeaves } from './plants/woody.js'
 import { shrubStem } from './plants/shrub.js'
@@ -69,7 +74,7 @@ const V = T.Vector3,
   forward = new V(0, 0, 1),
   // Colour of a vertex that a later pass fills in.
   unset = new T.Color(0, 1, 0),
-  { sin, cos, PI, pow, max, min } = Math
+  { sin, cos, PI, pow, abs, max, min } = Math
 const radial = (a) => new V(cos(a), 0, sin(a))
 const samplePath = (points, t) => {
   const x = t * (points.length - 1),
@@ -94,9 +99,11 @@ const voxels = 48,
   layer = voxels * voxels
 const voxel = (v, h, shift) => min(voxels - 1, max(0, Math.floor(((v / h + shift) * voxels) / 1.7)))
 const voxelAt = (a, i, h) => voxel(a[i], h, 0.85) + voxels * voxel(a[i + 2], h, 0.85) + layer * voxel(a[i + 1], h, 0.08)
-function canopyDensity(pos, end, stride, h, weight) {
+// `spread` can put the weight of a blade somewhere other than on its first vertex.
+function canopyDensity(pos, end, stride, h, weight, spread) {
   const vox = new Float32Array(voxels ** 3)
-  for (let i = 0; i < end; i += stride) vox[voxelAt(pos, i, h)] += weight
+  for (let i = 0; i < end; i += stride)
+    if (!spread || !spread(vox, i)) vox[voxelAt(pos, i, h)] += weight
   for (let y = voxels - 2; y >= 0; y--)
     for (let z = 1; z < voxels - 1; z++)
       for (let x = 1; x < voxels - 1; x++) {
@@ -226,6 +233,9 @@ function specimen(recipe) {
 export function cardGeometry(recipe) {
   return growCards(recipe, new Batch(1), new Batch(16), random(recipe.seed))
 }
+export function lightCrop(recipe) {
+  return { wood: emptyBark(new Batch(1)), ...growCrop(recipe, new Batch(8192), random(recipe.seed), true) }
+}
 const patchGrowers = { flower: growFlowers, crop: growCrop, fern: growFern, grass: growTussock }
 export function grow(input = {}) {
   const recipe = seasonalRecipe(rules(input))
@@ -236,7 +246,7 @@ function growBase(recipe) {
   if (recipe.asset === 'nature')
     return { wood: emptyBark(new Batch(1)), ...growNature(recipe, new Batch(8192), random(recipe.seed)) }
   if (recipe.asset === 'rock')
-    return { wood: (isMineral(recipe.species) ? mineralGeometry : rockGeometry)(recipe), foliage: new Batch(1).geometry(), leaves: 0 }
+    return { wood: (isMineral(recipe.species) ? mineralGeometry : isLandform(recipe.species) ? landformGeometry : rockGeometry)(recipe), foliage: new Batch(1).geometry(), leaves: 0 }
   if (isPatchMesh(recipe)) {
     const draw = cover[recipe.species]?.tuft ? growFlowers : patchGrowers[plantKind[recipe.species]]
     return {
@@ -314,6 +324,7 @@ function growBase(recipe) {
       : null
   const young = new T.Color(p.youngBark)
   const old = new T.Color(p.bark)
+  const paintBark = p.barkColours && barkPainter(p.barkColours, p.bark, p.seed, p.height)
   for (const c of ['r', 'g', 'b']) young[c] = Math.min(5, young[c] / Math.max(0.025, old[c]))
   const skin = []
   const grids = [],
@@ -407,6 +418,8 @@ function growBase(recipe) {
     // path samples, small terminal shoots and the user's ring multiplier.
     if (level === 1 && radius > 0.006 * h) sides = max(sides, rows === 3 ? 32 : 16)
     if (level === 2 && rows === 3 && radius > 0.002 * h) sides = max(sides, 16)
+    const cords = p.cords?.depth && level < 3 && cordShare(radius / h) > 0 && cordShape(p.cords, p.seed + grids.length)
+    if (cords && level) sides = max(sides, rows === 3 ? 72 : 44)
     // Few people see the stems behind cards of this size.
     if (boughs) sides = max(3, Math.ceil(sides * (level ? 0.35 : 0.55)))
     const usualSides = sides
@@ -540,7 +553,14 @@ function growBase(recipe) {
     // A sawn trunk spends its rings below the cut.
     const reach = cut && !level && !bush ? sawReach(axisPoints) : 1
     const finer = curve * (reach < 1 ? min(1, max(1.5 * reach, 1 / 3)) : 1)
-    const samples = finer === 1 ? segments : max(2, Math.round(segments * finer))
+    let samples = finer === 1 ? segments : max(2, Math.round(segments * finer))
+    if (cords && cordShare(radius / h) > 0.2) {
+      // Steep cords cross the rings: every cord needs several rings per turn.
+      let span = 0
+      for (let i = 1; i < axisPoints.length; i++) span += axisPoints[i].distanceTo(axisPoints[i - 1])
+      const turns = ((reach * span) / h) * abs(p.cords.twist) * (p.cords.count + 1)
+      samples = max(samples, min(240, Math.round(turns * (rows === 3 ? 20 : 11) * min(1, curve))))
+    }
     if (samples !== segments || reach < 1) {
       segments = samples
       points = Array.from({ length: samples + 1 }, (_, i) => samplePath(axisPoints, (reach * i) / samples))
@@ -716,8 +736,12 @@ function growBase(recipe) {
           k += (yew ? 0.149 : 0.064) * sin(8 * a + 1.57 * t + 0.31 * sin(13 * t)) * (1 - 0.6 * t)
         // It parts into a few uneven ridges there, as its own roots take hold.
         if (landing === 'base') k += (0.24 * cos(3 * a + phase) + 0.15 * cos(5 * a - 2 * phase)) * Math.exp(-t * 9)
+        const cord = cords && cords(a, distance / h, cordShare(rad / h))
+        if (cord) k += cord.out
         const b = wood.count
         let u = (s / sides) * loops + phase
+        // The grain follows the cords.
+        if (cord) u += (p.cords.twist * loops * distance) / h
         let v = distance / tileHeight + phase
         if (landing === 'down' && p.barkType === 'ringed') v = 0.03 + distance / (tileHeight * 15)
         // The sheaths of a crownshaft show their long fibres and no leaf scars.
@@ -787,7 +811,7 @@ function growBase(recipe) {
         const damp = (crownForm?.bole ? 0.25 : 1) * p.weathering * max(0, 1 - clearance / (h * 0.21))
         const moss = damp ? damp * (0.6 + 0.4 * sin(a * 4 + phase + t * 15)) : 0
         const ao = (0.6 + 0.4 * min(1, t * 7)) * (0.68 + 0.32 * min(1, clearance / (0.06 * h)))
-        const tint = ao * (1 + stain * 0.49)
+        const tint = ao * (1 + stain * 0.49) * (cord ? cord.light : 1)
         c.setRGB(tint * (1 - 0.52 * moss), tint * (1 + 0.09 * moss), tint * (1 - 0.45 * moss))
         // Prop roots are browner than the ringed stem that they carry.
         if (landing === 'down' && p.barkType === 'ringed') c.multiply(new T.Color(0.72, 0.56, 0.45))
@@ -796,6 +820,11 @@ function growBase(recipe) {
           c.r *= 1 + (young.r - 1) * age * share
           c.g *= 1 + (young.g - 1) * age * share
           c.b *= 1 + (young.b - 1) * age * share
+        }
+        if (paintBark) {
+          // Patches run along each limb and wind with its cords.
+          const turn = a + (cord ? (p.cords.twist * 2 * PI * distance) / h : 0)
+          paintBark(c, ring, [cos(turn) * rad + 7.3 * phase, distance + 3.1 * phase, sin(turn) * rad])
         }
         if (split > 0.04) c.setRGB(1.64, 1.24, 0.56).multiplyScalar(split > 0.76 ? 0.096 : 1)
         if (ivory) c.setRGB(8.6, 9.1, 9).multiplyScalar(0.56 + 0.44 * t)
@@ -806,6 +835,7 @@ function growBase(recipe) {
         const slope =
           0.12 * swell5 +
           0.1 * cos(13 * a + 5 * t + phase) +
+          (cord ? cord.slope : 0) +
           (flare ? flare * 0.39 * sin(9 * a + 2 * t) : 0)
         n.addScaledVector(axis, -slope * sa)
           .addScaledVector(other, slope * ca)
@@ -1439,7 +1469,8 @@ function growBase(recipe) {
   const blossoms = treeFlower(p)
   const extra = !blossoms && customOrgan(p)
   const organ = blossoms ? '' : organShape(p)
-  const cardTiles = usesBranchCards(p) && branchCardTiles(p, organ)
+  const placing = placesCards(p)
+  const cardTiles = placing ? placedCardTiles(p, profile, organ) : usesBranchCards(p) && branchCardTiles(p, organ)
   const cardRand = cards && random(p.seed + 31847)
   const fruit = !extra && (organ === 'apple' || organ === 'citrus')
   const plumes =
@@ -1692,6 +1723,8 @@ function growBase(recipe) {
       variant = Number(base.y / h + 0.7 * Math.hypot(base.x, base.z) / (h * p.spread) + 0.3 * (roll - 0.5) > profile.sunTile)
     if (p.legacyBranchCards) {
       if (cards && variant === 1) variant = 0
+    } else if (placing) {
+      if (cardTiles.includes(variant)) variant = variant < 2 || cardTiles.includes(2) ? 0 : 2
     } else if (cardTiles) variant = variant < 2 || cardTiles.includes(2) ? 0 : cardTiles.includes(3) ? 2 : variant
     const organTile = variant >= 2 && (blossoms || (organAtlas && p.organ === 'native'))
     if (turn && !blossom && !organTile) turn(base, roll, color, shade)
@@ -1794,14 +1827,33 @@ function growBase(recipe) {
       }
     leaves++
   }
-  const cardViews = [], cardLengths = [], middle = new V(0, 0.3 * h, 0)
+  // Usual number of leaves on a shoot.
+  const sprayLeaves = (multiplier) =>
+    (p.density / p.leafSpacing) *
+      response.spacing *
+      (nativeBoughs && (giant || dawn)
+        ? 13
+        : (nativeBoughs && (larch || redwood || bald)) || spruce
+          ? 9
+          : oak
+            ? 19
+            : 17) *
+      multiplier *
+      (profile.dense ?? 1)
+  // The needles of a full crown shade each other. On a card they lie in one sheet.
+  const cardTone = bush ? (p.branchCards === 'crossed' ? 1.2 : 1.06)
+    : profile.spruce ? 0.66
+    : profile.branchlet ? ({ fir: 0.71, awl: 0.72, ranks: 0.62, coastal: 0.66, alternate: 0.72, opposite: 0.76, lance: 1, sequoia: 0.9 }[conifer.layout] ?? 0.82)
+    : profile.pine ? 0.95 : 1
+  const cardViews = [], cardLengths = [], cardCrowd = new Map(), middle = new V(0, 0.3 * h, 0)
   const bladeScale = bush ? bushBlade(p.species) : 1
-  function branchCard(line, tint, multiplier = 1) {
+  // `crowd` is the multiplier of the shoot of leaves that the card stands for.
+  function branchCard(line, tint, multiplier = 1, crowd = multiplier) {
     const base = line[0]
     const dir = line.at(-1).clone().sub(base)
     let length = dir.length()
     const density = p.density * multiplier * response.spacing / p.leafSpacing
-    const roll = leafRand(), shade = tint * (0.91 + leafRand() * 0.25)
+    const roll = leafRand(), shade = cardTone * tint * (0.91 + leafRand() * 0.25)
     // Short stems get a full branch now and then, and nothing in between.
     if (boughs && !line.bough && length) {
       if (leafRand() > 0.3) return
@@ -1844,6 +1896,7 @@ function growBase(recipe) {
         side.negate()
         shootNormal.negate()
       }
+      if (!bush) cardCrowd.set(leaves, sprayLeaves(crowd) / (p.branchCards === 'crossed' ? 2 : 1))
       attachBlade(base)
       placements.add(base, dir, side, size * w * 2, size, 'shoot')
       smoothNormal.copy(shootNormal).multiplyScalar(bush ? 0.6 : 0.45).addScaledVector(up, bush ? 0.5 : 0.81)
@@ -1861,8 +1914,25 @@ function growBase(recipe) {
       }
     }
   }
+  // One card where it was put: from its stem along `reach`, turned about it.
+  function placedCard(base, reach, { card, turn = 0, leafColour }) {
+    if (!cardTiles?.length || curvedFans || !p.density) return
+    const size = reach.length()
+    const [dir, side] = pieceFrame(reach.toArray(), turn).map((v) => new V(...v))
+    shootNormal.crossVectors(side, dir).normalize()
+    attachBlade(base)
+    placements.add(base, dir, side, size, size, 'card')
+    smoothNormal.copy(shootNormal).multiplyScalar(shootNormal.y < 0 ? -0.45 : 0.45).addScaledVector(up, 0.75)
+      .addScaledVector(dir, 0.2).normalize()
+    color.setScalar(1)
+    if (leafColour) {
+      const to = new T.Color(leafColour)
+      for (const c of ['r', 'g', 'b']) color[c] = min(4, to[c] / max(0.012, leafColor[c]))
+    }
+    bladeGrid(base, dir, side, size, 0.5, cardTiles[(card - 1) % cardTiles.length], true, false, 0)
+  }
   // `reach` is the longest leaflet the strip stands for.
-  function frondCard(line, { origin, tile, ...shape }) {
+  function frondCard(line, { origin, tile, leaflets, ...shape }) {
     if (!p.density) return
     tile ??= 1 + Math.floor(cardRand() * 3)
     attachBlade(origin)
@@ -1870,6 +1940,7 @@ function growBase(recipe) {
     const base = at(line, shape.start)
     const dir = line.at(-1).clone().sub(base).normalize()
     placements.add(base, dir, new V(-sin(shape.azimuth), 0, cos(shape.azimuth)), width, size, 'shoot')
+    if (leaflets) cardCrowd.set(leaves, leaflets)
     leaves++
   }
   const sprayBase = new V(),
@@ -1892,20 +1963,7 @@ function growBase(recipe) {
       ;[rng, leafRand] = saved
     }
     if (cards) return branchCard(line, tint, multiplier)
-    const count = Math.round(
-      (p.density / p.leafSpacing) *
-        response.spacing *
-        (nativeBoughs && (giant || dawn)
-          ? 13
-          : (nativeBoughs && (larch || redwood || bald)) || spruce
-            ? 9
-            : oak
-              ? 19
-              : 17) *
-        multiplier *
-        (profile.dense ?? 1) *
-        (1 + j() * 0.25),
-    )
+    const count = Math.round(sprayLeaves(multiplier) * (1 + j() * 0.25))
     const phase = leafRand() * 6.28
     const group =
       p.arrangement === 'opposite' ||
@@ -2606,11 +2664,11 @@ function growBase(recipe) {
         1,
         (0.1 + 0.32 * p.droop) * (1 - 0.75 * u),
       )
+      const pairs = Math.round(p.density * (42 + 3 * p.forks))
       if (strip) {
-        frondCard(rachis, { azimuth: a, origin, start: 0.105, reach: 3.3 * scale * p.leafSize, bank: (t) => u * 1.1 - 1.72 * p.droop - t * 0.3, light: 0.77 + 0.35 * u })
+        frondCard(rachis, { azimuth: a, origin, leaflets: 2 * pairs, start: 0.105, reach: 3.3 * scale * p.leafSize, bank: (t) => u * 1.1 - 1.72 * p.droop - t * 0.3, light: 0.77 + 0.35 * u })
         continue
       }
-      const pairs = Math.round(p.density * (42 + 3 * p.forks))
       for (let m = 0; m < pairs; m++) {
         for (const side of [-1, 1]) {
           const t = 0.105 + (0.89 * (m + leafRand())) / pairs
@@ -2647,11 +2705,11 @@ function growBase(recipe) {
         .multiplyScalar(length)
         .addScaledVector(up, lateralHeight * ((u - 0.54) * 0.44 + p.lift * 0.22 - p.droop * 0.16))
       const rachis = limb(origin, step, p.radius * 0.24, strip ? 9 : 18, strip ? 4 : 7, 1, 0.18 + 0.18 * p.droop)
+      const pairs = Math.round(p.density * (26 + 2 * p.forks))
       if (strip) {
-        frondCard(rachis, { azimuth: a, origin, start: 0.105, reach: 3.78 * scale * p.leafSize, bank: (t) => 0.26 - p.droop * (1.3 - t), light: 0.78 + 0.35 * u })
+        frondCard(rachis, { azimuth: a, origin, leaflets: 2 * pairs, start: 0.105, reach: 3.78 * scale * p.leafSize, bank: (t) => 0.26 - p.droop * (1.3 - t), light: 0.78 + 0.35 * u })
         continue
       }
-      const pairs = Math.round(p.density * (26 + 2 * p.forks))
       for (let m = 0; m < pairs; m++)
         for (let side of [-1, 1]) {
           const t = 0.105 + (0.891 * (m + leafRand())) / pairs,
@@ -3194,9 +3252,10 @@ function growBase(recipe) {
           willow ? 0.024 : silverBirch ? 0.21 : nativeBoughs ? -0.055 : 0.16,
           conifer ? 0.49 : 0,
         )
+        const crowd = (tipSpray ? 0.59 : willow ? 1.86 : p.shape === 'redbud' ? 0.32 : 1) * (0.4 + 0.6 * tipScale)
         if (cards) {
           if (p.cardAlignment) shoot.parentDirection = branch.at(-1).clone().sub(branch[0]).normalize()
-          branchCard(shoot, light, clipped && nearCut(p, shoot.at(-1)) ? 1.55 : 1)
+          branchCard(shoot, light, clipped && nearCut(p, shoot.at(-1)) ? 1.55 : 1, fork?.gum ? 1.22 : crowd)
           continue
         }
         const parasol = crownForm?.parasol
@@ -3222,7 +3281,7 @@ function growBase(recipe) {
             shoot,
             cluster,
             light,
-            (tipSpray ? 0.59 : willow ? 1.86 : p.shape === 'redbud' ? 0.32 : 1) * (0.4 + 0.6 * tipScale),
+            crowd,
             0,
             false,
             tipScale,
@@ -3335,13 +3394,30 @@ function growBase(recipe) {
     growSketch(p, branchLayout, branches, sketchAxes, {
       limb,
       at,
+      card: placedCard,
       stream(id, variation) {
         const seed = p.seed ^ Math.imul(id + 13, 104729) ^ Math.imul(variation + 37, 2654435761)
         rng = random(seed)
         leafRand = random(seed + 893)
         return random(seed + 1123)
       },
-      leaves(line, multiplier, start) {
+      leaves(line, multiplier, start, { leafSize = 1, leafColour } = {}) {
+        if (leafSize === 1 && !leafColour) return this.shoot(line, multiplier, start)
+        // One branch can carry larger, smaller or differently coloured leaves.
+        const usual = p.leafSize,
+          first = foliage.count
+        p.leafSize *= leafSize
+        try {
+          this.shoot(line, multiplier, start, conifer ? leafSize : 1)
+        } finally {
+          p.leafSize = usual
+        }
+        if (!leafColour) return
+        const to = new T.Color(leafColour)
+        const shift = ['r', 'g', 'b'].map((c) => min(4, to[c] / max(0.012, leafColor[c])))
+        for (let i = first * 3; i < foliage.count * 3; i++) foliage.tint[i] *= shift[i % 3]
+      },
+      shoot(line, multiplier, start, extent = 1) {
         if (wood.count + foliage.count - originalVertices > 1250000)
           throw Error('Too many drawn shoots. Reduce side shoots or foliage on long branches.')
         if (curvedFans) {
@@ -3352,7 +3428,7 @@ function growBase(recipe) {
             .cross(Math.abs(dir.y) > 0.94 ? forward : up)
             .normalize()
           fanBlade(at(line, 1), dir, side, h * response.blade * 0.073 * multiplier, 1)
-        } else spray(line, line[Math.floor(line.length / 2)], 1.06, multiplier, start)
+        } else spray(line, line[Math.floor(line.length / 2)], 1.06, multiplier, start, false, extent)
       },
     })
     branchLayout.end = grids.length / 3
@@ -3390,6 +3466,7 @@ function growBase(recipe) {
     const remains = (end) => ids.subarray(0, end).filter((id) => id >= 0).length
     firstLimb = branchLayout.first = remains(firstLimb)
     branchLayout.end = remains(branchLayout.end)
+    if (branchLayout.sprays != null) branchLayout.sprays = remains(branchLayout.sprays)
     stubStart = Infinity
     keepLeaves((i) => sawn.leaves[i])
     follow(joins, (join) => ids[join.id] >= 0)
@@ -3597,7 +3674,16 @@ function growBase(recipe) {
   // Integrate canopy density in a coarse voxel field, then shade all vertices.
   const bladeStride = curvedFans ? 3 * (ribs + 1) * fanRows : 3 * (bladeCols + 1) * bladeRows
   const canopyLeafScale = adultGumLength ? adultGumLength / scale : p.leafSize
-  const vox = canopyDensity(foliage.pos, foliage.count * 3, bladeStride, h, canopyLeafScale ** 2 * 0.48)
+  const leafWeight = canopyLeafScale ** 2 * 0.48
+  // A card stands for a whole shoot of leaves. Shade the crown as much as those
+  // leaves would, all along the card. One leaf's worth lets the light through.
+  const vox = canopyDensity(foliage.pos, foliage.count * 3, bladeStride, h, leafWeight, cardCrowd.size && ((density, i) => {
+    const crowd = cardCrowd.get(i / bladeStride)
+    if (!crowd) return false
+    for (let row = 0; row < bladeRows; row++)
+      density[voxelAt(foliage.pos, i + 3 * (row * (bladeCols + 1) + 1), h)] += (crowd * leafWeight) / bladeRows
+    return true
+  }))
   const detailData =
     detail && leaves ? detailCanopy(p, foliage, leaves, bladeStride / 3, Batch, regions, bladeTriangles, curvedFans ? ribs : bladeCols) : null
   const strips = peelBark(p, wood, grids, branches, parent.reach)
@@ -3736,6 +3822,7 @@ function growBase(recipe) {
     crown.lodGrids = attached.grids
   }
   if (conifer) crown.userData.coniferShoots = true
+  if (strip) crown.userData.frondStrip = true
   if (cards) crown.userData.branchCards = strip || flatFans ? 'single' : p.branchCards
   if (
     cards ||

@@ -106,15 +106,17 @@ bool MatchesObjectsFolder(const ProcThreeTree::CatalogEntry& item,
 
     const std::string& k = item.Kind;
     const bool isMineralItem = (mineralNames.find(item.Name) != mineralNames.end());
+    const bool isLandformItem = (k == "rock" && item.Type == "Formation" && !isMineralItem);
+    const bool isProduceItem = (k == "produce");
     const bool isTree = (k == "tree");
     const bool isShrub = (k == "shrub");
     const bool isFlower = (k == "flower" || k == "herb" || k == "crop" ||
                            k == "ornamental" || k == "berry" || k == "plantation");
     const bool isFern = (k == "fern" || k == "grass" || k == "bamboo" || k == "marsh");
     const bool isFungi = (k == "fungus");
-    const bool isRock = (k == "rock" && !isMineralItem);
+    const bool isRock = (k == "rock" && !isMineralItem && !isLandformItem);
     const bool isPlant = isTree || isShrub || isFlower || isFern || isFungi;
-    const bool isNature = !isPlant && !isRock && !isMineralItem;
+    const bool isNature = !isPlant && !isRock && !isMineralItem && !isLandformItem && !isProduceItem;
 
     if (folderPath == "objects/plants") return isPlant;
     if (folderPath == "objects/plants/tree") return isTree;
@@ -122,9 +124,11 @@ bool MatchesObjectsFolder(const ProcThreeTree::CatalogEntry& item,
     if (folderPath == "objects/plants/flower") return isFlower;
     if (folderPath == "objects/plants/fern") return isFern;
     if (folderPath == "objects/plants/fungi") return isFungi;
-    if (folderPath == "objects/rocks-nature") return isRock || isMineralItem || isNature;
+    if (folderPath == "objects/rocks-nature") return isRock || isLandformItem || isMineralItem || isProduceItem || isNature;
     if (folderPath == "objects/rocks-nature/rock") return isRock;
+    if (folderPath == "objects/rocks-nature/landforms") return isLandformItem;
     if (folderPath == "objects/rocks-nature/minerals") return isMineralItem;
+    if (folderPath == "objects/rocks-nature/produce") return isProduceItem;
     if (folderPath == "objects/rocks-nature/nature") return isNature;
     return false;
 }
@@ -554,7 +558,9 @@ std::vector<Editor::VirtualLibraryFolder> ProcThreeTreeVirtualLibrary::GetFolder
     }};
     Editor::VirtualLibraryFolder rocksNature{"objects/rocks-nature", "Rocks & Nature", {
         {"objects/rocks-nature/rock", "Rocks", {}},
+        {"objects/rocks-nature/landforms", "Landforms", {}},
         {"objects/rocks-nature/minerals", "Minerals", {}},
+        {"objects/rocks-nature/produce", "Fruit & Vegetables", {}},
         {"objects/rocks-nature/nature", "Nature", {}},
     }};
     Editor::VirtualLibraryFolder objects{"objects", "Procedural Objects", {
@@ -629,7 +635,9 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
         if (folderPath == "objects/rocks-nature")
         {
             out.push_back({"presetlib://objects/rocks-nature/rock", "Rocks", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects/rocks-nature/landforms", "Landforms", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects/rocks-nature/minerals", "Minerals", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects/rocks-nature/produce", "Fruit & Vegetables", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://objects/rocks-nature/nature", "Nature", "Folder", {}, {}, {}, std::nullopt, true});
             return out;
         }

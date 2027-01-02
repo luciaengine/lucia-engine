@@ -20,8 +20,10 @@ import { finish } from './plants/finishes.js'
 import { specimenPresets } from './plants/specimens.js'
 import { naturePresets, isNature, natureLimits, natureRecipe } from './nature/catalog.js'
 import { countryNature } from './plants/countries/index.js'
-import { isRock, rockRules, rockLimits } from './rocks/catalog.js'
+import { isRock, rockRules, rockLimit } from './rocks/catalog.js'
 import { epiphyteSettings } from './epiphyte-settings.js'
+import { barkColours } from './bark-colours.js'
+import { cordSettings } from './cords.js'
 import { deadStubSettings } from './dead-stub-settings.js'
 import { cutColour } from './cut-wood.js'
 import { isFan, isFrond } from './plants/frond-cards.js'
@@ -37,7 +39,7 @@ import {
   plantPresets,
   plantKind,
   plantVariants,
-  cardLayouts, hasPatchCards,
+  cardLayouts, hasPatchCards, isFarmCrop,
 } from './plants/catalog.js'
 import { resolveSpecies } from './plants/names.js'
 // Foliage dimensions use the species' reference height in 10 m units.
@@ -2324,6 +2326,8 @@ export const options = {
   heightMode: ['natural', 'legacy'],
   planes: Object.keys(cardLayouts),
   patchCards: ['off', 'on'],
+  spines: ['mesh', 'texture'],
+  produceCut: ['whole', 'half', 'across', 'wedge', 'slice'],
   baseRoots: ['on', 'off'],
   detail: ['balanced', 'closeup'],
   shape: [
@@ -2373,7 +2377,7 @@ export function presetHeight(species) {
 }
 export function plantLimits(species, key) {
   if (isNature(species)) return natureLimits[key]
-  if (isRock(species)) return rockLimits[key]
+  if (isRock(species)) return rockLimit(species, key)
   if (plantKind[species]) {
     if (key === 'height') return plantKind[species] === 'shrub' ? [0.15, 6] : [0.08, 3]
     if (key === 'spread' && ['fern', 'crop'].includes(plantKind[species])) return [0.08, 2.4]
@@ -2403,7 +2407,7 @@ export function rules(input = {}) {
     result.rootSite = rootSiteSettings(input.rootSite)
   if (input.branchSketch != null && !result.asset && !result.planes) {
     const sketch = branchSketch(input.branchSketch)
-    if (sketch.trunk || sketch.branches.length) result.branchSketch = sketch
+    if (sketch.trunk || sketch.branches.length || sketch.sprays) result.branchSketch = sketch
   }
   if (input.images && ((!result.asset && !result.planes) || result.stemCount))
     result.images = textureSettings(input.images)
@@ -2516,11 +2520,16 @@ function baseRecipe(input) {
   }
   if (!plantKind[species] && input.epiphytes != null && input.epiphytes !== false)
     r.epiphytes = epiphyteSettings(input.epiphytes)
+  if (woody && input.barkColours != null && input.barkColours !== false)
+    r.barkColours = barkColours(input.barkColours)
+  if (woody && input.cords != null && input.cords !== false) r.cords = cordSettings(input.cords)
   if (!plantKind[species] && input.deadStubs != null && input.deadStubs !== false)
     r.deadStubs = deadStubSettings(input.deadStubs)
   if (!plantKind[species] && input.growth != null && input.growth !== false)
     r.growth = growthSettings(input.growth)
   if (input.phenology && phenologyId(species)) r.phenology = dateOptions(input.phenology)
+  // A detailed crop shares its sheet between leaves, skins and distant cards.
+  if (input.resolution === undefined && r.detail === 'closeup' && isFarmCrop(species)) r.resolution = 1024
   return r
 }
 export { random } from './random.js'

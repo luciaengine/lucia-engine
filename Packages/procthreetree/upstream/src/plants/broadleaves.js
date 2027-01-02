@@ -317,7 +317,7 @@ export const broadleaves = {
 
   'Flat-top Acacia': species(
     crown(1.08, 0.96, 0.99, 0.09),
-    wood('#685640', 1.25, 1.2, 0.089, 0.3),
+    wood('#48433e', 1.25, 1.3, 0.03, 0.3),
     leaflet(0.124, { pinnae: 10 }),
     { leafTwist: 0.16, spots: 0.07, veins: 0.72 },
   ),

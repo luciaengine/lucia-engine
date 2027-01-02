@@ -1,15 +1,17 @@
 import { projectedAtlas } from './crop-atlas.js'
 import { Vector3, Color } from 'three'
 import { cropSurfaces } from './crop-surfaces.js'
+import { cardBrush, cardPaint, forward, leafPicture, paintLeafCard } from './crop-cards.js'
 import { frame } from './surfaces.js'
 import { cropCover } from './crops.js'
 import { countryDraw } from './countries/index.js'
 import { growFlowers } from './flowers.js'
+import { usesPatchCards } from './catalog.js'
 
 const up = new Vector3(0, 1, 0),
   origin = new Vector3()
 const radial = frame(up)
-const { sin, cos, PI } = Math
+const { sin, cos, exp, PI } = Math
 const turn = 2.39996323
 const at = (point, dir, distance, dy = 0) =>
   point.clone().addScaledVector(dir, distance).addScaledVector(up, dy)
@@ -17,8 +19,41 @@ const shade = (c, f) => c.clone().multiplyScalar(f)
 
 // The geometry and cutout paths consume the same plant construction commands.
 // Only the brush changes. Card orientation, lean and spread are applied by growCards.
+const freshLeaf = (p) =>
+  new Color(p.leaf).lerp(
+    new Color('#cba052'),
+    p.variant === 'dry' ? 0.83 : p.variant === 'young' ? 0.13 : p.variant === 'ripe' ? 0.26 : 0,
+  )
+const silent = { tube() {}, blade() {} }
+// One side of a carrot leaf: fine, thread-like segments in three divisions, never flat leaflets.
+function feather({ tube, blade }, root, a, length, rise, green, rng, vary) {
+  const end = at(root, radial(a), length, rise)
+  tube(root, end, 0.003, 0.001, green, 4)
+  for (let k = 0; k < 7; k++) {
+    const pt = root.clone().lerp(end, 0.12 + k / 7.6)
+    for (const s of [-1, 1]) {
+      const long = 0.232 * length * (1 - (0.55 * k) / 7) * vary(0.4),
+        turnBy = a + s * (0.85 + 0.2 * rng())
+      for (const [bend, reach, lift] of [[0, 1, 0.5], [0.75, 0.66, 0.9], [-0.7, 0.62, 0.15]])
+        blade(pt, up, radial(turnBy + bend), long * reach, 0.0027, long * (lift - 0.35 * rng()), 0.006, shade(green, vary(0.36)), {
+          fold: 0.24, ripple: 0.08, rows: 2, cols: 1, shape: 0.4,
+        })
+    }
+  }
+}
+// A single leaf, laid flat with its stalk at the origin, for the picture on a leaf card.
+const flatLeaf = (p, style, colour) => (batch) => {
+  const brush = cropSurfaces(batch, { ...p, height: 1 })
+  const still = (rng) => () => rng
+  if (style === 'pinna') {
+    const wide = { ...brush, blade: (base, axis, d, l, r, ...rest) => brush.blade(base, axis, d, l, r * 6, ...rest), tube: (a, b, r, t, ...rest) => brush.tube(a, b, 0.012, 0.005, ...rest) }
+    const facing = Math.atan2(radial(0).dot(forward), radial(PI / 2).dot(forward))
+    feather(wide, origin.clone(), PI / 2 - facing, 1, 0, colour, still(0.5), () => 1)
+  } else brush.lamina(origin.clone(), forward, 1, 1, 0, 0, colour, style, 0)
+}
+
 function draw(brush, p, s, rng) {
-  const { tube, bead, blade, fruit, lamina, pod } = brush
+  const { tube, sweep, bead, blade, fruit, lamina, pod } = brush
   const { form: f, spread: w } = s
   const young = p.variant === 'young',
     dry = p.variant === 'dry'
@@ -27,10 +62,7 @@ function draw(brush, p, s, rng) {
     : 0
   const phase = rng() * PI * 2
   const vary = (range = 0.24) => 1 + (rng() - 0.5) * p.variation * range * 2
-  const green = new Color(p.leaf).lerp(
-    new Color('#cba052'),
-    dry ? 0.83 : young ? 0.13 : p.variant === 'ripe' ? 0.26 : 0,
-  )
+  const green = freshLeaf(p)
   const produce = new Color(p.tips)
     .lerp(green, young ? 0.82 : 0)
     .lerp(new Color('#d5af77'), dry ? 0.72 : 0)
@@ -266,36 +298,46 @@ function draw(brush, p, s, rng) {
     if (young) return
     const axis = new Vector3(0.65 * sin(phase), ripe ? -0.62 : 0.31, 1).normalize(),
       dir = frame(axis)
-    bead(top, axis, 0.093, 0.024, green, 18, 6)
-    const face = at(top, axis, 0.018)
-    for (let j = 0; j < 37; j++)
+    bead(top, axis, 0.088, 0.024, green, 18, 6)
+    // Pointed green bracts overlap behind the rays.
+    for (let j = 0; j < 26; j++)
+      blade(at(at(top, axis, -0.012), dir(j * turn), 0.052), axis, dir(j * turn), 0.058 * vary(), 0.0125, -0.006 - 0.012 * (j % 3), 0.012,
+        shade(green, 0.92 + 0.07 * (j % 3)), { rows: 6, cols: 2, shape: 0.6, fold: 0.3 })
+    const face = at(top, axis, 0.014)
+    const rays = 46
+    for (let j = 0; j < rays; j++) {
+      // Two rows of rays: the back row is longer and shows between the front ones.
+      const back = j % 2, d = dir((j * 2 * PI) / rays + 0.05 * (vary() - 1))
       blade(
-        at(face, dir(j * turn), 0.069),
+        at(at(face, axis, back ? -0.004 : 0.002), d, 0.07),
         axis,
-        dir(j * turn),
-        0.082 * vary(),
-        0.015,
-        vary() * 0.009,
-        0.017,
-        shade(produce, vary()),
-        { panel: 1, fold: 0.45 },
+        d,
+        (back ? 0.092 : 0.079) * vary(),
+        0.0135,
+        (vary() - 1) * 0.085 + (back ? -0.004 : 0.008),
+        0.013,
+        shade(produce, 0.92 + 0.16 * (vary() - 0.86)),
+        { panel: 1, fold: 0.42, shape: 0.62, torsion: 1.6 * (vary() - 1), rows: 9, tipColour: shade(produce, 0.88) },
       )
-    bead(face, axis, 0.081, 0.019, new Color('#532908'), 22, 8)
-    for (let j = 0; j < 160; j++) {
-      const t = Math.sqrt(j / 160)
-      const seed = at(at(face, dir(j * turn), 0.077 * t), axis, 0.019 * Math.sqrt(1 - t * t))
-      bead(seed, axis, 0.005, 0.005, new Color(t > 0.81 ? '#ab590b' : '#62370f'), 4, 3)
+    }
+    bead(face, axis, 0.079, 0.016, new Color('#3b220c'), 22, 8)
+    // Florets in a spiral: open and dusty with pollen outside, dark in the
+    // middle ring, still closed and greenish at the centre.
+    const florets = brush.pinna || brush.cards ? 150 : 330
+    for (let j = 0; j < florets; j++) {
+      const t = Math.sqrt((j + 0.5) / florets)
+      const seed = at(at(face, dir(j * turn), 0.079 * t), axis, 0.017 * Math.sqrt(1 - t * t) - 0.004 * exp(-t * t * 12))
+      const open = t > 0.8, core = t < 0.34
+      const c = new Color(open ? (j % 3 ? '#c4710f' : '#e39b1c') : core ? '#6d6a2a' : '#43260e')
+      const size = (open ? 0.0044 : core ? 0.0031 : 0.0037) * (330 / florets) ** 0.5
+      bead(seed, at(axis, dir(j * turn), open ? 0.42 : 0.1).normalize(), size, open ? 0.0085 : 0.0062, shade(c, 0.8 + 0.4 * ((j * 0.618) % 1)), 4, 3)
     }
   }
   // Curved internodes keep secondary branches attached at their actual nodes.
   function stem(base, end, r, tip, col, bow = 0.03, side = up, n = 5) {
     const point = (t) => at(base.clone().lerp(end, t), side, 4 * bow * t * (1 - t))
-    let prev = base
-    for (let i = 1; i <= n; i++) {
-      const next = point(i / n)
-      tube(prev, next, r + ((tip - r) * (i - 1)) / n, r + ((tip - r) * i) / n, col, 6)
-      prev = next
-    }
+    const steps = Array.from({ length: n + 1 }, (_, i) => i / n)
+    sweep(steps.map(point), steps.map((t) => r + (tip - r) * t), col, 6)
     return point
   }
   function broad(base, d, l, r, h, b, style = f, c = green) {
@@ -367,17 +409,10 @@ function draw(brush, p, s, rng) {
       stem(root, petiole, bush ? 0.026 : 0.014, 0.008, green, 0.057)
       broad(petiole, direction, l * vary(), l * 0.781, 0.08 - 0.213 * t, 0.125, style)
       if (!bush && j % 2 === 1) {
-        let prev = root
-        for (let m = 1; m <= 18; m++) {
-          const next = at(
-            at(root, direction, 0.011 * m),
-            d,
-            0.038 * sin(m * 0.74),
-            0.045 * (1 - cos(m * 0.74)),
-          )
-          tube(prev, next, 0.003, 0.0023, green, 4)
-          prev = next
-        }
+        const curl = Array.from({ length: 19 }, (_, m) =>
+          at(at(root, direction, 0.011 * m), d, 0.038 * sin(m * 0.74), 0.045 * (1 - cos(m * 0.74))))
+        sweep(curl, curl.map((_, m) => 0.0034 - 0.0001 * m), green, 4)
+        const prev = curl.at(-1)
         if (j === 3) bud(prev, at(up, d, 0.35).normalize(), melon ? 0.038 : 0.072, new Color('#ffbf0b'))
       }
     }
@@ -611,17 +646,9 @@ function draw(brush, p, s, rng) {
         const tip = pinnate(node, angle, w * 0.279, pairs, w * size, f, terminal)
         if (pea) {
           broad(node, radial(angle - 0.75), 0.081, 0.048, 0.054, 0.023, 'pea')
-          let prev = tip
-          for (let m = 1; m <= 19; m++) {
-            const next = at(
-              at(tip, d, 0.004 * m),
-              dir,
-              0.023 * sin(0.66 * m),
-              m * 0.004 + 0.022 * (1 - cos(m * 0.66)),
-            )
-            tube(prev, next, 0.0018, 0.0013, green, 4)
-            prev = next
-          }
+          const curl = Array.from({ length: 20 }, (_, m) =>
+            at(at(tip, d, 0.004 * m), dir, 0.023 * sin(0.66 * m), m * 0.004 + 0.022 * (1 - cos(m * 0.66))))
+          sweep(curl, curl.map((_, m) => 0.002 - 0.00004 * m), green, 4)
         }
       }
       if (young) continue
@@ -770,20 +797,9 @@ function draw(brush, p, s, rng) {
       for (let j = 0; j < 8; j++) {
         const root = path(0.31 + (0.66 * j) / 8)
         for (const sign of [-1, 1]) {
-          const side = radial(a + sign * 1.17)
-          const length = 0.215 * (1 - j / 10) * vary(0.28)
-          const end = at(root, side, length, 0.068)
-          tube(root, end, 0.003, 0.001, green, 4)
-          // Fine, thread-like segments in three divisions, never flat leaflets.
-          for (let k = 0; k < 7; k++) {
-            const pt = root.clone().lerp(end, 0.12 + k / 7.6)
-            for (const s of [-1, 1]) {
-              const long = 0.05 * (1 - (0.55 * k) / 7) * vary(0.4),
-                turnBy = a + sign * 1.17 + s * (0.85 + 0.2 * rng())
-              for (const [bend, reach, lift] of [[0, 1, 0.5], [0.75, 0.66, 0.9], [-0.7, 0.62, 0.15]])
-                leaf(pt, radial(turnBy + bend), long * reach, 0.0027, long * (lift - 0.35 * rng()), 0.006, { rows: 2, cols: 1, shape: 0.4 })
-            }
-          }
+          const length = 0.215 * (1 - j / 10) * vary(0.28), turnTo = a + sign * 1.17
+          if (brush.pinna) brush.pinna(root, radial(turnTo), length, 0.068, green)
+          feather(brush.pinna ? silent : brush, root, turnTo, length, 0.068, green, rng, vary)
         }
       }
       return
@@ -818,10 +834,34 @@ function draw(brush, p, s, rng) {
 
 const cropHeightScale = (p) => p.variant === 'young' ? 0.69 : 1
 
-export function growCrop(p, batch, rng) {
+// The seam of a closed skin repeats its first column. Share the light across it.
+function weld(geometry, grids) {
+  const { array } = geometry.attributes.normal
+  let start = 0
+  for (let k = 0; k < grids.length; k += 3) {
+    const rows = grids[k], cols = grids[k + 1]
+    if (grids[k + 2] & 8192)
+      for (let j = 0; j <= rows; j++) {
+        const a = 3 * (start + j * (cols + 1)), b = a + 3 * cols
+        const sum = [0, 1, 2].map((i) => array[a + i] + array[b + i]), size = Math.hypot(...sum) || 1
+        for (let i = 0; i < 3; i++) array[a + i] = array[b + i] = sum[i] / size
+      }
+    start += (rows + 1) * (cols + 1)
+  }
+}
+
+// `light` keeps stems and fruit solid but puts every leaf on a card.
+export function growCrop(p, batch, rng, light = usesPatchCards(p)) {
   if (countryDraw[p.species]) return growFlowers(p, batch, rng)
-  const s = cropCover[p.species]
-  const leaves = draw(cropSurfaces(batch, p), p, s, rng)
+  const s = cropCover[p.species], grids = []
+  const style = leafPicture(s.form)
+  let brush = cropSurfaces(batch, p, { grids, light })
+  if (light && style) {
+    const green = freshLeaf(p)
+    brush = { ...cardBrush(brush, { style, green, grids, vertex: brush.vertex, drawFlat: flatLeaf(p, style, green) }), cards: true }
+    if (style !== 'pinna') delete brush.pinna
+  }
+  const leaves = draw(brush, p, s, rng)
   const foliage = batch.geometry()
   const position = foliage.attributes.position
   const width = p.spread / s.spread
@@ -830,11 +870,19 @@ export function growCrop(p, batch, rng) {
     position.setXYZ(i, position.getX(i) * width + p.lean * y, y, position.getZ(i) * width)
   }
   foliage.computeVertexNormals()
+  weld(foliage, grids)
   foliage.computeBoundingSphere()
+  if (light) foliage.lodGrids = new Uint16Array(grids)
   return { foliage, leaves }
 }
 
-export function paintCrop(out, p, s, rng, views) {
-  const batch = projectedAtlas(out, p, s.spread, views, null, cropHeightScale(p))
+export function paintCrop(out, p, s, rng, views, surface) {
+  const batch = projectedAtlas(out, p, s.spread, views, surface, cropHeightScale(p))
   draw(cropSurfaces(batch, { height: 1 }), p, s, rng)
+}
+
+// Add the picture of a single leaf to the surface panels.
+export function paintCropLeaf(out, p, form) {
+  const style = leafPicture(form)
+  if (style) paintLeafCard(out, p, style, flatLeaf(p, style, cardPaint(freshLeaf(p))))
 }

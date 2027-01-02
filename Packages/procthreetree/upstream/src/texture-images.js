@@ -11,10 +11,13 @@ export const channels = {
   opacity: 'Opacity',
 }
 
+// A tree can hold three pictures of a branch. The first one fills in for the others.
+export const cardTargets = ['card', 'card2', 'card3']
+
 export function textureSettings(images) {
   const result = {}
   let bytes = 0
-  for (const target of ['bark', 'leaf', 'card', 'cut']) {
+  for (const target of ['bark', 'leaf', ...cardTargets, 'cut']) {
     if (!images[target]) continue
     const maps = {}
     for (const key of Object.keys(channels)) {

@@ -321,8 +321,8 @@ See the [MIT license and copyright notice](Licenses/AllWeatherJS.txt) and
 
 Lucia Engine vendors the procedural tree, plant, grass, hanging-plant, rock, forest-planning,
 and local English tree-prompt modules from
-[SamG-Coder/ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree/tree/1f01a078431417b9f16c0e23292354a81f133fa9)
-(`v2.27.0`) under `Packages/procthreetree/upstream/` with native Lucia UI, ECS runtime,
+[SamG-Coder/ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree/tree/cd8dfc89f6025c0b14b83dc206132b7f8542a41c)
+(`v2.34.0`) under `Packages/procthreetree/upstream/` with native Lucia UI, ECS runtime,
 GLSL shaders, and asset export. See [`Packages/procthreetree/UPSTREAM.md`](Packages/procthreetree/UPSTREAM.md)
 for sync instructions.
 

@@ -19,13 +19,41 @@ export function strokeCurve(base, stroke, height, trunk = false) {
   return { points, length }
 }
 
-export function growSketch(p, layout, links, axes, { limb, at, leaves, stream }) {
+export function growSketch(p, layout, links, axes, tools) {
+  const { limb, at, stream } = tools
+  let look
+  const leaves = (line, amount, start) => tools.leaves(line, amount, start, look)
   const { trunk, branches } = p.branchSketch
   const h = layout.height
   const graph = branchHierarchy(links, layout)
   // Use the same branch, blade and collar writers as the species generator.
   // Each stroke has its own random streams. Editing a brush must never reseed
   // the trunk, subsequent strokes, or the leaves on their siblings.
+  // A shoot that leaves its branch, bends over and falls straight down.
+  function strand(base, normal, radius, brush, random) {
+    const drop = Math.min(base.y - 0.02 * h, brush.hang * h * (0.55 + 0.6 * random()))
+    if (drop < 0.012 * h) return
+    const out = normal.clone().setY(0)
+    if (out.lengthSq() < 0.01) out.set(Math.cos(6.28 * normal.x), 0, Math.sin(6.28 * normal.x))
+    out.setLength(Math.min(0.045 * h, 0.3 * drop) * (0.6 + 0.8 * random()))
+    const sway = random() * 6.28,
+      count = MathUtils.clamp(Math.round((drop / h) * 40), 5, 16)
+    const points = Array.from({ length: count + 1 }, (_, i) => {
+      const u = i / count,
+        s = 0.006 * h * u * Math.sin(5 * u + sway)
+      return base
+        .clone()
+        .addScaledVector(out, 1 - Math.exp(-6 * u))
+        .add(new V(s, -drop * (u - 0.13 * Math.sin(Math.PI * Math.min(1, 4 * u)) * (1 - u)), s))
+    })
+    const size = Math.max(0.0005 * h, Math.min(radius, 0.0022 * h))
+    const delta = points.at(-1).clone().sub(base)
+    const line = limb(base, delta, size, count, 4, 3, 0, 0.3, false, null, points)
+    const fac = brush.foliage
+    if (!fac) return
+    // Short twigs with leaves all along it keep the strand slim.
+    leaves(line, fac * MathUtils.clamp(drop / (0.05 * h), 0.6, 5), 0.1)
+  }
   function sprout(line, radius, length, brush, random, tree = false) {
     const count = brush.shoots
     const fac = brush.foliage
@@ -37,7 +65,9 @@ export function growSketch(p, layout, links, axes, { limb, at, leaves, stream })
     const point = (t) => at(line, MathUtils.clamp(t, 0, 1))
     for (let i = 0; i < count; i++) {
       const u = (i + 0.5 + (random() - 0.5) * 0.48) / count
-      const t = (tree ? 0.31 : 0.19) + u * (tree ? 0.65 : 0.79)
+      const t =
+        (tree ? (brush.from ?? 0.31) : 0.19) +
+        u * (tree ? (brush.from ? 0.96 - brush.from : 0.65) : 0.79)
       const base = point(t)
       const forward = point(t + 0.03)
         .sub(point(t - 0.03))
@@ -47,6 +77,10 @@ export function growSketch(p, layout, links, axes, { limb, at, leaves, stream })
         .cross(Math.abs(forward.y) > 0.93 ? front : up)
         .normalize()
         .applyAxisAngle(forward, phase + i * 2.39996 + (random() - 0.5) * 0.55)
+      if (brush.hang) {
+        strand(base, normal, radius * (tree ? 0.2 : 0.16) * (1 - 0.6 * u), brush, random)
+        continue
+      }
       const reach =
         brush.reach * length * (tree ? 0.45 : 0.33) * (0.8 + random() * 0.37) * Math.sqrt(1 - 0.78 * u)
       const direction = normal
@@ -103,11 +137,13 @@ export function growSketch(p, layout, links, axes, { limb, at, leaves, stream })
   }
   if (trunk) {
     const { line, radius } = axes[0]
+    look = trunk
     sprout(line, radius, new CatmullRomCurve3(line).getLength(), trunk, stream(0, trunk.variation), true)
     graph.extend(links.length / 3)
   }
   for (const branch of branches) {
     const random = stream(branch.id, branch.variation)
+    look = branch
     const host = axes[graph.resolve(branch)]
     const base = at(host.line, branch.t)
     const { points, length } = strokeCurve(base, branch, h)
@@ -130,5 +166,44 @@ export function growSketch(p, layout, links, axes, { limb, at, leaves, stream })
     )
     sprout(line, radius, length, branch, random)
     graph.extend(links.length / 3)
+  }
+  // Sprayed shoots come last and stay out of the hierarchy. Strokes can never
+  // hang on them, so spraying and erasing leaves every attachment in place.
+  layout.sprays = links.length / 3
+  for (const spray of p.branchSketch.sprays ?? []) {
+    const { parent, path, t, to, bare, card } = spray
+    look = spray
+    const host = axes[graph.resolve({ parent, path })]
+    const base = at(host.line, t)
+    const reach = new V(...to).multiplyScalar(h)
+    if (card) {
+      tools.card(base, reach, spray)
+      continue
+    }
+    const mark = Math.round((t + Math.abs(to[0]) * 7 + Math.abs(to[2]) * 13) * 99991)
+    const random = stream(1000003 + parent, mark)
+    reach.y = Math.max(-0.88 * base.y, reach.y)
+    const size = Math.max(h * 0.0005, Math.min(host.radius * 0.4, reach.length() * 0.02))
+    const shoot = limb(base, reach, size, 5, 5, 3, 0.1, 0.1)
+    const forward = reach.clone().normalize()
+    const side = forward
+      .clone()
+      .cross(Math.abs(forward.y) > 0.9 ? front : up)
+      .normalize()
+    const turn = random() * Math.PI * 2
+    for (let k = 0; k < 4; k++) {
+      const step = side
+        .clone()
+        .applyAxisAngle(forward, turn + k * 2.39996)
+        .multiplyScalar(0.8)
+        .addScaledVector(forward, 0.55 + random() * 0.4)
+        .normalize()
+        .multiplyScalar(reach.length() * (0.6 - 0.09 * k) * (0.8 + random() * 0.4))
+      const socket = at(shoot, 0.3 + k * 0.17)
+      step.y = Math.max(-0.85 * socket.y, step.y)
+      const twig = limb(socket, step, size * 0.45, 3, 3, 3, 0.09, 0.06)
+      if (!bare) leaves(twig, 1)
+    }
+    if (!bare) leaves(shoot, 1, 0.3)
   }
 }

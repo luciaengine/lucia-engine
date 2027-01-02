@@ -6,7 +6,7 @@ import { paintTussock } from './tussock.js'
 import { leafyShoots, seedHeads } from './seed-heads.js'
 import { paintFern } from './fern-geometry.js'
 import { cropFinish } from './crop-surfaces.js'
-import { paintCrop } from './crop-geometry.js'
+import { paintCrop, paintCropLeaf } from './crop-geometry.js'
 import { basalLeaves } from './field-flowers.js'
 import { seedHead } from './spikelets.js'
 import { flowerSurface } from './flower-surface.js'
@@ -857,6 +857,22 @@ export function paintGrassPatch(out, p, seed) {
   padCutouts(out)
 }
 
+// Crops paint their leaf and skin panels first, and the distant cards take
+// their pigment from those.
+function paintCropCards(out, p, preset, field, mesh) {
+  // Whole-plant cards alone leave no room for panels, so borrow a sheet of the same size.
+  const { n } = out
+  const sheet = mesh ? out : {
+    n, albedo: new Uint8ClampedArray(4 * n * n), orm: new Uint8ClampedArray(4 * n * n), height: new Float32Array(n * n),
+  }
+  flowerSurface(p, preset.form, sheet)
+  cropFinish(p, preset.form, field, sheet)
+  if (mesh) paintCropLeaf(out, p, preset.form)
+  const surface = { origin: n / 2, scale: n, stride: n, albedo: sheet.albedo, orm: sheet.orm }
+  paintCrop(out, p, preset, random(p.seed), mesh ? 3 : 4, surface)
+  padCutouts(out)
+}
+
 export function paintCover(p, field, tint, out) {
   if (!p.density) return
   const preset = cover[p.species]
@@ -876,7 +892,10 @@ export function paintCover(p, field, tint, out) {
     paintTussock(out, p, preset, random(p.seed), mesh ? 3 : 4)
   else if (Object.hasOwn(countryFlowers, p.species) || wildflowerProfile(p.species) || Object.hasOwn(wildPlans, p.species))
     paintWildflowers(out, p, preset, random(p.seed), mesh ? 3 : 4)
-  else if (plantKind[p.species] === 'crop') paintCrop(out, p, preset, random(p.seed), mesh ? 3 : 4)
+  else if (plantKind[p.species] === 'crop') {
+    paintCropCards(out, p, preset, field, mesh)
+    return
+  }
   else
     for (let id = 0; id < (mesh ? 3 : 4); id++) {
       const rng = random(p.seed + id * 19541)
@@ -888,6 +907,5 @@ export function paintCover(p, field, tint, out) {
     padCutouts(out)
   } else if (mesh) {
     flowerSurface(p, preset.form, out, plantKind[p.species] === 'grass')
-    if (plantKind[p.species] === 'crop' && !countryFlowers[p.species]) cropFinish(p, preset.form, field, out)
   }
 }

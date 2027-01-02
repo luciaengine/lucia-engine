@@ -1,6 +1,7 @@
 import { Vector3, Color } from 'three'
 import { flutterGrid, wispGrid } from '../leaf-wind.js'
 import { frame } from '../plants/surfaces.js'
+import { plainUV } from './cactus-skin.js'
 export const pi = Math.PI,
   tau = pi * 2,
   turn = pi * (3 - Math.sqrt(5))
@@ -17,22 +18,30 @@ const { sin, cos, abs, max, round, sqrt } = Math
 
 // Every surface is a regular grid with its own minimum sampling rate. U crosses
 // the leaf or wraps the stem. V follows growth. Keep the UV split but weld normals.
+const quarter = (tile, u, t) => [((tile % 2) + 0.024 + 0.952 * u) / 2, ((tile >> 1) + 0.024 + 0.952 * t) / 2]
 export function makeBrush(batch, p, m, rng) {
   const grids = [],
-    seams = []
+    seams = [],
+    poles = []
+  let hidden = false
   const close = p.detail === 'closeup',
     random = () => rng() * 2 - 1
   const base = colour(p.leaf),
     accent = colour(p.tips),
     phase = rng() * tau
+  // The skin of a cactus takes most of its atlas.
+  const place = m.kind === 'cactus' ? plainUV : quarter
   const varied = (c, k = 0.28) => shade(c, 1 + random() * p.variation * k)
   function patch(
     rows,
     cols,
     tile,
     sample,
-    { wrap = false, minRows = 1, minCols = 1, fine = false, flutter = false, wisp = false } = {},
+    { wrap = false, minRows = 1, minCols = 1, fine = false, flutter = false, wisp = false, area, capped = false, uv } = {},
   ) {
+    if (hidden) return
+    // A solid with its own texture layout names the part it covers: left, bottom, width and height.
+    if (area) uv = (u, t) => [area[0] + area[2] * u, area[1] + area[3] * t]
     const start = batch.count
     // Rows and columns use six bits each. Bits 12 and 13 mark fine details and closed cross sections.
     const flags = (fine ? 4096 : 0) | (wrap ? 8192 : 0) | (flutter ? flutterGrid : 0) | (wisp ? wispGrid : 0)
@@ -43,17 +52,13 @@ export function makeBrush(batch, p, m, rng) {
         const u = i / cols
         const [pt, c] = sample(wrap && i === cols ? 0 : u, t, j, i)
         const k = batch.count
-        batch.vertex(
-          pt,
-          up,
-          ((tile % 2) + 0.024 + 0.952 * u) / 2,
-          ((tile >> 1) + 0.024 + 0.952 * t) / 2,
-          c,
-        )
+        batch.vertex(pt, up, ...(uv ? uv(u, t, j) : place(tile, u, t)), c)
         if (j && i) batch.quad(k - cols - 2, k - cols - 1, k, k - 1)
       }
       if (wrap) seams.push(start + j * (cols + 1), start + j * (cols + 1) + cols)
     }
+    if (capped && capped !== 'end') poles.push([start, cols])
+    if (capped && capped !== 'start') poles.push([start + rows * (cols + 1), cols])
   }
   // Parallel transport prevents a sudden half turn near the vertical on elbowed stems.
   function sweep(
@@ -70,6 +75,7 @@ export function makeBrush(batch, p, m, rng) {
       minCols = 3,
       fine = false,
       flutter = false,
+      uv,
     } = {},
   ) {
     let centre, axis, side, other, r
@@ -94,8 +100,15 @@ export function makeBrush(batch, p, m, rng) {
         const point = sculpt ? sculpt(pt, centre, t, a, axis, side, other) : pt
         return [point, paint ? paint(t, a, c, point) : shade(c, 0.78 + 0.26 * t)]
       },
-      { wrap: true, minRows, minCols, fine, flutter },
+      { wrap: true, minRows, minCols, fine, flutter, uv },
     )
+  }
+  // Spines that the texture shows stay out of the mesh. They still take their
+  // random numbers, so the plant keeps its shape.
+  function thorns(draw) {
+    hidden = p.spines === 'texture'
+    draw()
+    hidden = false
   }
   function stem(a, b, r, s, c, opts = {}) {
     sweep(
@@ -249,7 +262,8 @@ export function makeBrush(batch, p, m, rng) {
       cy = p.mount ? 0 : min.y,
       cx = p.mount ? 0 : (min.x + max.x) / 2,
       cz = p.mount ? 0 : (min.z + max.z) / 2
-    const s = p.height / (max.y - min.y)
+    // A piece that was cut or stretched keeps the scale of the whole one.
+    const s = brush.scale ?? p.height / (max.y - min.y)
     const scale = s * p.spread * (p.variant === 'compact' ? 0.67 : p.variant === 'spreading' ? 1.42 : 1)
     for (let i = 0; i < pos.count; i++) {
       const y = (pos.getY(i) - cy) * s
@@ -266,15 +280,23 @@ export function makeBrush(batch, p, m, rng) {
       normal.setXYZ(a, ...vec)
       normal.setXYZ(b, ...vec)
     }
+    // All vertices of a closed end share one point, and so one normal.
+    for (const [start, cols] of poles) {
+      vec.set(0, 0, 0)
+      for (let i = 0; i <= cols; i++) vec.add(other.fromBufferAttribute(normal, start + i))
+      vec.normalize()
+      for (let i = 0; i <= cols; i++) normal.setXYZ(start + i, ...vec)
+    }
     g.computeBoundingBox()
     g.computeBoundingSphere()
     g.lodGrids = Uint16Array.from(grids)
     return { foliage: g, leaves: grids.length / 3 }
   }
-  return {
+  const brush = {
     patch,
     stem,
     sweep,
+    thorns,
     bead,
     blade,
     bloom,
@@ -289,4 +311,5 @@ export function makeBrush(batch, p, m, rng) {
     m,
     p,
   }
+  return brush
 }

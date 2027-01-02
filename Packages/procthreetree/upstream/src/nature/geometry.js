@@ -31,6 +31,7 @@ import { dewForms } from './dew.js'
 import { wildForms } from './wilds.js'
 import { newZealandScrubForms } from './new-zealand-scrub.js'
 import { alpineForms } from './new-zealand-alpine.js'
+import { produce } from './produce.js'
 const byForm = {
   ...fernForms,
   ...newZealandFerns,
@@ -71,11 +72,12 @@ const generators = {
   marine: water,
   aquatic: water,
   carnivorous: carnivores,
+  produce,
 }
 export function growNature(p, batch, rng) {
   const m = nature[p.species]
   const brush = makeBrush(batch, p, m, rng)
   const generate = byForm[m.form] ?? special[m.collection] ?? generators[m.kind]
-  generate(brush)
+  generate(brush, batch)
   return brush.finish()
 }

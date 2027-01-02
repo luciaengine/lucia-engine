@@ -1,13 +1,19 @@
 import { coralChannels } from './coral-pattern.js'
 import { nature } from './catalog.js'
+import { paintCactus } from './cactus-skin.js'
 import { morelPits } from './turned.js'
 import { leafCarpet } from './clipped.js'
 import { alpineParallel, woolRosettes } from './new-zealand-alpine.js'
+import { paintProduce } from './produce-texture.js'
 const { sin, cos, abs, exp, max, min, PI } = Math
 
 // Colours are in the mesh so stems, margins and flowers can share a single draw.
 // Four relief tiles for stem, lamina, petal and fruit. The border protects mip levels.
-export function paintNature(p, { noise, cells }, _, { n, albedo, orm, height }) {
+export function paintNature(p, field, _, buffers) {
+  if (nature[p.species].kind === 'cactus') return paintCactus(p, nature[p.species], field, buffers)
+  if (nature[p.species].kind === 'produce') return paintProduce(p, field, _, buffers)
+  const { noise, cells } = field,
+    { n, albedo, orm, height } = buffers
   const { kind, form, collection } = nature[p.species],
     timber = kind === 'debris' || form === 'drift',
     fungus = kind === 'fungus'
@@ -35,7 +41,7 @@ export function paintNature(p, { noise, cells }, _, { n, albedo, orm, height }) 
       ? 0.35
       : 1
   // Waxy skins, fleshy leaves and orchid petals have only a faint fine grain.
-  const waxy = ['cactus', 'succulent', 'epiphyte', 'tropical', 'ornamental', 'climber'].includes(kind)
+  const waxy = ['succulent', 'epiphyte', 'tropical', 'ornamental', 'climber'].includes(kind)
   const lobed = form === 'monstera' || form === 'split'
   const ribs = 6 + (p.seed % 8)
   for (let y = 0, k = 0; y < n; y++)
@@ -61,7 +67,7 @@ export function paintNature(p, { noise, cells }, _, { n, albedo, orm, height }) 
         shade += 0.3 * fibre + 0.12 * plate - 0.46 * furrow + 0.2 * warp
       } else if (tile === 0) {
         const fibre = noise(u + 0.017 * warp, v, 43, 5)
-        const crack = max(0, 0.35 - fibre) * (kind === 'cactus' ? 0.2 : waxy ? 0.6 : 1)
+        const crack = max(0, 0.35 - fibre) * (waxy ? 0.6 : 1)
         if (waxy) elevation -= 0.1 * fibre + 0.17 * warp + 0.08 * cloud
         elevation += 0.24 * fibre - (timber ? 1.16 : 0.36) * crack
         shade += (timber ? 0.21 : 0.11) * (fibre - 0.55) - crack * (timber ? 1.18 : 0.3)

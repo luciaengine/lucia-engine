@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { createMeshLOD, planTreeLODs } from './lod.js'
+import { createMeshLOD, lodSource, planTreeLODs } from './lod.js'
 import { isRigid } from './nature/catalog.js'
 import { proceduralModel } from './leaf-transforms.js'
 import { woodParts } from './wood-parts.js'
@@ -252,13 +252,15 @@ function bindStem(tree, stem, geometry) {
 
 // Build the rig before sampling woody LODs. The grid reducer carries the
 // four weights with the sampled vertices, so every level shares the bind pose.
-export function createTreeRig(tree, { maxBones = 64, profile = 'full' } = {}) {
+export function createTreeRig(tree, { maxBones = 64, profile = 'full', foliage = 'leaves' } = {}) {
   tree = proceduralModel(tree)
   if (isRigid(tree.recipe)) throw RangeError('Choose a tree or flexible plant to create a skeleton.')
   if (!Number.isInteger(maxBones) || maxBones < 8 || maxBones > 256)
     throw RangeError('Choose 8–256 bones.')
   if (!tree.stats.triangles) throw Error('Increase density before building a skeleton.')
-  const { factor } = planTreeLODs(tree, { profile, count: 1, system: 'none' }).levels[0]
+  const plan = planTreeLODs(tree, { profile, count: 1, system: 'none', foliage })
+  const { factor } = plan.levels[0]
+  tree = lodSource(tree, plan)
   const { woody, paths, joints } = layout(tree, maxBones)
   let source = tree
   if (woody) {
@@ -274,6 +276,7 @@ export function createTreeRig(tree, { maxBones = 64, profile = 'full' } = {}) {
       stats: tree.stats,
       parameters: tree.parameters,
       maps: tree.maps,
+      leafClusters: tree.leafClusters,
       children,
     }
   }

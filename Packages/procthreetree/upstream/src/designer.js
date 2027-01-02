@@ -154,7 +154,7 @@ export const integers = new Set([
   'whorlSize',
 ])
 export const designerOptions = {
-  branchCards: ['off', 'single', 'crossed'],
+  branchCards: ['off', 'placed', 'single', 'crossed'],
   cardSpan: ['shoot', 'branch'],
   cutBranches: ['keep', 'clear'],
   barkType: [

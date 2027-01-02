@@ -4,6 +4,7 @@ import { leafWind } from './leaf-wind.js'
 import { windUniforms, windShader, windShadows } from './wind.js'
 import { leafMapKeys, barkMapKeys, cutMapKeys } from './designer.js'
 import { isRigid } from './nature/catalog.js'
+import { produceLimits } from './nature/produce-catalog.js'
 import { conditionMaterial } from './conditions.js'
 import { isRock } from './rocks/catalog.js'
 import { isMineral } from './rocks/minerals/catalog.js'
@@ -181,6 +182,8 @@ export class ThreeJSTreeGen extends T.Group {
           'barkType',
           'weathering',
           'spots',
+          'spines',
+          ...(this.recipe.ageing === undefined ? [] : [...Object.keys(produceLimits), 'produceCut']),
           'roughness',
           'veins',
           'resolution',

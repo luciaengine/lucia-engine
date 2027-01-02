@@ -1,4 +1,5 @@
 import { v, up, polar, shift, shade, mix, colour, turn, pi, tau, origin, clamp } from './brush.js'
+import { cactusCoat, skinTint, skinUV } from './cactus-skin.js'
 import { pleated, areoles, spines, needle, strand, corolla, trumpet, pulp } from './organs.js'
 const { sin, cos, sqrt, abs, max, min, round } = Math
 export function cactus(b) {
@@ -22,6 +23,9 @@ export function cactus(b) {
     const woody = f === 'galapageia'
     const flowers = f === 'beavertail',
       ears = f === 'ears'
+    const coat = cactusCoat(b.m),
+      tinted = skinTint(b.p, coat),
+      foot = coat.foot * (0.4 + 1.5 * b.p.weathering)
     function pad(pt, a, tilt, size, depth) {
       const axis = polar(a, sin(tilt), cos(tilt)),
         side = polar(a, cos(tilt), -sin(tilt)),
@@ -30,9 +34,14 @@ export function cactus(b) {
         h = (flowers ? 0.29 : 0.245) * size,
         c = varied(base)
       const center = shift(pt, axis, h * 0.82)
+      // Rows of areoles lie 0.318 apart, or 0.2 on the dense coat. Two rows make
+      // one gap of the skin. Each pad shows another part of it.
+      const pitch = ears ? 0.4 : 0.636,
+        first = 40 + Math.floor(abs(sin(a * 57 + size * 91)) * coat.period)
+      const lump = a * 9 + size * 37
       function surface(t, u) {
         const z = sin(t),
-          r = radius * cos(t) * (1 + 0.17 * z)
+          r = radius * cos(t) * (1 + 0.17 * z) * (1 + 0.025 * sin(2 * u + 2.6 * z + lump) + 0.02 * sin(3 * u - 4 * z + lump))
         return shift(center, axis, h * z)
           .addScaledVector(side, r * cos(u))
           .addScaledVector(face, r * 0.235 * sin(u))
@@ -41,34 +50,45 @@ export function cactus(b) {
         close ? 20 : 12,
         close ? 28 : 16,
         3,
-        (u, t) => [surface((t - 0.5) * 3.135, u * tau), shade(c, 0.74 + 0.42 * t)],
-        { wrap: true, minRows: 5, minCols: 6 },
+        (u, t) => {
+          const pt = surface((t - 0.5) * 3.135, u * tau)
+          const cork = clamp(1.1 - pt.y / foot + 0.25 * sin(5 * tau * u + 11 * pt.y)) * min(1, 2.5 * b.p.weathering)
+          return [pt, tinted(c, 0.82 + 0.18 * t, 0.8 * cork)]
+        },
+        {
+          wrap: true,
+          minRows: 5,
+          minCols: 6,
+          uv: (u, t) => skinUV(coat, first + ((t - 0.5) * 3.135) / pitch, u),
+        },
       )
-      if (ears) {
-        // Tight diagonal rows of soft golden glochid tufts.
-        const gold = colour('#f0cf62')
-        for (let j = -6; j <= 6; j++)
-          for (let k = 0; k < 18; k++) {
-            const theta = ((k + 0.5 * (j & 1)) * tau) / 18
-            const at = surface(j * 0.2, theta),
-              out = shift(face.clone().multiplyScalar(Math.sign(sin(theta)) || 1), side, 0.5 * cos(theta)).normalize()
-            for (let i = 0; i < (close ? 5 : 3); i++) {
-              const q = i * 2.1 + k + j,
-                dir = shift(shift(out, side, 0.75 * cos(q)), axis, 0.75 * sin(q)).normalize()
-              needle(b, shift(at, dir, -radius * 0.012), dir, radius * 0.12, radius * 0.085, varied(gold), { fine: i > 0 })
+      b.thorns(() => {
+        if (ears) {
+          // Tight diagonal rows of soft golden glochid tufts.
+          const gold = colour('#f0cf62')
+          for (let j = -6; j <= 6; j++)
+            for (let k = 0; k < 18; k++) {
+              const theta = ((k + 0.5 * (j & 1)) * tau) / 18
+              const at = surface(j * 0.2, theta),
+                out = shift(face.clone().multiplyScalar(Math.sign(sin(theta)) || 1), side, 0.5 * cos(theta)).normalize()
+              for (let i = 0; i < (close ? 5 : 3); i++) {
+                const q = i * 2.1 + k + j,
+                  dir = shift(shift(out, side, 0.75 * cos(q)), axis, 0.75 * sin(q)).normalize()
+                needle(b, shift(at, dir, -radius * 0.012), dir, radius * 0.12, radius * 0.085, varied(gold), { fine: i > 0 })
+              }
             }
+        } else
+        for (let j = -3; j <= 3; j++)
+          for (let k = 0; k < 10; k++) {
+            const theta = ((k + 0.5 * (j & 1)) * tau) / 10,
+              at = surface(j * 0.318, theta)
+            bead(at, radius * 0.028, radius * 0.038, straw, {
+              cols: 4,
+              rows: 3,
+              fine: true,
+            })
           }
-      } else
-      for (let j = -3; j <= 3; j++)
-        for (let k = 0; k < 10; k++) {
-          const theta = ((k + 0.5 * (j & 1)) * tau) / 10,
-            at = surface(j * 0.318, theta)
-          bead(at, radius * 0.028, radius * 0.038, straw, {
-            cols: 4,
-            rows: 3,
-            fine: true,
-          })
-        }
+      })
       if (depth) {
         for (const sign of [-1, 1]) {
           if (depth === 1 && rng() < 0.3) continue
@@ -121,8 +141,9 @@ export function cactus(b) {
 
 // Barrel cacti. Sharp ribs carry overlapping spines on their crests.
 function globe(b) {
+  const coat = cactusCoat(b.m)
   const { base, accent, close, rng, random, varied, phase, m } = b
-  const { form: f, width: w, count: ribs } = m
+  const { form: f, width: w } = m
   const golden = f === 'barrel',
     hooked = f === 'fishhook',
     lily = f === 'globose',
@@ -131,38 +152,37 @@ function globe(b) {
   const path = (t) => v(0, body * (0.5 - 0.5 * cos(t * pi)), 0)
   const spine = colour(golden ? '#f6cd4b' : hooked ? '#b5533a' : lily ? '#a5825a' : '#c9a273')
   const pale = colour(golden ? '#ffe9a0' : hooked ? '#d9b08c' : '#e8dcc0')
-  const lines = pleated(b, path, (t) => w * max(0.02, sin(pi * t)) ** 0.66, varied(base), {
-    ribs,
+  const lines = pleated(b, path, (t) => w * max(0.02, sin(pi * t)) ** 0.66, varied(base), coat, {
     depth: golden ? 0.17 : lily ? 0.13 : 0.2,
     rows: golden ? 22 : 24,
-    ridge: mix(base, pale, golden ? 0.75 : 0.35),
-    tint: 0.7,
-    tone: (t, c) => shade(c, 0.78 + 0.34 * t),
+    warp: 0.018,
   })
   const width = w * (golden ? 0.022 : 0.017)
-  areoles(
-    lines,
-    golden ? 16 : hooked ? 13 : 11,
-    (a) => {
-      if (golden) {
-        const long = w * (0.2 + 0.06 * a.t)
-        spines(b, a, close ? 11 : 8, long, width, spine, { lean: 0.55, spin: a.j })
-        needle(b, a.pt, shift(a.out, a.along, -0.45).normalize(), long * 1.15, width * 1.4, pale, { fine: false, across: a.side })
-      } else if (hooked) {
-        spines(b, a, close ? 10 : 6, w * 0.17, width * 0.8, pale, { lean: 0.35, spin: a.j })
-        // The heavy central spine turns back on itself at the tip.
-        const reach = w * (0.24 + 0.05 * random())
-        strand(
-          b,
-          (t) => shift(a.pt, a.out, reach * sin(t * 2.3)).addScaledVector(a.along, reach * (0.38 * t - 0.62 * t ** 4)),
-          w * 0.034,
-          varied(spine),
-          { rows: 4, side: a.side, fine: false },
-        )
-      } else spines(b, a, close ? 9 : lily ? 5 : 6, w * (lily ? 0.09 : 0.2), width * (lily ? 0.8 : 1.25), spine, { lean: 0.6, spin: a.j })
-    },
-    0.1,
-    lily ? 0.92 : 0.955,
+  b.thorns(() =>
+    areoles(
+      lines,
+      golden ? 16 : hooked ? 13 : 11,
+      (a) => {
+        if (golden) {
+          const long = w * (0.2 + 0.06 * a.t)
+          spines(b, a, close ? 11 : 8, long, width, spine, { lean: 0.55, spin: a.j })
+          needle(b, a.pt, shift(a.out, a.along, -0.45).normalize(), long * 1.15, width * 1.4, pale, { fine: false, across: a.side })
+        } else if (hooked) {
+          spines(b, a, close ? 10 : 6, w * 0.17, width * 0.8, pale, { lean: 0.35, spin: a.j })
+          // The heavy central spine turns back on itself at the tip.
+          const reach = w * (0.24 + 0.05 * random())
+          strand(
+            b,
+            (t) => shift(a.pt, a.out, reach * sin(t * 2.3)).addScaledVector(a.along, reach * (0.38 * t - 0.62 * t ** 4)),
+            w * 0.034,
+            varied(spine),
+            { rows: 4, side: a.side, fine: false },
+          )
+        } else spines(b, a, close ? 9 : lily ? 5 : 6, w * (lily ? 0.09 : 0.2), width * (lily ? 0.8 : 1.25), spine, { lean: 0.6, spin: a.j })
+      },
+      0.1,
+      lily ? 0.92 : 0.955,
+    ),
   )
   if (melo) {
     // A felted white cylinder, crossed by dense red-brown bristles.
@@ -181,7 +201,9 @@ function globe(b) {
         side = t < 0.62
       const pt = side ? polar(a, w * 0.415, top + h * (t / 0.62)) : polar(a, w * 0.41 * sqrt((t - 0.62) / 0.38), top + h)
       const dir = side ? polar(a, 0.9, 0.55).normalize() : polar(a, 0.5 * sqrt((t - 0.62) / 0.38), 1).normalize()
-      needle(b, pt, dir, w * (0.075 + 0.04 * rng()), w * 0.02, varied(mix(accent, colour('#8e3a26'), rng() * 0.6)), { fine: i % 3 !== 0 })
+      const bristle = () => needle(b, pt, dir, w * (0.075 + 0.04 * rng()), w * 0.02, varied(mix(accent, colour('#8e3a26'), rng() * 0.6)), { fine: i % 3 !== 0 })
+      if ((i * 0.7548776662) % 1 < 0.35) bristle()
+      else b.thorns(bristle)
     }
     for (let i = 0; i < 9; i++) {
       const a = phase + i * turn,
@@ -228,8 +250,9 @@ function globe(b) {
 
 // Mammillaria. Radiating combs of pale spines on a cushion of fingers.
 function cushion(b) {
-  const { base, accent, close, rng, random, varied, phase, sweep, patch, m: { width: w, count } } = b
-  const ribs = 9
+  const { base, accent, close, rng, random, varied, phase, patch, m: { width: w, count } } = b
+  const coat = cactusCoat(b.m),
+    ribs = coat.ribs
   for (let i = 0; i < count; i++) {
     const a = i * turn + phase,
       reach = sqrt(i / count),
@@ -239,47 +262,48 @@ function cushion(b) {
     const path = (t) => polar(a, reach * (w * sqrt(count) * 0.91 + t * 0.32) + 0.026 * t * t, h * t)
     const rad = (t) => r * (0.91 + 0.09 * sin(pi * t)) * sqrt(max(0.0003, 1 - clamp((t - 0.903) / 0.097) ** 2))
     const parameter = (t) => (t < 0.8 ? (t * 0.903) / 0.8 : 0.903 + 0.097 * sin((t - 0.8) * pi * 2.5))
-    sweep((t) => path(parameter(t)), (t) => rad(parameter(t)), c, {
+    const lines = pleated(b, (t) => path(parameter(t)), (t) => rad(parameter(t)), c, coat, {
       cols: ribs * (close ? 4 : 3),
-      rows: close ? 46 : 29,
+      rows: 29,
       minRows: 15,
-      minCols: 9,
-      sculpt: (pt, o, t, a) => mix(o, pt, 0.938 + 0.073 * cos(ribs * a)),
-      paint: (t, a) => shade(c, 0.81 + 0.24 * t + 0.15 * cos(ribs * a)),
+      section: (a) => 0.938 + 0.073 * cos(ribs * a),
     })
-    for (let j = 1; j < 16; j++)
-      for (let k = 0; k < ribs; k++) {
-        const t = (j + 0.4 * (k % 2)) / 16,
-          a = (tau * k) / ribs
-        const pos = path(t).addScaledVector(polar(a), rad(t))
-        const side = polar(a + pi / 2),
-          out = polar(a),
-          radius = r * (0.35 + 0.11 * rng())
-        for (let z = 0; z < (close ? 12 : 7); z++) {
-          const q = z * turn + j
-          const dir = shift(polar(a + pi / 2, cos(q), sin(q)), out, 0.36)
-          const normal = shift(side.clone().multiplyScalar(-sin(q)), up, cos(q))
-          patch(1, 1, 0, (x, y) => [
-            shift(pos, dir, y * radius).addScaledVector(normal, (x - 0.5) * radius * (0.21 - 0.2 * y)),
-            shade(accent, 0.78 + y * 0.86),
-          ], { fine: true })
-        }
-      }
+    b.thorns(() =>
+      areoles(
+        lines,
+        15,
+        ({ pt: pos, out, side, along, j }) => {
+          const radius = r * (0.35 + 0.11 * rng())
+          for (let z = 0; z < (close ? 12 : 7); z++) {
+            const q = z * turn + j
+            const dir = shift(shift(side.clone().multiplyScalar(cos(q)), along, sin(q)), out, 0.36)
+            const normal = shift(side.clone().multiplyScalar(-sin(q)), along, cos(q))
+            patch(1, 1, 0, (x, y) => [
+              shift(pos, dir, y * radius).addScaledVector(normal, (x - 0.5) * radius * (0.21 - 0.2 * y)),
+              shade(accent, 0.78 + y * 0.86),
+            ], { fine: true })
+          }
+        },
+        0.05,
+        0.95,
+      ),
+    )
   }
 }
 
-// Ribs, rib depth, areoles on each rib, spines in each star, spine length
-// relative to the stem radius, spine colour and the tint of the crests.
+// Rib depth, clusters of 3D spines on each rib, spines in each cluster, their
+// length relative to the stem radius and their colour. The table in
+// cactus-skin.js holds what the mesh and the texture have in common.
 const coats = {
-  saguaro: [15, 0.2, 17, 4, 0.34, '#b9a07c', '#b7ae83'],
-  pipe: [13, 0.2, 13, 2, 0.42, '#4a3a2c', '#8f8a62'],
-  cereus: [8, 0.32, 13, 3, 0.5, '#6e5a48', '#a4ad8c'],
-  wool: [16, 0.12, 15, 0, 0, '#ece8df', '#cfd0c2'],
-  torch: [18, 0.1, 17, 4, 0.8, '#fbfaf2', '#e3e5da'],
-  mandacaru: [6, 0.42, 16, 5, 0.75, '#a3854f', '#9aa06c'],
-  pachycladus: [9, 0.28, 16, 5, 0.55, '#e2b04a', '#d9d0a0'],
-  thouarsii: [14, 0.2, 13, 3, 0.4, '#5d4a34', '#a9a878'],
-  nesioticus: [14, 0.16, 16, 5, 0.62, '#e6c574', '#c9a457'],
+  saguaro: [0.2, 17, 4, 0.34, '#b9a07c'],
+  pipe: [0.2, 13, 2, 0.42, '#4a3a2c'],
+  cereus: [0.32, 13, 3, 0.5, '#6e5a48'],
+  wool: [0.12, 15, 0, 0, '#ece8df'],
+  torch: [0.1, 17, 4, 0.8, '#fbfaf2'],
+  mandacaru: [0.42, 16, 5, 0.75, '#a3854f'],
+  pachycladus: [0.28, 16, 5, 0.55, '#e2b04a'],
+  thouarsii: [0.2, 13, 3, 0.4, '#5d4a34'],
+  nesioticus: [0.16, 16, 5, 0.62, '#e6c574'],
 }
 function columnar(b) {
   const { base, accent, close, rng, random, varied, phase, stem, bead, m: { form: f, width: w, count } } = b
@@ -291,63 +315,62 @@ function columnar(b) {
     mandacaru = f === 'mandacaru',
     blue = f === 'pachycladus',
     saguaro = f === 'saguaro'
-  const [ribs, depth, tiers, stars, reach, hex, ridgeHex] = coats[f]
-  const spine = colour(hex),
-    ridge = colour(ridgeHex)
+  const [depth, tiers, stars, reach, hex] = coats[f]
+  const coat = cactusCoat(b.m),
+    spine = colour(hex)
   function column(path, r, main, size = 1) {
     let c = varied(base, 0.2)
     if (lava) c = mix(c, colour('#8a6b3f'), main ? 0.25 : 0.6)
-    if (hairy || torch) c = mix(c, colour('#c4c8bb'), 0.6)
+    if (coat.pale) c = mix(c, colour('#c4c8bb'), coat.pale)
     const rad = (t) =>
       r *
       (jointed ? 0.907 - 0.172 * cos(8 * pi * t) : 0.9 + 0.1 * sin(pi * t)) *
       sqrt(max(0.0009, 1 - clamp((t - 0.93) / 0.07) ** 2))
     // Pack several rings onto the rounded crown rather than forming a cone.
     const parameter = (t) => (t < 0.8 ? (t * 0.93) / 0.8 : 0.93 + 0.07 * sin((t - 0.8) * pi * 2.5))
-    const lines = pleated(b, (t) => path(parameter(t)), (t) => rad(parameter(t)), c, {
-      ribs,
+    const lines = pleated(b, (t) => path(parameter(t)), (t) => rad(parameter(t)), c, coat, {
       depth,
       rows: round((saguaro ? (main ? 24 : 17) : lava ? 14 : apple || mandacaru ? 15 : 20) * (size < 0.7 ? 0.7 : 1)),
-      ridge,
-      tint: hairy || torch ? 0.8 : 0.55,
       tone: (t, col) =>
-        shade(blue ? mix(col, colour('#79b7c4'), 0.3 * t) : mandacaru ? mix(colour('#7b7358'), col, clamp(t * 4 + (main ? 0 : 0.6))) : col, 0.84 + 0.22 * t),
+        blue ? mix(col, colour('#79b7c4'), 0.3 * t) : mandacaru ? mix(colour('#7b7358'), col, clamp(t * 4 + (main ? 0 : 0.6))) : col,
     })
-    areoles(
-      lines,
-      close ? round(tiers * 1.5) : round(tiers * size),
-      (a) => {
-        if (hairy) {
-          // Long hair hangs down the stem and thickens towards the crown.
-          const n = a.t > 0.45 ? 7 : 5
-          for (let i = 0; i < n; i++) {
-            const long = r * (0.85 + 0.85 * a.t) * (0.7 + 0.6 * rng()),
-              lean = 0.9 * random(),
-              curl = random()
-            strand(
-              b,
-              (t) =>
-                shift(a.pt, a.out, r * (0.16 + 0.2 * i * 0.3) * sin(min(1, t * 1.6) * pi * 0.6))
-                  .addScaledVector(a.side, long * (lean * t * 0.45 + 0.1 * curl * sin(5 * t)))
-                  .addScaledVector(up, long * ((a.t > 0.9 ? 0.36 : 0.18) * sin(min(1, 2.2 * t) * pi * 0.5) - t * 0.98)),
-              r * 0.06,
-              varied(mix(spine, colour('#b9b2a2'), 0.35 * rng() * (1.1 - a.t)), 0.15),
-              { rows: 3, side: a.side, fine: i > 0 },
-            )
+    b.thorns(() =>
+      areoles(
+        lines,
+        close ? round(tiers * 1.5) : round(tiers * size),
+        (a) => {
+          if (hairy) {
+            // Long hair hangs down the stem and thickens towards the crown.
+            const n = a.t > 0.45 ? 7 : 5
+            for (let i = 0; i < n; i++) {
+              const long = r * (0.85 + 0.85 * a.t) * (0.7 + 0.6 * rng()),
+                lean = 0.9 * random(),
+                curl = random()
+              strand(
+                b,
+                (t) =>
+                  shift(a.pt, a.out, r * (0.16 + 0.2 * i * 0.3) * sin(min(1, t * 1.6) * pi * 0.6))
+                    .addScaledVector(a.side, long * (lean * t * 0.45 + 0.1 * curl * sin(5 * t)))
+                    .addScaledVector(up, long * ((a.t > 0.9 ? 0.36 : 0.18) * sin(min(1, 2.2 * t) * pi * 0.5) - t * 0.98)),
+                r * 0.06,
+                varied(mix(spine, colour('#b9b2a2'), 0.35 * rng() * (1.1 - a.t)), 0.15),
+                { rows: 3, side: a.side, fine: i > 0 },
+              )
+            }
+            return
           }
-          return
-        }
-        const long = r * reach * (torch ? 0.75 + 0.5 * a.t : 1)
-        spines(b, a, close ? stars + 3 : stars, long, r * (torch ? 0.05 : 0.055), spine, {
-          lean: torch ? 0.75 : 0.7,
-          spin: a.j * 1.3,
-          fine: !(torch && a.j % 2),
-        })
-        // White wool sits below the golden spines near the crown.
-        if (blue && a.t > 0.6) needle(b, a.pt, a.out, r * 0.2, r * 0.2, colour('#f4efe0'), { across: a.side })
-      },
-      0.02,
-      hairy || torch || lava ? 0.99 : 0.94,
+          const long = r * reach * (torch ? 0.75 + 0.5 * a.t : 1)
+          spines(b, a, close ? stars + 3 : stars, long, r * (torch ? 0.05 : 0.055), spine, {
+            lean: torch ? 0.75 : 0.7,
+            spin: a.j * 1.3,
+            fine: !(torch && a.j % 2),
+          })
+          // White wool sits below the golden spines near the crown.
+          if (blue && a.t > 0.6) needle(b, a.pt, a.out, r * 0.2, r * 0.2, colour('#f4efe0'), { across: a.side })
+        },
+        0.02,
+        hairy || torch || lava ? 0.99 : 0.94,
+      ),
     )
     if (torch)
       for (let i = 0; i < 4; i++) {

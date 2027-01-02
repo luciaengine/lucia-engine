@@ -1,5 +1,6 @@
 import { up, shift, shade, mix, pi, tau, clamp } from './brush.js'
 import { frame } from '../plants/surfaces.js'
+import { skinTint, skinUV } from './cactus-skin.js'
 const { sin, cos, abs, min, max, round, sqrt } = Math
 
 // Parts shared by the cacti, succulents, orchids and other tropical plants.
@@ -36,48 +37,86 @@ export function strand(b, path, width, c, { rows = 3, fine = true, side = up, fl
 }
 
 // A pleated stem with one vertex column on every crest and in every furrow.
-// It returns the crest lines, so the spines grow exactly on the ribs.
-export function pleated(b, path, radius, c, options) {
-  const { ribs, depth = 0.2, rows = 24, ridge = c, tint = 0.3, minRows = 10, tone } = options
+// The coat gives its ribs and the spacing of its areoles, which the texture
+// shares. It returns the crest lines, so the spines grow exactly on the bumps.
+export function pleated(b, path, radius, c, coat, options) {
+  const { depth = 0.2, rows = 24, minRows = 10, minCols = 9, cols, tone, warp = 0.038, section } = options
+  const { ribs, gap, period } = coat,
+    n = b.close ? round(rows * 1.5) : rows
+  // Measure the surface from ring to ring, over the rounded crown as well.
+  const run = [0]
+  let wide = radius(0)
+  for (let j = 1, at = path(0), r = wide; j <= n; j++) {
+    const next = path(j / n),
+      s = radius(j / n)
+    run.push(run[j - 1] + Math.hypot(next.distanceTo(at), s - r))
+    wide = max(wide, s)
+    at = next
+    r = s
+  }
+  // Slow swellings and lopsided bulges. Their phase comes from the size of the
+  // stem, so they do not disturb the random numbers of the rest of the plant.
+  const seed = b.phase + wide * 941 + run[n] * 577
+  const sway = (j) => run[j] / wide
+  const girth = (s) => 1 + warp * (1.3 * sin(0.83 * s + seed) + 0.9 * sin(1.9 * s + 2.3 * seed))
+  const bulge = (s, a) => 1 + warp * (0.8 * sin(a + 1.1 * s + seed) + 0.6 * sin(2 * a - 1.6 * s + 1.7 * seed) + 0.5 * sin(3 * a + 2.3 * s))
+  // Start at a different areole on every stem, so scars do not line up.
+  const first = Math.floor(abs(sin(seed) * 7919)) % period
+  const tier = run.map((s) => first + s / (gap * wide))
   const lines = Array.from({ length: ribs }, () => [])
-  const step = b.close ? 2 : 1
+  const tinted = skinTint(b.p, coat)
+  const foot = coat.foot * (0.4 + 1.5 * b.p.weathering)
   b.sweep(path, radius, c, {
-    rows: b.close ? round(rows * 1.5) : rows,
-    cols: ribs * 2 * step,
-    tile: 3,
+    rows: n,
+    cols: cols ?? ribs * (b.close ? 4 : 2),
+    uv: (u, t, j) => skinUV(coat, tier[j], u),
     minRows,
-    minCols: 9,
+    minCols,
     sculpt: (pt, o, t, a) => {
       const phase = (a * ribs) / tau,
-        valley = 1 - abs(2 * (phase - Math.floor(phase)) - 1)
-      const point = mix(pt, o, depth * valley ** 0.8)
+        valley = 1 - abs(2 * (phase - Math.floor(phase)) - 1),
+        j = round(t * n),
+        s = sway(j)
+      const point = mix(o, pt, (section ? section(a) : 1 - depth * valley ** 0.8) * girth(s) * bulge(s, a))
       const k = round(phase)
-      if (k < ribs && abs(phase - k) < 0.001) lines[k].push({ pt: point, o: o.clone() })
+      if (k < ribs && abs(phase - k) < 0.001) lines[k][j] = { pt: point, o: o.clone(), tier: tier[j] }
       return point
     },
-    paint: (t, a) => {
+    paint: (t, a, _, point) => {
       const phase = (a * ribs) / tau,
         valley = 1 - abs(2 * (phase - Math.floor(phase)) - 1)
-      const body = mix(c, ridge, tint * (1 - valley))
-      return shade(tone ? tone(t, body) : body, 1.06 - 0.4 * valley)
+      // The foot turns to brown cork, higher up on some sides than on others.
+      const ragged = 0.2 * sin(3 * a + seed) + 0.16 * sin(5 * a + 9 * point.y + seed) + 0.12 * sin(31 * point.y + 2 * a)
+      const cork = clamp(1.15 - point.y / foot + ragged) ** 1.3 * min(1, 2.5 * b.p.weathering)
+      return tinted(tone ? tone(t, c) : c, (0.86 + 0.14 * t) * (1 - 0.12 * valley) * (1 - 0.12 * cork), 0.9 * cork)
     },
   })
   return lines
 }
 
-// Visit evenly spaced areoles along the crest lines of a pleated stem.
+// Visit areoles along the crest lines of a pleated stem. The wanted number is
+// spread over the crest and every one moves to the nearest areole of the skin.
 export function areoles(lines, tiers, visit, from = 0.03, to = 0.985) {
   lines.forEach((line, k) => {
+    const odd = 0.5 * (k % 2),
+      end = line.length - 1
+    let last = -Infinity
     for (let j = 0; j < tiers; j++) {
-      const t = from + ((to - from) * (j + 0.5 * (k % 2))) / tiers
-      const x = t * (line.length - 1),
-        i = min(line.length - 2, Math.floor(x))
-      const pt = mix(line[i].pt, line[i + 1].pt, x - i),
-        out = pt.clone().sub(mix(line[i].o, line[i + 1].o, x - i))
+      const t = from + ((to - from) * (j + odd)) / tiers,
+        near = Math.floor(t * end)
+      const wanted = line[near].tier + (line[near + 1].tier - line[near].tier) * (t * end - near)
+      const site = max(last + 1, round(wanted - odd))
+      last = site
+      let i = 0
+      while (i < end - 1 && line[i + 1].tier < site + odd) i++
+      const x = (site + odd - line[i].tier) / (line[i + 1].tier - line[i].tier)
+      if (x < 0 || i + x > end * 0.995) continue
+      const pt = mix(line[i].pt, line[i + 1].pt, x),
+        out = pt.clone().sub(mix(line[i].o, line[i + 1].o, x))
       if (out.lengthSq() < 1e-9) continue
       const along = line[i + 1].pt.clone().sub(line[i].pt).normalize()
       out.addScaledVector(along, -out.dot(along)).normalize()
-      visit({ pt, out, along, side: along.clone().cross(out).normalize(), t, k, j })
+      visit({ pt, out, along, side: along.clone().cross(out).normalize(), t: (i + x) / end, k, j })
     }
   })
 }

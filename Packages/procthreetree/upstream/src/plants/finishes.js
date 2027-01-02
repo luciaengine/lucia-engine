@@ -10,7 +10,7 @@ const families = {
   lace: 'American Sycamore|Oriental Plane|Sycamore Maple|Kauri|Coihue',
   ribbon: 'Tasmanian Blue Gum|Mountain Ash Eucalypt',
   furrowed: 'Ghaf Tree',
-  plate: 'Mulga',
+  plate: 'Mulga|Flat-top Acacia',
   box: 'Yellow Box|Jarrah|Red Mangrove|Loop-root Mangrove',
   cork: 'Desert Oak|Cork Oak|Coast Banksia|Pau-terra|Holm Oak|Bur Oak',
   block:

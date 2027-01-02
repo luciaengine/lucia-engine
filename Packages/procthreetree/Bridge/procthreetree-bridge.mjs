@@ -61,12 +61,22 @@ import {
   cardLayouts,
   isCard,
   isRock,
+  isLandform,
+  landformShapes,
+  landformStones,
+  landformStructures,
   rockLimits,
+  planTreeLODs,
+  lodSource,
   getLeafTransforms,
   studyReference,
   compareStudy,
   grow,
 } from '../upstream/src/index.js'
+import { rockLimit, landformLimits } from '../upstream/src/rocks/catalog.js'
+import { produceLimits, produceCuts } from '../upstream/src/nature/produce-catalog.js'
+import { barkColourLimits } from '../upstream/src/bark-colours.js'
+import { cordLimits } from '../upstream/src/cords.js'
 import {
   isPatchMesh,
   isTreeMesh,
@@ -202,6 +212,12 @@ function buildCollectionsList() {
       push(key, titleCase(key), 'Minerals & ores', Object.keys(entry))
     }
   }
+  for (const key of ['produce', 'fruits', 'vegetableFruits', 'rootsHeads']) {
+    const entry = collections[key]
+    if (entry) {
+      push(key, titleCase(key), 'Fruit & vegetables', Object.keys(entry))
+    }
+  }
   for (const key of [
     'studyTaxa',
     'studyContext',
@@ -210,6 +226,7 @@ function buildCollectionsList() {
     'ferns',
     'crops',
     'formations',
+    'landforms',
     'rocks',
     'boulders',
     'stones',
@@ -247,7 +264,11 @@ function buildCollectionsList() {
 }
 
 function getBounds(key, recipe) {
-  if (recipe.asset === 'rock' && rockLimits[key]) return rockLimits[key]
+  if (recipe.asset === 'rock') {
+    const rl = rockLimit(recipe.species, key)
+    if (rl) return rl
+  }
+  if (produceLimits[key]) return produceLimits[key]
   if (limits[key]) return limits[key]
   if (plantLimits[key]) return plantLimits[key]
   if (designerLimits[key]) return designerLimits[key]
@@ -363,6 +384,35 @@ function getInspectorDescriptor(recipeJson) {
       sliderField('lean', 'Lean', recipe, 0.01, ''),
       sliderField('variation', 'Color variation', recipe, 0.01, ''),
     ]
+    if (kind === 'produce') {
+      if (recipe.produceCut !== undefined) {
+        fields.push(
+          choiceField(
+            'produceCut',
+            'Cut open',
+            recipe.produceCut,
+            produceCuts.map((c) => [c, c === 'half' ? 'Half, end to end' : c === 'across' ? 'Half, across' : titleCase(c)]),
+          ),
+        )
+        if (recipe.produceCut !== 'whole') {
+          fields.push(sliderField('cutAt', 'Cut position', recipe, 0.01, ''))
+          fields.push(sliderField('cutSize', 'Cut size', recipe, 0.01, ''))
+        }
+      }
+      for (const [k, label, step] of [
+        ['length', 'Length', 0.01],
+        ['girth', 'Thickness', 0.01],
+        ['taper', 'Taper', 0.01],
+        ['shoulder', 'Shoulders', 0.01],
+        ['bow', 'Bend', 0.01],
+        ['bumps', 'Unevenness', 0.01],
+        ['stem', 'Stalk length', 0.01],
+        ['hairs', 'Hair', 0.01],
+        ['tail', 'Root tail', 0.01],
+      ]) {
+        if (recipe[k] !== undefined) fields.push(sliderField(k, label, recipe, step, '', produceLimits[k]))
+      }
+    }
     if (recipe.stemCount) {
       fields.push(sliderField('stemCount', 'Stems', recipe, 1, ''))
       fields.push(sliderField('stemThickness', 'Stem diameter', recipe, 0.002, 'm'))
@@ -377,11 +427,28 @@ function getInspectorDescriptor(recipeJson) {
       title: 'Dimensions',
       open: true,
       fields: [
-        sliderField('height', 'Height', recipe, 0.001, 'm'),
+        sliderField('height', 'Height', recipe, isLandform(recipe.species) ? 0.1 : 0.001, 'm'),
         sliderField('width', 'Width / height', recipe, 0.01, ''),
         sliderField('depth', 'Depth / height', recipe, 0.01, ''),
       ],
     })
+    if (isLandform(recipe.species)) {
+      shapeSections.push({
+        id: 'formation',
+        title: 'Formation',
+        open: true,
+        fields: [
+          choiceField('formation', 'Base shape', recipe.formation, landformShapes.map((s) => [s, titleCase(s)])),
+          choiceField('structure', 'Rock type', recipe.structure, landformStructures.map((s) => [s, titleCase(s)])),
+          choiceField('stone', 'Stone', recipe.stone, landformStones.map((s) => [s, titleCase(s)])),
+          sliderField('blockSize', 'Block size', recipe, 0.05, ''),
+          sliderField('ledges', 'Ledges', recipe, 0.01, ''),
+          sliderField('taper', 'Taper', recipe, 0.01, ''),
+          sliderField('rubble', 'Rubble', recipe, 0.01, ''),
+          sliderField('opening', 'Arch opening', recipe, 0.01, ''),
+        ],
+      })
+    }
     const mineral = isMineral(recipe.species)
     const mineralLayout = mineral ? mineralLooks[recipe.species]?.layout : ''
     if (mineral && !['solid', 'nodule', 'twin'].includes(mineralLayout)) {
@@ -620,22 +687,49 @@ function getInspectorDescriptor(recipeJson) {
           sliderField('epiphytes.amount', 'Amount', { 'epiphytes.amount': e.amount }, 0.05, '', epiphyteLimits.amount),
         ],
       })
+      const cordsOn = Boolean(recipe.cords)
+      const c = recipe.cords || { depth: 0.6, twist: 1, count: 5 }
+      shapeSections.push({
+        id: 'cords',
+        title: 'Twisted wood cords',
+        open: cordsOn,
+        fields: [
+          toggleField('cords._enabled', 'Enable twisted cords', cordsOn),
+          sliderField('cords.depth', 'Depth', { 'cords.depth': c.depth }, 0.02, '', cordLimits.depth),
+          sliderField('cords.twist', 'Twist', { 'cords.twist': c.twist }, 0.05, '', cordLimits.twist),
+          sliderField('cords.count', 'Count', { 'cords.count': c.count }, 1, '', cordLimits.count),
+        ],
+      })
     }
   }
 
   // Material tab
   if (nature) {
+    const surfaceFields = [
+      colorField('leaf', 'Base color', recipe.leaf),
+      colorField('tips', 'Accent color', recipe.tips),
+      sliderField('roughness', 'Roughness', recipe, 0.01, ''),
+      sliderField('veins', 'Surface relief', recipe, 0.01, ''),
+      sliderField('variation', 'Color variation', recipe, 0.01, ''),
+    ]
+    if (kind === 'cactus') {
+      surfaceFields.push(sliderField('weathering', 'Weathering', recipe, 0.01, '', [0, 1]))
+      surfaceFields.push(
+        choiceField('spines', 'Spines', recipe.spines || 'mesh', [
+          ['mesh', '3D spines'],
+          ['texture', 'Painted spines'],
+        ]),
+      )
+    }
+    if (kind === 'produce') {
+      surfaceFields.push(sliderField('ageing', 'Ageing', recipe, 0.01, '', produceLimits.ageing))
+      surfaceFields.push(sliderField('dirt', 'Dirt', recipe, 0.01, '', produceLimits.dirt))
+    }
     materialSections.push({
       id: 'surface',
       title: 'Surface',
       open: true,
-      fields: [
-        colorField('leaf', 'Base color', recipe.leaf),
-        colorField('tips', 'Accent color', recipe.tips),
-        sliderField('roughness', 'Roughness', recipe, 0.01, ''),
-        sliderField('veins', 'Surface relief', recipe, 0.01, ''),
-        sliderField('variation', 'Color variation', recipe, 0.01, ''),
-      ],
+      fields: surfaceFields,
     })
   } else if (rock) {
     const mineral = isMineral(recipe.species)
@@ -693,6 +787,20 @@ function getInspectorDescriptor(recipeJson) {
         sliderField('roughness', 'Roughness', recipe, 0.01, ''),
       ],
     })
+    const bcOn = Boolean(recipe.barkColours)
+    const bc = recipe.barkColours || { footHeight: 0.18, patches: 0.35, patchSize: 1, patchLength: 2.4 }
+    materialSections.push({
+      id: 'barkColours',
+      title: 'Bark variation',
+      open: bcOn,
+      fields: [
+        toggleField('barkColours._enabled', 'Enable bark variation', bcOn),
+        sliderField('barkColours.footHeight', 'Foot height', { 'barkColours.footHeight': bc.footHeight }, 0.01, '', barkColourLimits.footHeight),
+        sliderField('barkColours.patches', 'Shed patches', { 'barkColours.patches': bc.patches }, 0.01, '', barkColourLimits.patches),
+        sliderField('barkColours.patchSize', 'Patch size', { 'barkColours.patchSize': bc.patchSize }, 0.05, '', barkColourLimits.patchSize),
+        sliderField('barkColours.patchLength', 'Patch length', { 'barkColours.patchLength': bc.patchLength }, 0.1, '', barkColourLimits.patchLength),
+      ],
+    })
     const foliageMat = [
       choiceField(
         'shape',
@@ -723,6 +831,10 @@ function getInspectorDescriptor(recipeJson) {
         ['closeup', 'Close-up'],
       ]),
       choiceField('resolution', 'Texture resolution', recipe.resolution, (options.resolution || [128, 256, 512, 1024, 2048, 4096]).map((v) => [v, `${v} × ${v}`])),
+      choiceField('_lodFoliage', 'Distant foliage', 'leaves', [
+        ['leaves', 'Single leaves'],
+        ['clusters', 'Leaf clusters'],
+      ]),
     ],
   })
   lodSections.push({
@@ -963,21 +1075,39 @@ function buildGeneratedAsset(recipeJson, optionsJson) {
   }
 
   const lods = []
-  if (wantLODs && !isRock(p)) {
+  let lodPlan = null
+  if (wantLODs && (!isRock(p.species) || isLandform(p.species))) {
     try {
-      const chain = createTreeLODChain(tree, { profile: opts.lodProfile || 'balanced' })
-      if (chain && Array.isArray(chain.children)) {
-        for (let i = 1; i < chain.children.length; i++) {
-          const child = chain.children[i]
-          if (!child.children || child.children.length < 2) continue
-          const lw = extractGeometry(child.children[0]?.geometry, false)
-          const lf = extractGeometry(child.children[1]?.geometry, true)
-          lods.push({
-            level: i,
-            wood: lw,
-            foliage: lf,
-          })
-        }
+      const rawProfile = opts.lodProfile || 'full'
+      const validProfile = rawProfile === 'game' || rawProfile === 'mobile' ? rawProfile : 'full'
+      const lodOpts = {
+        profile: validProfile,
+        count: opts.lodCount ?? 3,
+        system: 'none',
+        foliage: opts.lodFoliage || 'leaves',
+      }
+      if (Array.isArray(opts.lodDetails) && opts.lodDetails.length > 0) {
+        lodOpts.details = opts.lodDetails
+      }
+      const plan = planTreeLODs(tree, lodOpts)
+      lodPlan = plan
+      const base = lodSource(tree, plan)
+      if (wantMaps && base !== tree && base.maps?.leaf) {
+        leafMaps = extractMaps(base.maps.leaf)
+      }
+      for (const level of plan.levels) {
+        if (level.level === 0) continue
+        if (level.impostor) continue
+        const child = createMeshLOD(base, level.factor)
+        const lw = extractGeometry(child.children?.[0]?.geometry, false)
+        const lf = extractGeometry(child.children?.[1]?.geometry, true)
+        lods.push({
+          level: level.level,
+          factor: level.factor,
+          clusters: Boolean(level.clusters),
+          wood: lw,
+          foliage: lf,
+        })
       }
     } catch {
       // Some specialty nature/card models skip multi-level LOD chains.
@@ -1025,6 +1155,8 @@ function buildGeneratedAsset(recipeJson, optionsJson) {
       !p.leafRounding
     ),
     isRock: p.asset === 'rock',
+    isLandform: isLandform(p.species),
+    isProduce: kind === 'produce',
     isNature: p.asset === 'nature',
     isRigid: Boolean(isRigid(p)),
     isCard: Boolean(isCard(p.species)),
@@ -1053,6 +1185,7 @@ function buildGeneratedAsset(recipeJson, optionsJson) {
     lods,
     colliders,
     materialParams,
+    lodPlan,
     stats: {
       leaves: tree.stats?.leaves ?? 0,
       woodVertices: wood.vertexCount,
@@ -1175,7 +1308,7 @@ let cachedPredict = null
 
 const bridge = {
   getVersion() {
-    return upstreamPkg.version || '2.27.0'
+    return upstreamPkg.version || '2.34.0'
   },
 
   getCatalogMeta() {

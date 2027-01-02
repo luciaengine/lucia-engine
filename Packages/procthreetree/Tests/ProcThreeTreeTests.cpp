@@ -59,11 +59,11 @@ TEST_F(ProcThreeTreeTest, LoadsBundleAndReportsFullCatalog)
     std::string err;
     const std::string version = ProcThreeTreeRuntime::Get().GetVersion(err);
     ASSERT_TRUE(err.empty()) << err;
-    EXPECT_EQ(version, "2.27.0");
+    EXPECT_EQ(version, "2.34.0");
 
     CatalogMeta meta{};
     ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetCatalogMeta(meta, err)) << err;
-    EXPECT_GE(meta.Total, 2237u);
+    EXPECT_GE(meta.Total, 2290u);
     EXPECT_FALSE(meta.Kinds.empty());
     EXPECT_GT(meta.Collections.size(), 20u);
     EXPECT_FALSE(meta.HangingPlants.empty());
@@ -878,7 +878,12 @@ TEST_F(ProcThreeTreeTest, CatalogThumbnailSlotMappingAndAtlasFiles)
     ASSERT_TRUE(slot2236.has_value());
     EXPECT_EQ(slot2236->Page, 3);
     EXPECT_EQ(slot2236->AtlasClass, "ptt-catalog-atlas-3");
-    EXPECT_FALSE(TryResolveCatalogThumbSlot(2237).has_value());
+
+    const auto slot2289 = TryResolveCatalogThumbSlot(2289);
+    ASSERT_TRUE(slot2289.has_value());
+    EXPECT_EQ(slot2289->Page, 3);
+    EXPECT_EQ(slot2289->AtlasClass, "ptt-catalog-atlas-3");
+    EXPECT_FALSE(TryResolveCatalogThumbSlot(2290).has_value());
 
     const auto last = TryResolveCatalogThumbSlot(kCatalogThumbCatalogCount - 1);
     ASSERT_TRUE(last.has_value());

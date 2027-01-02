@@ -30,7 +30,7 @@ function split(geometry) {
 
 function endMaterial(maps) {
   if (!materials.has(maps)) {
-    const { albedo, normal, orm } = maps
+    const { albedo, normal, orm, emissive } = maps
     materials.set(maps, new MeshStandardMaterial({
       name: 'cut',
       map: albedo,
@@ -38,6 +38,7 @@ function endMaterial(maps) {
       roughnessMap: orm,
       metalnessMap: orm,
       aoMap: orm,
+      ...(emissive && { emissiveMap: emissive, emissive: 0xffffff }),
       metalness: 1,
       side: DoubleSide,
       vertexColors: true,

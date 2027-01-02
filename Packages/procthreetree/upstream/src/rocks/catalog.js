@@ -1,3 +1,4 @@
+import { isLandform, landformHeight, landformLimits, landformPresets, landformShapes, landformStones, landformStructures, stoneLook } from './landforms/catalog.js'
 import { isMineral, mineralLimits, mineralPresets } from './minerals/catalog.js'
 
 // Dimensions in metres. Width and depth are ratios to height. Habitat tags
@@ -48,7 +49,10 @@ export const rockLimits = {
   relief: [0, 2],
   seed: [0, 999999],
   ...mineralLimits,
+  ...landformLimits,
 }
+export const rockLimit = (species, key) => (key === 'height' && isLandform(species) ? landformHeight : rockLimits[key])
+const landformOptions = { formation: landformShapes, structure: landformStructures, stone: landformStones }
 export const rockPresets = Object.freeze(
   Object.fromEntries(
     rows.map(
@@ -100,7 +104,7 @@ export const rockPresets = Object.freeze(
   ),
 )
 // Minerals share the rock pipeline, its finishes and its single material.
-export const isRock = (name) => Object.hasOwn(rockPresets, name) || isMineral(name)
+export const isRock = (name) => Object.hasOwn(rockPresets, name) || isMineral(name) || isLandform(name)
 export function rockRecords(start, modelDates, formationStart) {
   return rows.map(([name, family, pattern, locations], i) => {
     const type = i < 8 ? 'Boulder' : i < 14 ? 'Stone' : i < 20 ? 'Pebble' : 'Formation'
@@ -137,16 +141,18 @@ export function rockRecords(start, modelDates, formationStart) {
   })
 }
 export function rockRules(input, options) {
-  const result = { ...(rockPresets[input.species] ?? mineralPresets[input.species]) }
+  const result = { ...(rockPresets[input.species] ?? mineralPresets[input.species] ?? landformPresets[input.species]) }
+  // Another stone brings its own colours, unless the recipe sets them.
+  if (landformStones.includes(input.stone) && result.stone && input.stone !== result.stone) Object.assign(result, stoneLook(input.stone))
   for (const key of Object.keys(result)) {
     const value = input[key]
     if (value === undefined || ['asset', 'species', 'pattern'].includes(key)) continue
     if (Object.hasOwn(rockLimits, key)) {
       if (!Number.isFinite(value)) throw Error('Invalid ' + key)
-      const [lo, hi] = rockLimits[key]
+      const [lo, hi] = rockLimit(input.species, key)
       result[key] = Math.max(lo, Math.min(hi, key === 'seed' ? Math.round(value) : value))
     } else {
-      const choices = key === 'variant' ? rockVariants : options[key]
+      const choices = key === 'variant' ? rockVariants : (landformOptions[key] ?? options[key])
       if (
         choices ? !choices.includes(value) : typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)
       )

@@ -195,7 +195,7 @@ export const foliageProfiles = {
   Pōhutukawa: simple(0.24, 'oblong', 10),
   'Apple Tree': simple(0.34, 'ovate', 10, 25),
   'Sweet Orange': simple(0.29, 'ellipse', 9, 6),
-  'Weeping Willow': simple(0.1, 'pointed', 18, 35, 0.08),
+  'Weeping Willow': { ...simple(0.1, 'pointed', 18, 35, 0.08), strand: 0.09 },
   'River Red Gum': simple(0.093, 'lance', 24, 0, 0.27),
   'Rainbow Eucalyptus': simple(0.16, 'pointed', 18, 0, 0.12),
   'Snow Gum': simple(0.125, 'lance', 16, 0, 0.21),

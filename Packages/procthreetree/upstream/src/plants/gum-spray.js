@@ -314,8 +314,15 @@ export function branchCardTiles(p, organ) {
   return hasOrgans(organ) ? [1, 3] : [1, 2, 3]
 }
 
-export function paintBranchCards(p, profile, buffers, organ) {
-  const tiles = branchCardTiles(p, organ)
+// The parts of the leaf texture that hold placed cards. The leaves keep the rest.
+export function placedCardTiles(p, profile, organ) {
+  const own = gumSprayScale(p, profile) || profile.sunTile
+  return branchCardTiles(p, organ)
+    .filter((tile) => tile !== 1 || !own)
+    .reverse()
+}
+
+export function paintBranchCards(p, profile, buffers, organ, tiles = branchCardTiles(p, organ)) {
   const flowering = hasOrgans(organ) && !ownBlooms(p, organ) && (p.development == null || p.development > 0.16)
   for (const tile of tiles) paintBranchCard(p, profile, buffers, flowering, tile)
 }
@@ -339,6 +346,7 @@ function paintBranchCard(p, profile, buffers, flowering, tile) {
   }
   const sprays = profile.sprig || (profile.twigs >= 2 && !profile.divided && !profile.brush)
   if (sprays && gum && !p.cardSplits) return paintSprigCard(p, profile, buffers, flowering, tile, rand)
+  if (profile.strand && !p.cardSplits) return paintStrand(p, profile, buffers, flowering, tile, rand)
   const width = needles ? 0.42 : Math.min(0.65, (profile.width ?? 0.36) * (gum ? 1.55 : 1))
   const count = p.cardLeaves
   const length = Math.min(0.36, (gum || needles ? 1.43 : 0.93) / Math.sqrt(count)) * (width < 0.18 ? 1.12 : 1)
@@ -393,6 +401,51 @@ function paintBranchCard(p, profile, buffers, flowering, tile) {
   for (const [x, y, dx, dy] of leaves) stamp(x, y, dx * 0.19, dy * 0.19, true)
   for (const blade of leaves) stamp(...blade)
   stamp(lean, tip, -lean, length)
+  if (flowering) paintCardOrgans(p, profile, rand, stamp, leaves, tile)
+}
+
+// The shoots of a weeping willow hang for metres, with small leaves all the way
+// down. The card is far longer than wide, so the tile stretches them sideways.
+function paintStrand(p, profile, buffers, flowering, tile, rand) {
+  const { strand: length } = profile, stretch = 1.7
+  const bark = [1, 3, 5].map((i) => parseInt((p.bark ?? p.leaf).slice(i, i + 2), 16))
+  const stamp = sprayStamp(buffers, profile.width * stretch, length, rand, bark, tile, p.cardThickness, undefined, 0.78, 0.35)
+  const count = Math.max(1, Math.round(1 + 2 * p.cardFan))
+  const total = Math.round(2.1 * p.cardLeaves)
+  const lines = []
+  for (let i = 0; i < count; i++) {
+    const side = (i % 2 ? 1 : -1) * (tile === 3 ? -1 : 1) * (i ? 1 : 0)
+    const from = i ? 0.02 + (0.4 * (i - 1 + rand())) / count : 0
+    lines.push({
+      from, sway: 0.02 + 0.02 * rand(), phase: 6.3 * rand(),
+      out: side * (0.13 + 0.15 * ((i + 1) >> 1) / Math.max(1, count >> 1)) * (0.85 + 0.3 * rand()),
+      to: 0.985 - length - (i ? 0.16 * rand() : 0),
+    })
+  }
+  // Side shoots leave the first one and soon hang beside it.
+  const at = ({ from, to, sway, phase, out }, t) => [
+    out * Math.min(1, 2.6 * t) ** 0.7 + sway * (Math.sin(phase + 5 * t) - Math.sin(phase)) * t, from + (to - from) * t]
+  const run = lines.reduce((sum, l) => sum + l.to - l.from, 0)
+  const leaves = []
+  for (const line of lines) {
+    let last = at(line, 0)
+    for (let k = 1; k <= 8; k++) {
+      const next = at(line, k / 8)
+      stamp(...last, next[0] - last[0], next[1] - last[1], 0.8)
+      last = next
+    }
+    const sites = Math.max(3, Math.round((total * (line.to - line.from)) / run))
+    for (let k = 0; k <= sites; k++) {
+      const t = (k + 0.6 * rand()) / (sites + 0.6)
+      const [x, y] = at(line, t), size = length * (0.75 + 0.4 * rand())
+      const angle = k === sites ? 0 : (k % 2 ? 1 : -1) * (0.22 + 0.4 * rand())
+      const dy = Math.min(size * Math.cos(angle), 0.99 - y)
+      const dx = Math.max(-sprayWidth + 0.02 - x, Math.min(sprayWidth - 0.02 - x, stretch * size * Math.sin(angle)))
+      leaves.push([x, y, dx, dy])
+    }
+  }
+  leaves.sort((a, b) => a[1] - b[1])
+  for (const leaf of leaves) stamp(...leaf)
   if (flowering) paintCardOrgans(p, profile, rand, stamp, leaves, tile)
 }
 

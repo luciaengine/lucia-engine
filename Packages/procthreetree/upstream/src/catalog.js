@@ -14,6 +14,7 @@ import { natureRows, natureVariants, isScenery } from './nature/catalog.js'
 import { foodPlants } from './plants/crops.js'
 import { modelDates } from './model-dates.js'
 import { rockRecords, rockVariants } from './rocks/catalog.js'
+import { landformRecords } from './rocks/landforms/catalog.js'
 import { mineralRecords, mineralTypes } from './rocks/minerals/catalog.js'
 import { plantRows, plantVariants, plantKind as nonTreeKind, isCard } from './plants/catalog.js'
 import { rules, random } from './rules.js'
@@ -893,7 +894,8 @@ function plantId(index) {
 }
 
 const added = [...natureRows.map(natureRecord), ...specimens]
-export const sceneryCatalog = freeze(added.filter((s) => isScenery(s.kind)))
+export const produceCatalog = freeze(added.filter((s) => s.kind === 'produce'))
+export const sceneryCatalog = freeze(added.filter((s) => isScenery(s.kind) && s.kind !== 'produce'))
 export const speciesCatalog = freeze(
   rows
     .concat(bushRows, kutchRows, colombiaRows, countryRows, michiganRows)
@@ -1152,13 +1154,17 @@ export function variantRecipe(item, variant) {
   return item.isTree ? { habit: variant } : { variant }
 }
 
-// Minerals sit beside the rocks and follow every earlier model in the library.
+// Minerals sit beside the rocks and follow the plants, scenery and rocks. Produce comes last.
 export const mineralCatalog = freeze(
   mineralRecords(speciesCatalog.length + sceneryCatalog.length + rockCatalog.length, modelDates, rockVariants),
 )
+// Large formations came after the produce.
+export const landformCatalog = freeze(
+  landformRecords(speciesCatalog.length + sceneryCatalog.length + rockCatalog.length + mineralCatalog.length + produceCatalog.length, modelDates, rockVariants),
+)
 // Keep plant-only queries stable when scene assets are added.
 export const assetCatalog = freeze(
-  [...speciesCatalog, ...sceneryCatalog, ...rockCatalog, ...mineralCatalog].sort(orders.default),
+  [...speciesCatalog, ...sceneryCatalog, ...rockCatalog, ...mineralCatalog, ...produceCatalog, ...landformCatalog].sort(orders.default),
 )
 export const assetKind = freeze(Object.fromEntries(assetCatalog.map((s) => [s.name, s.kind])))
 export const assetVariants = freeze({ ...plantVariants, ...natureVariants, rock: rockVariants })
@@ -1167,6 +1173,7 @@ export const assetTagGroups = freeze({
   Scenery: freeze(Object.keys(natureVariants).filter(isScenery)),
   Stone: freeze([
     'formation',
+    'landform',
     'rock',
     'boulder',
     'stone',
@@ -1187,5 +1194,7 @@ export const assetTagGroups = freeze({
 })
 export const findSpecies = (query) => searchRecords(speciesCatalog, query)
 export const findRocks = (query) => searchRecords(rockCatalog, query)
+export const findLandforms = (query) => searchRecords(landformCatalog, query)
 export const findMinerals = (query) => searchRecords(mineralCatalog, query)
+export const findProduce = (query) => searchRecords(produceCatalog, query)
 export const findAssets = (query) => searchRecords(assetCatalog, query)

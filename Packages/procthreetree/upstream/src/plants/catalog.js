@@ -158,14 +158,18 @@ export const hasPatchMesh = (name) => ['flower', 'crop', 'fern', 'grass'].includ
 export const isPatchMesh = (p) =>
   (p.detail === 'closeup' || (!!p.phenology && !countryDraw[p.species])) &&
   (p.prairieMesh || hasPatchMesh(p.species))
-// One stem of a flower, or one frond of a fern, on light cards.
-export const hasPatchCards = (name) => plantKind[name] === 'flower' || plantKind[name] === 'fern'
+// Farm crops drawn in detail, with solid stems and fruit.
+export const isFarmCrop = (name) => plantKind[name] === 'crop' && !countryDraw[name]
+// One stem of a flower, one frond of a fern or the leaves of a crop, on light cards.
+export const hasPatchCards = (name) => plantKind[name] === 'flower' || plantKind[name] === 'fern' || isFarmCrop(name)
 export const usesPatchCards = (p) => p.patchCards === 'on' && hasPatchCards(p.species) && isPatchMesh(p)
 export const isTreeMesh = (p) =>
-  !p.asset && p.detail === 'closeup' && !usesBranchCards(p) &&
+  !p.asset && p.detail === 'closeup' && !usesBranchCards(p) && !placesCards(p) &&
   (!plantKind[p.species] || Object.hasOwn(woodyShrubs, p.species))
 export const usesBranchCards = (p) =>
   (p.branchCards === 'single' || p.branchCards === 'crossed') && !bareShoots(p)
+// Leaves stay leaves. Only the cards that were placed by hand are cards.
+export const placesCards = (p) => p.branchCards === 'placed' && !bareShoots(p)
 // Winterberry fruits, Pussy Willow opens its catkins and Golden Bell flowers on
 // bare wood. Only in leaf do they have shoots to show on a card.
 export const bareShoots = (p) =>

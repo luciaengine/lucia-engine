@@ -44,11 +44,11 @@ export function featherFrond(p, form, origin, azimuth, u, width, fern, { at, lim
     .addScaledVector(up, span * sin(pitch))
   const arch = form.arch * (0.69 + 0.76 * p.droop) * (1 - 0.82 * u * u)
   const line = limb(origin, step, p.radius * form.stalk, card ? 10 : 22, card ? 4 : 7, 1, arch, 0.055)
+  const count = Math.round(p.density * (fern ? 12 + p.forks : 41 + 2 * p.forks))
   if (card) {
     const reach = p.height * 0.1 * p.leafSize * (fern ? 5.16 : 3.09)
-    return card(line, { azimuth, origin, start: form.start, reach, bank: (t) => form.pitch - 0.43 * p.droop * t, light: 0.81 + u * 0.33 })
+    return card(line, { azimuth, origin, leaflets: 2 * count, start: form.start, reach, bank: (t) => form.pitch - 0.43 * p.droop * t, light: 0.81 + u * 0.33 })
   }
-  const count = Math.round(p.density * (fern ? 12 + p.forks : 41 + 2 * p.forks))
   for (let m = 0; m < count; m++) {
     const h = (m + 0.5) / count
     for (const side of [-1, 1]) {

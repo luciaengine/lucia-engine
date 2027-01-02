@@ -5,12 +5,15 @@ import { nativeLeaf, leafPanels } from './plants/native-leaves.js'
 import { customOrgan, organShape } from './designer.js'
 import { gumBlossom } from './plants/australian-trees.js'
 import { markLeaf } from './plants/countries/new-zealand/coast-models.js'
-import { paintGumSpray, paintBranchCards, branchCardTiles } from './plants/gum-spray.js'
+import { paintGumSpray, paintBranchCards, branchCardTiles, placedCardTiles } from './plants/gum-spray.js'
 import { outlineWidth, veinPattern, edgeOffset } from './leaf-design.js'
 import { conditionMaterial } from './conditions.js'
 import { paintNature } from './nature/texture.js'
+import { nature } from './nature/catalog.js'
 import { paintStone } from './rocks/material.js'
 import { isMineral } from './rocks/minerals/catalog.js'
+import { isLandform } from './rocks/landforms/catalog.js'
+import { paintLandform } from './rocks/landforms/texture.js'
 import { paintMineral } from './rocks/minerals/material.js'
 import { seasonalRecipe } from './phenology.js'
 import { growthParameters } from './growth.js'
@@ -18,7 +21,7 @@ import { foliageMips } from './foliage-mips.js'
 import { flowerSurface } from './plants/flower-surface.js'
 import { paintShrubBlooms } from './plants/shrub-blooms.js'
 import { fruitPatch, paintFruitPatch } from './plants/tree-fruit.js'
-import { isCard, isTreeMesh, floweringShape, fruitShape, shrubs, plantKind, usesBranchCards } from './plants/catalog.js'
+import { isCard, isTreeMesh, floweringShape, fruitShape, shrubs, placesCards, plantKind, usesBranchCards } from './plants/catalog.js'
 import { paintCover } from './plants/paint.js'
 import * as T from 'three'
 import { noiseSource } from './noise.js'
@@ -66,7 +69,9 @@ export function generateMaps(input = {}, kind = 'bark') {
       : p.asset === 'rock'
         ? isMineral(p.species)
           ? paintMineral
-          : paintStone
+          : isLandform(p.species)
+            ? paintLandform
+            : paintStone
         : wood
           ? paintBark
           : isCard(p.species)
@@ -81,13 +86,16 @@ export function generateMaps(input = {}, kind = 'bark') {
   if (!wood && isTreeMesh(p)) flowerSurface(p, p.shape, buffers)
   const spec = !wood && nativeLeaf(p)
   if (spec) leafPanels(spec, buffers, tint, usesBranchCards(p) && !p.legacyBranchCards)
-  const cards = !wood && usesBranchCards(p)
-  const tiles = cards && branchCardTiles(p, organShape(p))
+  const placed = !wood && !p.asset && placesCards(p)
+  const cards = placed || (!wood && usesBranchCards(p))
+  const tiles = placed
+    ? placedCardTiles(p, foliageProfile(p), organShape(p))
+    : cards && branchCardTiles(p, organShape(p))
   const material = { ...buffers, normal }
   if (cards && p.images?.leaf) applyImages(p, 'leaf', material, p.asset ? [1] : [0], true)
   // Blades on a shrub's card each turn their own way.
   if (cards && plantKind[p.species] === 'shrub') buffers.tilt = new Float32Array(2 * n * n)
-  if (cards) paintBranchCards(p, p.asset ? { width: 0.12 } : foliageProfile(p), buffers, organShape(p))
+  if (cards) paintBranchCards(p, p.asset ? { width: 0.12 } : foliageProfile(p), buffers, organShape(p), tiles)
   for (let j = 0, i = 0; j < n; j++)
     for (let x = 0; x < n; x++, i++) {
       let dx =
@@ -117,6 +125,7 @@ export function generateMaps(input = {}, kind = 'bark') {
       const blades = p.stemCount ? [1] : cards ? [0] : paired ? [0, 1] : isTreeMesh(p) ? [0, 1, 2] : [0, 1, 2, 3]
       applyImages(p, 'leaf', material, blades)
       if (cards) applyImages(p, 'card', material, tiles)
+      for (const i of [1, 2]) if (tiles?.[i]) applyImages(p, 'card' + (i + 1), material, [tiles[i]])
     }
   }
   if (!wood && fruitPatch(p)) paintFruitPatch(material, n)
@@ -138,7 +147,8 @@ export function generateMaps(input = {}, kind = 'bark') {
   }
   if (p.shader) shadeMaps(p.shader, wood ? 'bark' : 'leaf', { albedo, normal, orm, n })
   const tree = !wood && !p.asset && !plantKind[p.species]
-  return createMaps({ albedo, normal, orm, tree }, n, p.asset === 'rock' ? 'stone' : kind)
+  const repeat = p.asset === 'nature' && nature[p.species].kind === 'cactus'
+  return createMaps({ albedo, normal, orm, tree, repeat }, n, p.asset === 'rock' ? 'stone' : kind)
 }
 // End grain for sawn trunks, stubs and lopped limbs. Null without any of them.
 function cutMaps(input) {
@@ -1125,7 +1135,7 @@ function paintLeaves(p, { noise }, tint, { albedo, orm, height, n }) {
   if ((profile.adultLength || profile.twigs) && !usesBranchCards(p)) paintGumSpray(p, profile, { albedo, orm, height, n })
 }
 
-export function createMaps({ albedo, normal, orm, mips, tree }, n, kind) {
+export function createMaps({ albedo, normal, orm, mips, tree, repeat }, n, kind) {
   const wood = kind === 'bark' || kind === 'stone' || kind === 'cut'
   function texture(data, name) {
     const tex = new T.DataTexture(new Uint8Array(data.buffer), n, n)
@@ -1146,6 +1156,8 @@ export function createMaps({ albedo, normal, orm, mips, tree }, n, kind) {
       ]
     }
     if (wood) tex.wrapS = tex.wrapT = T.RepeatWrapping
+    // The skin of a cactus repeats along its stems.
+    if (repeat) tex.wrapS = T.RepeatWrapping
     tex.anisotropy = 4
     tex.needsUpdate = true
     return tex

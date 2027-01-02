@@ -8,8 +8,8 @@ This package uses a hybrid dual-backend architecture combining two MIT-licensed 
 ## Pinned Upstreams
 
 - **JS upstream repository:** `https://github.com/SamG-Coder/ProcThreeTree`
-- **Upstream version:** `2.27.0`
-- **Pinned commit:** `1f01a078431417b9f16c0e23292354a81f133fa9`
+- **Upstream version:** `2.34.0`
+- **Pinned commit:** `cd8dfc89f6025c0b14b83dc206132b7f8542a41c`
 - **Native upstream repository:** `https://github.com/SamG-Coder/treegen-native`
 - **Pinned native commit:** `6c5558c16d0b433b8cc844e9d5cb91a649b3ac57`
 - **Code licenses:** MIT (`Licenses/LICENSE.txt`, `Licenses/ProcThreeTree.txt`, `Licenses/TreeGenNative-MIT.txt`, `Licenses/TreeGenNative.txt`)
@@ -33,7 +33,7 @@ The five Snow & Ice presets sample the upstream CPU snow model on a repeating ha
 | `Packages/procthreetree/upstream/src/**` | `ProcThreeTree: src/**` |
 | `Packages/procthreetree/upstream/docs/phenology/michigan-phenology.json` | `ProcThreeTree: docs/phenology/michigan-phenology.json` |
 | `Packages/procthreetree/upstream/editor/catalog.js` | `ProcThreeTree: editor/catalog.js` |
-| `Packages/procthreetree/Assets/Editor/UI/Thumbnails/catalog_thumbs_{0..3}.png` | `ProcThreeTree: editor/images/{0..2236}.webp` (packed 24×24 RGBA PNG atlases, 80×80 tile with 2 px gutter) |
+| `Packages/procthreetree/Assets/Editor/UI/Thumbnails/catalog_thumbs_{0..3}.png` | `ProcThreeTree: editor/images/{0..2289}.webp` (packed 24×24 RGBA PNG atlases, 80×80 tile with 2 px gutter) |
 | `Packages/procthreetree/Assets/Editor/UI/Thumbnails/presets/*.png` | Generated 144×96 preset thumbnails from `ground.js`, `hanging/plants.js`, `shader/presets.js`, and `editor/images/0.webp` |
 | `Packages/procthreetree/upstream/editor/tree-prompt/{encoder.js,recipe.js,design.js,settings.js,english.bin,LICENSE-2.0.txt,NOTICE.md}` | `ProcThreeTree: editor/tree-prompt/...` |
 | `Packages/procthreetree/upstream/{LICENSE,package.json}` | `ProcThreeTree: {LICENSE,package.json}` |
@@ -43,7 +43,7 @@ The five Snow & Ice presets sample the upstream CPU snow model on a repeating ha
 ## Hybrid Routing Rules
 
 - `GenerateAsset` handles `asset: "grassTile"` (native `tg_grow_turf` + `tg_pbr_soil` with JS fallback) and `asset: "hangingPlant"` (JS runtime) as live ECS entities with vertex-colored foliage and fixed soil wind gating.
-- Tree/shrub/rock/nature assets route to `treegen-native` when the species exists in `tg_species_name`, `ColliderMode` is not `"branches"`, and the recipe contains no Studio-only keys (`branchSketch`, `growth`, `deadStubs`, `epiphytes`, `rootSite`, `cutHeight`, `shader`, `phenology`, `date`, `branchCards`, `vigour`, `heightCap`, `widthCap`, `depthCap`, `cardSpan`, `leafRounding`, `crownShade`, `baseRoots`, `patchCards`, `crystalSize`, `crystalCount`, `accent`, `clarity`, `metal`) and no setting rejected by `tg_recipe_set_*`.
+- Tree/shrub/rock/nature assets route to `treegen-native` when the species exists in `tg_species_name`, `ColliderMode` is not `"branches"`, and the recipe contains no Studio-only keys (`branchSketch`, `growth`, `deadStubs`, `epiphytes`, `rootSite`, `cutHeight`, `shader`, `phenology`, `date`, `branchCards`, `vigour`, `heightCap`, `widthCap`, `depthCap`, `cardSpan`, `leafRounding`, `crownShade`, `baseRoots`, `patchCards`, `crystalSize`, `crystalCount`, `accent`, `clarity`, `metal`, `formation`, `structure`, `stone`, `blockSize`, `ledges`, `taper`, `rubble`, `opening`, `produceCut`, `cutAt`, `cutSize`, `length`, `girth`, `shoulder`, `bow`, `bumps`, `stem`, `hairs`, `tail`, `ageing`, `dirt`, `spines`, `cords`, `barkColours`, `leafCards`, `cropCards`, `details`, `foliage`) and no setting rejected by `tg_recipe_set_*`.
 - `GenerateLODs` runs Lucia's `GenerateMeshLODsInto` (`MeshLODBorderRule::Free`, `balanced` / `game` / `mobile`) on `Wood`, `CutWood`, and `Foliage` meshes when authored LOD chains are absent.
 - `ColliderMode` supports `"trunk"` (single oriented `CapsuleShapeDef`) and `"branches"` (`Physics::CompoundShapeDef` with up to 64 oriented branch capsules) synchronized via `PhysicsECS::PhysicsWorldService`.
 - When cut wood is present (`cutMaps` and `joint.z < 0`), cut-wood triangles are partitioned into a dedicated 3rd `CutWood` submesh/material slot with atlas UVs and bark POM disabled.

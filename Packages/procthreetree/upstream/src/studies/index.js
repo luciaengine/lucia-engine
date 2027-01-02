@@ -14,9 +14,11 @@ const natural = (p) =>
 
 function reference(asset) {
   const { name, botanicalName, kind, type, group } = asset
-  const data = observations[botanicalName]
+  // A single fruit shares its name with a whole plant whose measurements do not apply.
+  const loose = kind === 'produce'
+  const data = loose ? undefined : observations[botanicalName]
   const field = fieldHeights[name],
-    garden = gardenReference(botanicalName)
+    garden = loose ? undefined : gardenReference(botanicalName)
   const note = context[name]
   const stone = kind === 'rock' && group !== 'Minerals' && type !== 'Formation'
   const match = data || garden ? 'taxon' : field ? 'managed' : stone ? 'size' : note ? 'context' : 'none'
