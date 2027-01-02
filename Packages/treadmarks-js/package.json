@@ -1,0 +1,34 @@
+{
+  "name": "treadmarks-js",
+  "version": "0.1.0",
+  "type": "module",
+  "displayName": "TreadmarksJS",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "TreadmarksJS",
+    "url": "https://github.com/lucia-engine/TreadmarksJS.git",
+    "ref": "HEAD",
+    "commit": "49f4bdd7c42af6c4daadf1a1713e6e8a277796af",
+    "track": "ref"
+  },
+  "description": "Footprints, tyre tracks, skid marks, coating pickup, leaf cover displacement, puddle ripples, ejecta particles, gait contact streaming, and acoustic footstep synthesis across snow, mud/clay, sand/dust, leaves, puddle, and asphalt. Dual-target native C++20 and Three.js web package. Includes MIT-licensed code adapted from TreadmarksJS; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "TreadmarksJs",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "TreadmarksJs.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

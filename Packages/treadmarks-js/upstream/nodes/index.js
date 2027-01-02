@@ -1,0 +1,17 @@
+// The root entry never imports the node renderer. All contact, tread,
+// wave and audio state here is the original renderer-independent code.
+export { createGroundEffects } from './particles.js'
+export { materialKinds } from '../particle-pool.js'
+export { createGroundContacts } from '../contacts.js'
+export { createPickup, pieceState } from '../pickup.js'
+export { footfallStream } from '../gait.js'
+export { createSoles } from '../soles.js'
+export { tyreStream, wheelContactPoint } from '../tyres.js'
+export { fillStep, footSound, duration } from '../foot-sound.js'
+export { impactWaves, maxRings, impulseNormals } from '../rings.js'
+export { imprintFromContact, imprintTile, waterLife, mudLife, snowLife, imprintFilmGLSL } from '../imprints.js'
+export { createImprintField } from './field.js'
+export { attachImprints, imprintFilmNode, contactWaveNode, sampleImprintNode } from './surface.js'
+export { createTerrainTracks } from './terrain.js'
+export { createSurfaceMarks, surfaceMarksGLSL } from '../marks.js'
+export { attachMarks, marksFilmNode, sampleMarksNode } from './marks.js'

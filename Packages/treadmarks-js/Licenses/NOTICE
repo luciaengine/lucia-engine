@@ -1,0 +1,17 @@
+TreadmarksJS
+Copyright 2026-2027 Max Liebscher. Released under the MIT license.
+
+The pictures in docs/media and demo/media are the author's own renders.
+The powder code in demo/powder is the author's own (MIT).
+
+The library uses Three.js as a peer. The static demo also distributes the
+following code, with the original licenses in each vendor directory.
+
+Three.js, including BufferGeometryUtils (MIT) — three.js authors
+GroundsJS snow and surface recipes (Apache-2.0) — Max Liebscher
+WeedsJS vegetation (MIT) — maxliebscher
+WateryJS water and splashes (MIT) — Max Liebscher and WateryJS contributors
+AllWeatherJS daylight (MIT) — Max Liebscher and AllWeatherJS contributors
+
+See vendor/groundsjs/NOTICE for the upstream attribution. The demo does
+not include the font used on the GroundsJS example page.

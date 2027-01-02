@@ -738,6 +738,40 @@ sources, under the Apache License, Version 2.0. The full license text and upstre
 (covering Umberto Raimondi, the NeDO authors, and Newton Physics Engine / Newton Neural) are
 bundled in `Packages/nedo-baker/Licenses/Apache-2.0.txt` and `Packages/nedo-baker/Licenses/NOTICE`.
 
+### TreadmarksJS (`Packages/treadmarks-js/`)
+
+`Packages/treadmarks-js/` bundles and adapts **TreadmarksJS** v0.1.0
+([lucia-engine/TreadmarksJS](https://github.com/lucia-engine/TreadmarksJS), commit
+`49f4bdd7c42af6c4daadf1a1713e6e8a277796af`), preserving the upstream Three.js ES module
+sources under `Packages/treadmarks-js/upstream/` and providing a native C++20 deformable
+surface port under `Packages/treadmarks-js/Native/`. The full upstream license and `NOTICE`
+are bundled in `Packages/treadmarks-js/Licenses/TreadmarksJS-MIT.txt` and
+`Packages/treadmarks-js/Licenses/NOTICE`.
+
+```
+MIT License
+
+Copyright (c) 2026-2027 Max Liebscher
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Trademarks
 
 All third-party product names, trademarks, and registered trademarks referenced in notices or
