@@ -37,9 +37,14 @@
       </UIElement>
       <UIElement id="vpm-video-area-b" class="vpm-video-area vpm-video-area-b hidden" />
     </UIElement>
-    <UIElement id="vpm-seek-bar" class="vpm-seek-bar">
-      <UIElement id="vpm-seek-fill" class="vpm-seek-fill" />
-      <UIElement id="vpm-markers" class="vpm-markers" />
+    <UIElement class="vpm-seek-row">
+      <UIElement id="vpm-seek-bar" class="vpm-seek-bar">
+        <UIElement id="vpm-seek-fill" class="vpm-seek-fill" />
+        <UIElement id="vpm-markers" class="vpm-markers" />
+      </UIElement>
+      <UIElement id="vpm-seek-bar-b" class="vpm-seek-bar vpm-seek-bar-b hidden">
+        <UIElement id="vpm-seek-fill-b" class="vpm-seek-fill" />
+      </UIElement>
     </UIElement>
     <UIElement id="vpm-marker-comment-row" class="vpm-marker-comment-row hidden">
       <Label id="vpm-marker-comment-time" class="vpm-marker-comment-time" text="0:00" />

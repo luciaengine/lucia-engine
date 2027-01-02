@@ -227,6 +227,8 @@ private:
     Button*    m_EditroomBtn = nullptr;
     UIElement* m_SeekBar    = nullptr;
     UIElement* m_SeekFill   = nullptr;
+    UIElement* m_SeekBarB   = nullptr;
+    UIElement* m_SeekFillB  = nullptr;
     UIElement* m_MarkersLayer = nullptr;
     UIElement* m_MarkerCommentRow = nullptr;
     Label*     m_MarkerCommentTime = nullptr;
@@ -234,6 +236,7 @@ private:
     Label*     m_TimeLabel  = nullptr;
 
     bool m_SeekDragging = false;
+    bool m_SeekDraggingB = false;
     bool m_MarkerDragDown = false;
     bool m_MarkerDragged = false;
     int m_DraggingMarkerIndex = -1;

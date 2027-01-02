@@ -969,7 +969,7 @@ void VideoPlayer::Seek(float timeSeconds)
     if (m_Impl->FfmpegFallback)
     {
         m_Impl->FfmpegFallback->Seek(timeSeconds);
-        if (m_Impl->FfmpegAudioPlayer)
+        if (m_Impl->FfmpegAudioPlayer && m_Impl->FfmpegFallback->IsPlaying())
         {
             const float dur = m_Impl->FfmpegFallback->GetDuration();
             const float clamped = dur > 0.0f ? std::clamp(timeSeconds, 0.0f, dur) : std::max(0.0f, timeSeconds);

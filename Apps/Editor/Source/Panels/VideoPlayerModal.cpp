@@ -538,6 +538,10 @@ void VideoPlayerModal::BuildUI()
                     SyncAnnotationOverlay();
                     UpdateSubtitleText(targetTime);
                 }
+                else if (m_SeekFillB)
+                {
+                    m_SeekFillB->Style().Set(Style::Width, StyleLength::Percent(Math::Clamp01(targetTime / duration) * 100.0f));
+                }
                 e.Stop();
             });
             area->RegisterEventHandler(kEventMouseUp, [this, side, toggleSidePlayback](UIEvent& e)
@@ -601,6 +605,8 @@ void VideoPlayerModal::BuildUI()
     {
         m_SeekBar = backdrop->FindById("vpm-seek-bar"_sid);
         m_SeekFill = backdrop->FindById("vpm-seek-fill"_sid);
+        m_SeekBarB = backdrop->FindById("vpm-seek-bar-b"_sid);
+        m_SeekFillB = backdrop->FindById("vpm-seek-fill-b"_sid);
         m_MarkersLayer = backdrop->FindById("vpm-markers"_sid);
 
         auto scrubSeekBar = [this](float pointerX) {
@@ -694,6 +700,48 @@ void VideoPlayerModal::BuildUI()
             m_SeekDragging = false;
             e.Stop();
         });
+
+        if (m_SeekBarB)
+        {
+            auto scrubSeekBarB = [this](float pointerX) {
+                if (!m_SeekBarB || !m_SplitMode || !m_SplitPlayer.IsLoaded())
+                    return;
+                const float barW = m_SeekBarB->GetLayoutWidth();
+                const float dur = m_SplitPlayer.GetDuration();
+                if (barW <= 0.0f || dur <= 0.0f)
+                    return;
+                const float ratio = Math::Clamp01((pointerX - m_SeekBarB->GetLayoutX()) / barW);
+                const float targetTime = ratio * dur;
+                if (m_SplitPlayer.IsPlaying())
+                    m_SplitPlayer.Pause();
+                m_SplitPlayer.Seek(targetTime);
+                TriggerScrubAudio(m_SplitVideoPath, m_SplitPlayer, targetTime);
+                if (m_SeekFillB)
+                    m_SeekFillB->Style().Set(Style::Width, StyleLength::Percent(ratio * 100.0f));
+            };
+            m_SeekBarB->RegisterEventHandler(kEventMouseDown, [this, scrubSeekBarB](UIEvent& e) {
+                if (e.Button != 0 || !m_SplitMode || !m_SplitPlayer.IsLoaded())
+                    return;
+                m_Player.SetMuted(true);
+                m_SplitPlayer.SetMuted(false);
+                m_SeekDraggingB = true;
+                e.Capture(m_SeekBarB);
+                scrubSeekBarB(e.X);
+                e.Stop();
+            });
+            m_SeekBarB->RegisterEventHandler(kEventMouseMove, [this, scrubSeekBarB](UIEvent& e) {
+                if (!m_SeekDraggingB)
+                    return;
+                scrubSeekBarB(e.X);
+                e.Stop();
+            });
+            m_SeekBarB->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
+                if (!m_SeekDraggingB)
+                    return;
+                m_SeekDraggingB = false;
+                e.Stop();
+            });
+        }
     }
 
     // ── Marker comment editor row ────────────────────────────────
@@ -1194,6 +1242,13 @@ void VideoPlayerModal::SetSplitMode(bool enabled)
         else
             m_VideoAreaB->AddClass("hidden");
     }
+    if (m_SeekBarB)
+    {
+        if (enabled)
+            m_SeekBarB->RemoveClass("hidden");
+        else
+            m_SeekBarB->AddClass("hidden");
+    }
     if (enabled)
     {
         m_Player.SetMuted(false);
@@ -1213,9 +1268,12 @@ void VideoPlayerModal::SetSplitMode(bool enabled)
     }
     else
     {
+        m_SeekDraggingB = false;
         m_VideoScrubDown = false;
         m_VideoScrubDragged = false;
         m_VideoScrubSide = -1;
+        if (m_SeekFillB)
+            m_SeekFillB->Style().Set(Style::Width, StyleLength::Percent(0.0f));
         m_Player.SetMuted(false);
         m_SplitPlayer.Stop();
         m_SplitPlayer.Unload();
@@ -1510,6 +1568,11 @@ void VideoPlayerModal::Close()
     RefreshMarkerTicks();
     if (m_VideoAreaB)
         m_VideoAreaB->AddClass("hidden");
+    if (m_SeekBarB)
+        m_SeekBarB->AddClass("hidden");
+    m_SeekDraggingB = false;
+    if (m_SeekFillB)
+        m_SeekFillB->Style().Set(Style::Width, StyleLength::Percent(0.0f));
     if (m_SubtitleLabel)
     {
         m_SubtitleLabel->SetText({});
@@ -1565,10 +1628,13 @@ void VideoPlayerModal::ScrubPreview(const std::string& path, UIElement* image, B
             SetSubtitleLanguage(subtitleLang);
     }
     const float targetTime = Math::Clamp01(ratio) * std::max(0.0f, m_Player.GetDuration());
+    if (m_Player.IsPlaying())
+        m_Player.Pause();
     Seek(targetTime);
     TriggerScrubAudio(path, m_Player, targetTime);
     UpdateSubtitleText(targetTime);
-    UpdateControlState();
+    if (!m_Inline)
+        UpdateControlState();
 }
 
 void VideoPlayerModal::StepFrame(int deltaFrames)
@@ -2041,6 +2107,17 @@ void VideoPlayerModal::UpdateControlState()
         if (m_TimeLabel)
             m_TimeLabel->SetText(FormatTime(cur) + " / " + FormatTime(dur));
         UpdateSubtitleText(cur);
+    }
+
+    if (m_SplitMode && m_SeekFillB && m_SplitPlayer.IsLoaded())
+    {
+        const bool scrubbingRight = m_SeekDraggingB || (m_VideoScrubDragged && m_VideoScrubSide == 1);
+        const float durB = m_SplitPlayer.GetDuration();
+        if (!scrubbingRight && durB > 0.0f)
+        {
+            const float pctB = Math::Clamp01(m_SplitPlayer.GetCurrentTime() / durB) * 100.0f;
+            m_SeekFillB->Style().Set(Style::Width, StyleLength::Percent(pctB));
+        }
     }
 }
 
